@@ -6,7 +6,7 @@ import MarketingHero from "@/components/marketing/MarketingHero";
 import MarketingSection from "@/components/marketing/layout/MarketingSection";
 import MarketingContainer from "@/components/marketing/layout/MarketingContainer";
 import { Button } from "@/components/ui/button";
-import FaqSections from "@/components/marketing/FaqSections";
+import FaqExplorer from "@/components/marketing/FaqExplorer";
 import faqCopy from "@/content/faq.json";
 
 export const metadata: Metadata = {
@@ -57,6 +57,10 @@ const FaqPage: React.FC = () => {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
       />
 
+      <noscript>
+        <style>{"[data-faq-js-only]{display:none!important}"}</style>
+      </noscript>
+
       <MarketingHero
         badge={faqCopy.badge}
         title={faqCopy.title}
@@ -89,7 +93,7 @@ const FaqPage: React.FC = () => {
             </a>{" "}
             repositories.
           </p>
-          <FaqSections sections={faqCopy.sections} />
+          <FaqExplorer sections={faqCopy.sections} />
         </div>
       </section>
 

@@ -2,6 +2,7 @@ import React from "react";
 import { cn } from "@/lib/utils";
 
 type FaqItem = {
+  id?: string;
   q: string;
   a: string;
 };
@@ -14,9 +15,19 @@ export type FaqSection = {
 type FaqSectionsProps = {
   sections: FaqSection[];
   className?: string;
+  hiddenItemIds?: ReadonlySet<string>;
+  renderItemAction?: (item: {
+    id: string;
+    q: string;
+    a: string;
+  }) => React.ReactNode;
 };
 
-const FaqSections: React.FC<FaqSectionsProps> = ({ sections, className }) => {
+const FaqSections: React.FC<FaqSectionsProps> = ({
+  sections,
+  className,
+  hiddenItemIds,
+}) => {
   if (!sections.length) return null;
 
   return (
@@ -24,6 +35,13 @@ const FaqSections: React.FC<FaqSectionsProps> = ({ sections, className }) => {
       {sections.map((section) => (
         <section
           key={section.title}
+          hidden={
+            hiddenItemIds
+              ? section.items.every(
+                  (item) => item.id !== undefined && hiddenItemIds.has(item.id),
+                )
+              : undefined
+          }
           className="grid gap-7 lg:grid-cols-[minmax(12rem,0.38fr)_minmax(0,1fr)] lg:gap-14"
         >
           <div>
@@ -34,7 +52,19 @@ const FaqSections: React.FC<FaqSectionsProps> = ({ sections, className }) => {
 
           <div className="border-t border-border/70">
             {section.items.map((item) => (
-              <details key={item.q} className="group border-b border-border/70">
+              <details
+                key={item.q}
+                id={item.id}
+                hidden={
+                  item.id !== undefined && hiddenItemIds?.has(item.id)
+                    ? true
+                    : undefined
+                }
+                className={cn(
+                  "group border-b border-border/70",
+                  item.id !== undefined && "scroll-mt-24",
+                )}
+              >
                 <summary className="flex min-h-16 cursor-pointer list-none items-center justify-between rounded-sm py-5 font-medium decoration-0 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid [&::-webkit-details-marker]:hidden">
                   <span className="pr-6 text-base leading-6 sm:text-lg">
                     {item.q}
