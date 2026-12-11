@@ -56,3 +56,24 @@ test("createFaqItemIds builds stable, unique link ids", () => {
     "q",
   ]);
 });
+
+test("createFaqItemIds keeps the 16 public question ids", () => {
+  assert.deepEqual(createFaqItemIds(items.map((item) => item.q)), [
+    "what-is-dockosha",
+    "whats-the-difference-between-a-secure-link-and-a-data-room",
+    "can-i-create-multiple-links-for-the-same-document",
+    "do-you-charge-per-viewer-or-per-share-link",
+    "do-you-offer-a-trial",
+    "is-dockosha-open-source",
+    "can-i-self-host-dockosha-today",
+    "does-open-source-mean-every-cloud-feature-is-free",
+    "which-file-types-can-i-upload",
+    "what-happens-when-i-upload-a-pptx-docx-xlsx-or-xlsm-file",
+    "what-powers-document-processing-in-dockosha",
+    "how-do-watermarked-downloads-work",
+    "how-can-i-restrict-access-to-a-shared-document",
+    "does-analytics-collect-personal-data",
+    "can-i-export-analytics-to-csv",
+    "what-can-i-track-with-analytics",
+  ]);
+});

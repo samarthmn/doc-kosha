@@ -39,3 +39,62 @@ test("FaqSections hides sections whose items are all hidden", () => {
   }
   assert.equal(count(html, /<details[^>]* hidden/g), sections[0].items.length);
 });
+
+const withIds = () => {
+  let n = 0;
+  return faqCopy.sections.map((section) => ({
+    title: section.title,
+    items: section.items.map((item) => ({ ...item, id: `item-${++n}` })),
+  }));
+};
+
+test("renderItemAction renders one action per row, outside every summary", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(FaqSections, {
+      sections: withIds(),
+      renderItemAction: (item: { id: string }) =>
+        React.createElement("button", {
+          type: "button",
+          "data-action": item.id,
+        }),
+    }),
+  );
+  assert.equal(count(html, /data-action=/g), 16);
+  assert.equal(count(html, /<details/g), 16);
+  const summaries = html.match(/<summary[\s\S]*?<\/summary>/g) ?? [];
+  assert.equal(summaries.length, 16);
+  for (const summary of summaries) assert.doesNotMatch(summary, /data-action/);
+  const details = html.match(/<details[\s\S]*?<\/details>/g) ?? [];
+  for (const block of details) assert.doesNotMatch(block, /data-action/);
+});
+
+test("a hidden row hides its action too", () => {
+  const sections = withIds();
+  const html = renderToStaticMarkup(
+    React.createElement(FaqSections, {
+      sections,
+      hiddenItemIds: new Set(["item-1"]),
+      renderItemAction: (item: { id: string }) =>
+        React.createElement("button", {
+          type: "button",
+          "data-action": item.id,
+        }),
+    }),
+  );
+  assert.match(html, /<div[^>]* hidden[^>]*><details[^>]*id="item-1"/);
+});
+
+test("a section with some hidden items stays visible and ids get scroll-mt-24", () => {
+  const sections = withIds();
+  const html = renderToStaticMarkup(
+    React.createElement(FaqSections, {
+      sections,
+      hiddenItemIds: new Set([sections[0].items[0].id]),
+    }),
+  );
+  const sectionTags = html.match(/<section[^>]*>/g) ?? [];
+  for (const tag of sectionTags) assert.doesNotMatch(tag, / hidden/);
+  const detailsTags = html.match(/<details[^>]*>/g) ?? [];
+  assert.equal(detailsTags.length, 16);
+  for (const tag of detailsTags) assert.match(tag, /scroll-mt-24/);
+});

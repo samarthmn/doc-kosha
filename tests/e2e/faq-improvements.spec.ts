@@ -6,11 +6,16 @@ const questions = "main details:visible";
 const headings = "main section:has(details) h2:visible";
 const errors: string[] = [];
 
+const copyButtons = (page: Page) =>
+  page.getByRole("button", { name: /^Copy link: / });
+const selfHostId = "can-i-self-host-dockosha-today";
+
 const search = (page: Page) => page.getByLabel("What would you like to know?");
 
 test.describe("FAQ improvements @cloud", () => {
   test.beforeEach(async ({ page, context }) => {
     errors.length = 0;
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     page.on("console", (message) => {
       if (message.type() === "error") errors.push(message.text());
     });
@@ -102,11 +107,171 @@ test.describe("FAQ improvements @cloud", () => {
     await page.waitForTimeout(500);
     expect(seen.filter((entry) => entry.includes("zzqxprobe"))).toEqual([]);
     expect(page.url()).toMatch(/\/faq$/);
+    const stored = await page.evaluate(
+      () =>
+        document.cookie +
+        JSON.stringify(localStorage) +
+        JSON.stringify(sessionStorage),
+    );
+    expect(stored).not.toContain("zzqxprobe");
   });
 
   test("results update right away", async ({ page }) => {
     await search(page).fill("trial");
     await expect(page.locator(questions)).toHaveCount(1, { timeout: 100 });
+  });
+
+  test("every question has a named copy button and a distinct id", async ({
+    page,
+  }) => {
+    await expect(copyButtons(page)).toHaveCount(16);
+    const ids = await page
+      .locator("main details")
+      .evaluateAll((nodes) => nodes.map((node) => node.id));
+    expect(ids.every(Boolean)).toBe(true);
+    expect(new Set(ids).size).toBe(16);
+    const box = await copyButtons(page).first().boundingBox();
+    expect(box!.width).toBeGreaterThanOrEqual(44);
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+  });
+
+  for (const startOpen of [false, true]) {
+    test(`copy button copies the link and leaves the row alone (${startOpen ? "open" : "closed"})`, async ({
+      page,
+    }) => {
+      const row = page.locator(`#${selfHostId}`);
+      if (startOpen) await row.locator("summary").click();
+      await expect(row).toHaveJSProperty("open", startOpen);
+      await page
+        .getByRole("button", {
+          name: "Copy link: Can I self-host DocKosha today?",
+        })
+        .click();
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Link copied" }),
+      ).toBeVisible();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      expect(copied).toBe(`${new URL(page.url()).origin}/faq#${selfHostId}`);
+      await expect(row).toHaveJSProperty("open", startOpen);
+    });
+  }
+
+  test("a copied link opens its row below the header", async ({ context }) => {
+    const second = await context.newPage();
+    await second.goto(`/faq#${selfHostId}`);
+    const row = second.locator(`#${selfHostId}`);
+    await expect(row).toHaveJSProperty("open", true);
+    const top = await row.evaluate((node) => node.getBoundingClientRect().top);
+    const headerBottom = await second
+      .locator("header")
+      .first()
+      .evaluate((node) => node.getBoundingClientRect().bottom);
+    expect(top).toBeGreaterThanOrEqual(headerBottom - 1);
+    await expect(row).toBeInViewport();
+    await second.close();
+  });
+
+  for (const hash of ["does-not-exist", "%E0%A4%A"]) {
+    test(`unknown or broken link #${hash} does nothing`, async ({ page }) => {
+      await page.goto(`/faq#${hash}`);
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await expect(page.locator("main details[open]")).toHaveCount(0);
+    });
+  }
+
+  test("changing the hash, back and forward open the matching row", async ({
+    page,
+  }) => {
+    const open = (id: string) => page.locator(`#${id}`);
+    await page.evaluate(() => {
+      location.hash = "#do-you-offer-a-trial";
+    });
+    await expect(open("do-you-offer-a-trial")).toHaveJSProperty("open", true);
+    await expect(open("do-you-offer-a-trial")).toBeInViewport();
+    await page.evaluate(() => {
+      location.hash = "#how-do-watermarked-downloads-work";
+    });
+    await expect(open("how-do-watermarked-downloads-work")).toHaveJSProperty(
+      "open",
+      true,
+    );
+    await expect(open("how-do-watermarked-downloads-work")).toBeInViewport();
+    await page.goBack();
+    await expect(page).toHaveURL(/#do-you-offer-a-trial$/);
+    await expect(open("do-you-offer-a-trial")).toHaveJSProperty("open", true);
+    await expect(open("do-you-offer-a-trial")).toBeInViewport();
+    await page.goForward();
+    await expect(page).toHaveURL(/#how-do-watermarked-downloads-work$/);
+    await expect(open("how-do-watermarked-downloads-work")).toHaveJSProperty(
+      "open",
+      true,
+    );
+    await expect(open("how-do-watermarked-downloads-work")).toBeInViewport();
+  });
+
+  test("following a link clears a search that hides the question", async ({
+    page,
+  }) => {
+    await search(page).fill("zzzz");
+    await expect(page.locator(questions)).toHaveCount(0);
+    await page.evaluate(() => {
+      location.hash = "#do-you-offer-a-trial";
+    });
+    await expect(search(page)).toHaveValue("");
+    await expect(page.locator(questions)).toHaveCount(16);
+    const row = page.locator("#do-you-offer-a-trial");
+    await expect(row).toHaveJSProperty("open", true);
+    await expect(row).toBeInViewport();
+  });
+
+  test("a blocked clipboard shows the failure toast and leaves the row alone", async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error("denied"));
+    });
+    await copyButtons(page).first().click();
+    await expect(
+      page.getByRole("alert").filter({
+        hasText: "Couldn't copy the link. Your browser blocked it.",
+      }),
+    ).toBeVisible();
+    await expect(page.locator("main details").first()).toHaveJSProperty(
+      "open",
+      false,
+    );
+  });
+
+  test("keyboard reaches the copy button, shows focus and Enter copies", async ({
+    page,
+  }) => {
+    const row = page.locator(`#${selfHostId}`);
+    await row.locator("summary").focus();
+    await page.keyboard.press("Tab");
+    const button = page.getByRole("button", {
+      name: "Copy link: Can I self-host DocKosha today?",
+    });
+    await expect(button).toBeFocused();
+    const outline = await button.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return {
+        style: style.outlineStyle,
+        width: parseFloat(style.outlineWidth),
+      };
+    });
+    expect(outline.style).not.toBe("none");
+    expect(outline.width).toBeGreaterThan(0);
+    await expect
+      .poll(() => button.evaluate((node) => getComputedStyle(node).opacity))
+      .toBe("1");
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Link copied" }),
+    ).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(
+      new RegExp(`/faq#${selfHostId}$`),
+    );
   });
 
   test("without JavaScript questions still open and search is hidden", async ({

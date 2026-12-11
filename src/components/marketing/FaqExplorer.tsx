@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
+import FaqCopyLinkButton from "@/components/marketing/FaqCopyLinkButton";
 import FaqSections, {
   type FaqSection,
 } from "@/components/marketing/FaqSections";
@@ -31,6 +33,36 @@ const FaqExplorer: React.FC<FaqExplorerProps> = ({ sections }) => {
       items: section.items.map((item) => ({ ...item, id: ids[index++] })),
     }));
   }, [sections]);
+
+  const knownIds = useMemo(
+    () =>
+      new Set(
+        sectionsWithIds.flatMap((section) => section.items.map((i) => i.id)),
+      ),
+    [sectionsWithIds],
+  );
+
+  const goToHash = useCallback(() => {
+    let id: string;
+    try {
+      id = decodeURIComponent(window.location.hash.slice(1));
+    } catch {
+      return;
+    }
+    if (!knownIds.has(id)) return;
+    // The row may be hidden by a search; clear it and render before scrolling.
+    flushSync(() => setQuery(""));
+    const row = document.getElementById(id);
+    if (!(row instanceof HTMLDetailsElement)) return;
+    row.open = true;
+    row.scrollIntoView({ block: "start", behavior: "instant" });
+  }, [knownIds]);
+
+  useEffect(() => {
+    goToHash();
+    window.addEventListener("hashchange", goToHash);
+    return () => window.removeEventListener("hashchange", goToHash);
+  }, [goToHash]);
 
   const words = parseFaqQuery(query);
   const hiddenItemIds = new Set<string>();
@@ -90,7 +122,13 @@ const FaqExplorer: React.FC<FaqExplorerProps> = ({ sections }) => {
           </p>
         ) : null}
       </div>
-      <FaqSections hiddenItemIds={hiddenItemIds} sections={sectionsWithIds} />
+      <FaqSections
+        hiddenItemIds={hiddenItemIds}
+        renderItemAction={(item) => (
+          <FaqCopyLinkButton id={item.id} question={item.q} />
+        )}
+        sections={sectionsWithIds}
+      />
     </>
   );
 };
