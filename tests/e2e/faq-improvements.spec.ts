@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { seedDeniedAnalyticsConsentCookie } from "./helpers/cookies";
 import { blockExternalRequests, readJsonLdById } from "./helpers/marketing";
@@ -606,4 +608,298 @@ test.describe("Back to top @cloud", () => {
     );
     expect(sideways).toBe(false);
   });
+});
+
+// Edge cases found during end-to-end testing of the sprint.
+test.describe("FAQ edge cases @cloud", () => {
+  const problems: string[] = [];
+
+  test.beforeEach(async ({ page, context }) => {
+    problems.length = 0;
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    page.on("console", (message) => {
+      if (message.type() === "error") problems.push(message.text());
+    });
+    page.on("pageerror", (error) => problems.push(error.message));
+    await seedDeniedAnalyticsConsentCookie(context);
+    await blockExternalRequests(page);
+  });
+
+  test.afterEach(() => {
+    expect(problems).toEqual([]);
+  });
+
+  // Typing only works once React has hydrated.
+  const ready = async (page: Page) => {
+    await expect(async () => {
+      await search(page).fill("zzzz");
+      await expect(page.locator(questions)).toHaveCount(0, { timeout: 500 });
+    }).toPass();
+    await search(page).fill("");
+    await expect(page.locator(questions)).toHaveCount(16);
+  };
+
+  test("a long unbroken search at 320px causes no sideways scroll", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/faq");
+    await ready(page);
+    await search(page).fill("x".repeat(100));
+    await expect(
+      page.getByText("We couldn't find an answer for"),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth >
+          document.documentElement.clientWidth,
+      ),
+    ).toBe(false);
+  });
+
+  test("Escape clears the search and restores every question", async ({
+    page,
+  }) => {
+    await page.goto("/faq");
+    await ready(page);
+    await search(page).fill("zzzz");
+    await expect(page.locator(questions)).toHaveCount(0);
+    await search(page).press("Escape");
+    await expect(search(page)).toHaveValue("");
+    await expect(page.locator(questions)).toHaveCount(16);
+    await expect(page.getByRole("status")).toHaveText(
+      "Showing all 16 questions.",
+    );
+  });
+
+  test("odd input is matched as plain words", async ({ page }) => {
+    await page.goto("/faq");
+    await ready(page);
+    for (const [text, count] of [
+      ["[", 0],
+      ["\\", 0],
+      ["😀", 0],
+      ["مرحبا", 0],
+      ["     ", 16],
+      ["TRIAL", 1],
+      ["  trial   ", 1],
+    ] as const) {
+      await search(page).fill(text);
+      await expect(page.locator(questions), text).toHaveCount(count);
+    }
+  });
+
+  test("hidden rows are skipped by Tab and keep their open state", async ({
+    page,
+  }) => {
+    await page.goto("/faq");
+    await ready(page);
+    const trial = page.locator("#do-you-offer-a-trial");
+    await trial.locator("summary").click();
+    await expect(trial).toHaveJSProperty("open", true);
+    await search(page).fill("self-host");
+    await search(page).focus();
+    await page.keyboard.press("Tab");
+    await expect(page.locator(`#${selfHostId} summary`)).toBeFocused();
+    await search(page).fill("");
+    await expect(trial).toHaveJSProperty("open", true);
+  });
+
+  test("a missing clipboard API shows the failure toast", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: undefined,
+        configurable: true,
+      });
+    });
+    await page.goto("/faq");
+    await ready(page);
+    await copyButtons(page).first().click();
+    await expect(
+      page.getByRole("alert").filter({
+        hasText: "Couldn't copy the link. Your browser blocked it.",
+      }),
+    ).toBeVisible();
+  });
+
+  test("a link with a query string opens its row and copies a clean link", async ({
+    page,
+  }) => {
+    await page.goto("/faq?utm_source=newsletter#do-you-offer-a-trial");
+    await expect(page.locator("#do-you-offer-a-trial")).toHaveJSProperty(
+      "open",
+      true,
+    );
+    await page
+      .getByRole("button", { name: "Copy link: Do you offer a trial?" })
+      .click();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Link copied" }),
+    ).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      `${new URL(page.url()).origin}/faq#do-you-offer-a-trial`,
+    );
+  });
+
+  for (const viewport of [
+    { width: 320, height: 640 },
+    { width: 1440, height: 900 },
+  ]) {
+    for (const id of [
+      "what-is-dockosha",
+      "what-happens-when-i-upload-a-pptx-docx-xlsx-or-xlsm-file",
+      "what-can-i-track-with-analytics",
+    ]) {
+      test(`link #${id} at ${viewport.width}px opens below the header`, async ({
+        page,
+      }) => {
+        await page.setViewportSize(viewport);
+        await page.goto(`/faq#${id}`);
+        const row = page.locator(`#${id}`);
+        await expect(row).toHaveJSProperty("open", true);
+        const headerBottom = await page
+          .locator("header")
+          .first()
+          .evaluate((node) => node.getBoundingClientRect().bottom);
+        await expect
+          .poll(() => row.evaluate((node) => node.getBoundingClientRect().top))
+          .toBeGreaterThanOrEqual(headerBottom - 1);
+        await expect(row.locator("summary")).toBeInViewport({ ratio: 1 });
+      });
+    }
+  }
+
+  test("/faq loads with no layout shift", async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __cls: number };
+      w.__cls = 0;
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as unknown as {
+          value: number;
+          hadRecentInput: boolean;
+        }[]) {
+          if (!entry.hadRecentInput) w.__cls += entry.value;
+        }
+      }).observe({ type: "layout-shift", buffered: true });
+    });
+    await page.goto("/faq");
+    await ready(page);
+    const cls = await page.evaluate(
+      () => (window as unknown as { __cls: number }).__cls,
+    );
+    expect(cls).toBeLessThan(0.01);
+  });
+
+  test("keyboard back-to-top leaves a visible focus ring on the logo", async ({
+    page,
+  }) => {
+    await page.goto("/faq");
+    await scrollToY(page, 200);
+    await expect(backToTop(page)).toBeVisible();
+    await page.locator("footer a").first().focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(backToTop(page)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => scrollY(page)).toBe(0);
+    const logo = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
+      return {
+        focusVisible: el.matches(":focus-visible"),
+        outline: getComputedStyle(el).outlineStyle,
+      };
+    });
+    expect(logo.focusVisible).toBe(true);
+    expect(logo.outline).not.toBe("none");
+    await expect(backToTop(page)).toBeHidden();
+  });
+
+  test("every published blog post has the back-to-top button", async ({
+    page,
+  }) => {
+    const dir = path.join(process.cwd(), "src/content/blog");
+    const slugs = readdirSync(dir)
+      .filter((file) => file.endsWith(".md"))
+      .map(
+        (file) =>
+          /^slug:\s*"([^"]+)"/m.exec(
+            readFileSync(path.join(dir, file), "utf8"),
+          )?.[1] ?? file.replace(/\.md$/, ""),
+      );
+    expect(slugs.length).toBeGreaterThan(0);
+    for (const slug of slugs) {
+      const response = await page.goto(`/blog/${slug}`);
+      expect(response?.status(), slug).toBe(200);
+      await expect(async () => {
+        await scrollToY(page, 300);
+        await expect(backToTop(page)).toBeVisible({ timeout: 500 });
+      }, slug).toPass();
+    }
+  });
+
+  // BUG (Breaky, sprint E2E): following the same #question link again after a
+  // search hid that question fires no hashchange, so the row stays hidden.
+  test.fixme("following the current #question link again after a search shows it", async ({
+    page,
+  }) => {
+    await page.goto("/faq#do-you-offer-a-trial");
+    const row = page.locator("#do-you-offer-a-trial");
+    await expect(row).toHaveJSProperty("open", true);
+    await search(page).fill("watermark");
+    await expect(row).toBeHidden();
+    await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/faq#do-you-offer-a-trial";
+      document.body.append(link);
+      link.click();
+      link.remove();
+    });
+    await expect(search(page)).toHaveValue("");
+    await expect(row).toBeVisible();
+    await expect(row).toBeInViewport();
+  });
+
+  // BUG (Breaky, sprint E2E): from 375px to 1279px wide the back-to-top
+  // button floats over body text on /faq and blog posts. The plan only
+  // accepted this at 320px phones; the spec says it never covers page text.
+  for (const width of [768, 1024]) {
+    for (const target of backToTopPages) {
+      test.fixme(`back-to-top never covers text at ${width}px on ${target.name}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto(target.path);
+        const max = await page.evaluate(
+          () => document.documentElement.scrollHeight - window.innerHeight,
+        );
+        const start = await page.evaluate(() => window.innerHeight + 1);
+        for (let y = start; y <= max; y += 150) {
+          await page.evaluate(
+            (top) => window.scrollTo({ top, behavior: "instant" }),
+            y,
+          );
+          await expect(backToTop(page)).toBeVisible();
+          const box = (await backToTop(page).boundingBox())!;
+          const hits = await page.evaluate((b) => {
+            const found: string[] = [];
+            for (const el of document.querySelectorAll(
+              "main p, main li, main h2, main h3, main summary span",
+            )) {
+              for (const r of el.getClientRects()) {
+                if (
+                  b.x < r.right &&
+                  r.left < b.x + b.width &&
+                  b.y < r.bottom &&
+                  r.top < b.y + b.height
+                )
+                  found.push((el.textContent ?? "").trim().slice(0, 40));
+              }
+            }
+            return found;
+          }, box);
+          expect(hits, `scrollY ${y}`).toEqual([]);
+        }
+      });
+    }
+  }
 });
