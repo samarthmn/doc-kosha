@@ -42,26 +42,32 @@ const FaqExplorer: React.FC<FaqExplorerProps> = ({ sections }) => {
     [sectionsWithIds],
   );
 
-  const goToHash = useCallback(() => {
-    let id: string;
-    try {
-      id = decodeURIComponent(window.location.hash.slice(1));
-    } catch {
-      return;
-    }
-    if (!knownIds.has(id)) return;
-    // The row may be hidden by a search; clear it and render before scrolling.
-    flushSync(() => setQuery(""));
-    const row = document.getElementById(id);
-    if (!(row instanceof HTMLDetailsElement)) return;
-    row.open = true;
-    row.scrollIntoView({ block: "start", behavior: "instant" });
-  }, [knownIds]);
+  const goToHash = useCallback(
+    (clearSearch: boolean) => {
+      let id: string;
+      try {
+        id = decodeURIComponent(window.location.hash.slice(1));
+      } catch {
+        return;
+      }
+      if (!knownIds.has(id)) return;
+      // The row may be hidden by a search; clear it and render before
+      // scrolling. Only the hashchange event handler may flush: on load the
+      // search is still empty, and flushSync must not run inside an effect.
+      if (clearSearch) flushSync(() => setQuery(""));
+      const row = document.getElementById(id);
+      if (!(row instanceof HTMLDetailsElement)) return;
+      row.open = true;
+      row.scrollIntoView({ block: "start", behavior: "instant" });
+    },
+    [knownIds],
+  );
 
   useEffect(() => {
-    goToHash();
-    window.addEventListener("hashchange", goToHash);
-    return () => window.removeEventListener("hashchange", goToHash);
+    const onHashChange = () => goToHash(true);
+    goToHash(false);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
   }, [goToHash]);
 
   const words = parseFaqQuery(query);

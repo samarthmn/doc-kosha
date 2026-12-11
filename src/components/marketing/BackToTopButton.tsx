@@ -33,7 +33,7 @@ const BackToTopButton: React.FC = () => {
     <Button
       aria-label="Back to top"
       className={cn(
-        "fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 z-40 size-11 rounded-full bg-background shadow-md transition-opacity duration-200 motion-reduce:transition-none motion-reduce:duration-0 lg:bottom-4 lg:left-4",
+        "fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-3 z-40 size-11 rounded-full bg-background shadow-md transition-opacity duration-200 hover:bg-accent motion-reduce:transition-none motion-reduce:duration-0 lg:bottom-4 lg:left-4",
         !visible && "pointer-events-none invisible opacity-0",
       )}
       onClick={goToTop}

@@ -156,25 +156,41 @@ test.describe("FAQ improvements @cloud", () => {
     });
   }
 
-  test("a copied link opens its row below the header", async ({ context }) => {
-    const second = await context.newPage();
-    await second.goto(`/faq#${selfHostId}`);
-    const row = second.locator(`#${selfHostId}`);
+  // A fresh page load of /faq#hash, watched by the console collector. Going
+  // through about:blank stops Playwright treating it as a hash-only navigation.
+  const loadWithHash = async (page: Page, hash: string) => {
+    await page.goto("about:blank");
+    await page.goto(`/faq#${hash}`);
+  };
+
+  // Typing only works once React has hydrated, so a search that narrows the
+  // list is the signal that the page is ready.
+  const waitForHydration = async (page: Page) => {
+    await expect(async () => {
+      await search(page).fill("zzzz");
+      await expect(page.locator(questions)).toHaveCount(0, { timeout: 500 });
+    }).toPass();
+    await search(page).fill("");
+    await expect(page.locator(questions)).toHaveCount(16);
+  };
+
+  test("a copied link opens its row below the header", async ({ page }) => {
+    await loadWithHash(page, selfHostId);
+    const row = page.locator(`#${selfHostId}`);
     await expect(row).toHaveJSProperty("open", true);
     const top = await row.evaluate((node) => node.getBoundingClientRect().top);
-    const headerBottom = await second
+    const headerBottom = await page
       .locator("header")
       .first()
       .evaluate((node) => node.getBoundingClientRect().bottom);
     expect(top).toBeGreaterThanOrEqual(headerBottom - 1);
     await expect(row).toBeInViewport();
-    await second.close();
   });
 
   for (const hash of ["does-not-exist", "%E0%A4%A"]) {
     test(`unknown or broken link #${hash} does nothing`, async ({ page }) => {
-      await page.goto(`/faq#${hash}`);
-      await page.waitForTimeout(300);
+      await loadWithHash(page, hash);
+      await waitForHydration(page);
       expect(await page.evaluate(() => window.scrollY)).toBe(0);
       await expect(page.locator("main details[open]")).toHaveCount(0);
     });
@@ -407,7 +423,7 @@ test.describe("Back to top @cloud", () => {
         await expect(button).toBeHidden();
       });
 
-      test("cannot take focus while hidden, Tab reaches it when visible", async ({
+      test("cannot take focus while hidden, Shift+Tab from the footer reaches it when visible", async ({
         page,
       }) => {
         const hiddenFocus = await page.evaluate(() => {
@@ -456,10 +472,13 @@ test.describe("Back to top @cloud", () => {
           await backToTop(page).focus();
           await page.keyboard.press(key);
           await expect.poll(() => scrollY(page)).toBe(0);
-          const firstHeaderLink = await page.evaluate(
-            () => document.activeElement === document.querySelector("header a"),
-          );
-          expect(firstHeaderLink).toBe(true);
+          const focused = await page.evaluate(() => ({
+            isFirstHeaderLink:
+              document.activeElement === document.querySelector("header a"),
+            href: document.activeElement?.getAttribute("href"),
+          }));
+          expect(focused.isFirstHeaderLink).toBe(true);
+          expect(focused.href).toBe("/");
         });
       }
 
