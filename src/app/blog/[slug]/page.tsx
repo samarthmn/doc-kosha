@@ -9,6 +9,7 @@ import remarkGfm from "remark-gfm";
 import { clientEnv } from "@/lib/env";
 import { cn } from "@/lib/utils";
 import MarketingShell from "@/components/marketing/MarketingShell";
+import BackToTopButton from "@/components/marketing/BackToTopButton";
 import GlassCard from "@/components/marketing/GlassCard";
 import { Button } from "@/components/ui/button";
 import {
@@ -571,6 +572,7 @@ const BlogPostPage: React.FC<Props> = async ({ params }) => {
           __html: JSON.stringify(breadcrumbJsonLd),
         }}
       />
+      <BackToTopButton />
     </MarketingShell>
   );
 };
