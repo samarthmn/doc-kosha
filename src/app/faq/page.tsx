@@ -12,7 +12,7 @@ import faqCopy from "@/content/faq.json";
 
 export const metadata: Metadata = {
   title: "FAQ",
-  description: faqCopy.subtitle,
+  description: faqCopy.metaDescription,
   keywords: [
     "DocKosha FAQ",
     "secure document sharing",
@@ -24,13 +24,13 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     title: "DocKosha FAQ",
-    description: faqCopy.subtitle,
+    description: faqCopy.metaDescription,
     url: "/faq",
   },
   twitter: {
     card: "summary_large_image",
     title: "DocKosha FAQ",
-    description: faqCopy.subtitle,
+    description: faqCopy.metaDescription,
   },
 };
 
@@ -71,14 +71,14 @@ const FaqPage: React.FC = () => {
       <section className="pb-24">
         <div className="mx-auto max-w-[1200px] px-5 sm:px-8">
           <p className="mx-auto mb-8 max-w-3xl px-4 text-base leading-7 text-muted-foreground">
-            Running it yourself? Read the{" "}
+            Want to run DocKosha yourself? Start with the{" "}
             <Link
               className="text-primary underline underline-offset-4"
               href="/self-hosting"
             >
               self-hosting guide
-            </Link>{" "}
-            or inspect the{" "}
+            </Link>
+            , or look through the{" "}
             <a
               className="text-primary underline underline-offset-4"
               href="https://github.com/samarthmn/doc-kosha"
@@ -92,7 +92,7 @@ const FaqPage: React.FC = () => {
             >
               DocYantra
             </a>{" "}
-            repositories.
+            code on GitHub.
           </p>
           <FaqExplorer sections={faqCopy.sections} />
         </div>
@@ -117,12 +117,12 @@ const FaqPage: React.FC = () => {
           </div>
           <h2 className="text-2xl font-semibold">Still have questions?</h2>
           <p className="mt-3 max-w-xl text-muted-foreground">
-            Can&apos;t find the answer you&apos;re looking for? Please chat to
-            our friendly team.
+            If your answer isn&apos;t here, send us a message. Tell us what
+            you&apos;re trying to do and we&apos;ll get back to you.
           </p>
           <div className="mt-8">
             <Button asChild size="lg">
-              <Link href="/contact">Get in touch</Link>
+              <Link href="/contact">Send us a message</Link>
             </Button>
           </div>
         </MarketingContainer>

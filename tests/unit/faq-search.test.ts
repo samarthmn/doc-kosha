@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import faqCopy from "@/content/faq.json";
 import {
@@ -76,4 +77,21 @@ test("createFaqItemIds keeps the 16 public question ids", () => {
     "can-i-export-analytics-to-csv",
     "what-can-i-track-with-analytics",
   ]);
+});
+
+test("FAQ questions, answers and section titles are not reworded", () => {
+  const hash = createHash("sha256")
+    .update(JSON.stringify(faqCopy.sections))
+    .digest("hex");
+  assert.equal(
+    hash,
+    "3a26a31d1f9dc033a4f196179c0285b7075572b30e8068811b0d63ba47f21c78",
+  );
+});
+
+test("FAQ meta description keeps the original subtitle wording", () => {
+  assert.equal(
+    (faqCopy as { metaDescription?: string }).metaDescription,
+    "Quick answers about secure document sharing, virtual data rooms, analytics, and privacy.",
+  );
 });

@@ -287,6 +287,53 @@ test.describe("FAQ improvements @cloud", () => {
     await expect(first.locator("summary + div")).toBeVisible();
     await context.close();
   });
+
+  test("framing text is friendly and the meta description is unchanged", async ({
+    page,
+  }) => {
+    const main = page.locator("main");
+    await expect(main).toContainText(
+      "Have a question about DocKosha? Search below or browse by topic. You'll find answers on sharing, data rooms, analytics and privacy.",
+    );
+    await expect(main).toContainText(
+      "Want to run DocKosha yourself? Start with the self-hosting guide, or look through the DocKosha and DocYantra code on GitHub.",
+    );
+    await expect(
+      main.getByRole("link", { name: "self-hosting guide", exact: true }),
+    ).toHaveAttribute("href", "/self-hosting");
+    await expect(
+      main.getByRole("link", { name: "DocKosha", exact: true }),
+    ).toHaveAttribute("href", "https://github.com/samarthmn/doc-kosha");
+    await expect(
+      main.getByRole("link", { name: "DocYantra", exact: true }),
+    ).toHaveAttribute("href", "https://github.com/samarthmn/doc-yantra");
+    await expect(
+      main.getByRole("heading", { name: "Still have questions?" }),
+    ).toBeVisible();
+    await expect(main).toContainText(
+      "If your answer isn't here, send us a message. Tell us what you're trying to do and we'll get back to you.",
+    );
+    await expect(
+      main.getByRole("link", { name: "Send us a message" }),
+    ).toHaveAttribute("href", "/contact");
+    await expect(main).not.toContainText("Please chat to our friendly team");
+    await expect(main).not.toContainText("Get in touch");
+    await expect(main).not.toContainText("Quick answers about secure");
+
+    const meta =
+      "Quick answers about secure document sharing, virtual data rooms, analytics, and privacy.";
+    await expect(page).toHaveTitle("FAQ | DocKosha");
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+      "content",
+      meta,
+    );
+    await expect(
+      page.locator('meta[property="og:description"]'),
+    ).toHaveAttribute("content", meta);
+    await expect(
+      page.locator('meta[name="twitter:description"]'),
+    ).toHaveAttribute("content", meta);
+  });
 });
 
 const backToTopPages = [

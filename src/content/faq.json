@@ -1,7 +1,8 @@
 {
   "badge": "FAQ",
   "title": "Frequently asked questions",
-  "subtitle": "Quick answers about secure document sharing, virtual data rooms, analytics, and privacy.",
+  "subtitle": "Have a question about DocKosha? Search below or browse by topic. You'll find answers on sharing, data rooms, analytics and privacy.",
+  "metaDescription": "Quick answers about secure document sharing, virtual data rooms, analytics, and privacy.",
   "sections": [
     {
       "title": "Getting started",
