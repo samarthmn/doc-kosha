@@ -6,6 +6,7 @@ import MarketingHero from "@/components/marketing/MarketingHero";
 import MarketingSection from "@/components/marketing/layout/MarketingSection";
 import MarketingContainer from "@/components/marketing/layout/MarketingContainer";
 import { Button } from "@/components/ui/button";
+import BackToTopButton from "@/components/marketing/BackToTopButton";
 import FaqExplorer from "@/components/marketing/FaqExplorer";
 import faqCopy from "@/content/faq.json";
 
@@ -126,6 +127,7 @@ const FaqPage: React.FC = () => {
           </div>
         </MarketingContainer>
       </MarketingSection>
+      <BackToTopButton />
     </MarketingShell>
   );
 };

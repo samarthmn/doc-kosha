@@ -288,3 +288,256 @@ test.describe("FAQ improvements @cloud", () => {
     await context.close();
   });
 });
+
+const backToTopPages = [
+  { name: "FAQ", path: "/faq", text: "main details" },
+  {
+    name: "blog post",
+    path: "/blog/dockosha-free-forever-data-room-plan",
+    text: "main .prose",
+  },
+];
+
+const backToTop = (page: Page) =>
+  page.locator('button[aria-label="Back to top"]');
+
+const scrollToY = (page: Page, y: number | "end") =>
+  page.evaluate((target) => {
+    const top =
+      target === "end"
+        ? document.documentElement.scrollHeight
+        : window.innerHeight + target;
+    window.scrollTo({ top, behavior: "instant" });
+  }, y);
+
+const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
+
+const overlaps = (
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+) =>
+  a.x < b.x + b.width &&
+  b.x < a.x + a.width &&
+  a.y < b.y + b.height &&
+  b.y < a.y + a.height;
+
+test.describe("Back to top @cloud", () => {
+  const problems: string[] = [];
+
+  test.beforeEach(async ({ page }) => {
+    problems.length = 0;
+    page.on("console", (message) => {
+      if (message.type() === "error") problems.push(message.text());
+    });
+    page.on("pageerror", (error) => problems.push(error.message));
+    await blockExternalRequests(page);
+  });
+
+  test.afterEach(() => {
+    expect(problems).toEqual([]);
+  });
+
+  for (const target of backToTopPages) {
+    test.describe(target.name, () => {
+      test.beforeEach(async ({ page }) => {
+        await page.goto(target.path);
+      });
+
+      test("shows only after scrolling past one screen", async ({ page }) => {
+        const button = backToTop(page);
+        await expect(button).toBeHidden();
+        await scrollToY(page, 200);
+        await expect(button).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: "Back to top" }),
+        ).toHaveCount(1);
+        await page.evaluate(() =>
+          window.scrollTo({
+            top: window.innerHeight - 50,
+            behavior: "instant",
+          }),
+        );
+        await expect(button).toBeHidden();
+      });
+
+      test("cannot take focus while hidden, Tab reaches it when visible", async ({
+        page,
+      }) => {
+        const hiddenFocus = await page.evaluate(() => {
+          const el = document.querySelector<HTMLElement>(
+            'button[aria-label="Back to top"]',
+          );
+          el?.focus();
+          return document.activeElement === el;
+        });
+        expect(hiddenFocus).toBe(false);
+
+        for (let step = 0; step < 150; step += 1) {
+          await page.keyboard.press("Tab");
+          const bad = await page.evaluate(() => {
+            const el = document.activeElement;
+            return (
+              el?.getAttribute("aria-label") === "Back to top" &&
+              getComputedStyle(el).visibility === "hidden"
+            );
+          });
+          expect(bad).toBe(false);
+        }
+
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.locator("footer a").first().focus();
+        await expect(backToTop(page)).toBeVisible();
+        await page.keyboard.press("Shift+Tab");
+        await expect(backToTop(page)).toBeFocused();
+        const outline = await backToTop(page).evaluate((node) => {
+          const style = getComputedStyle(node);
+          return {
+            style: style.outlineStyle,
+            width: parseFloat(style.outlineWidth),
+          };
+        });
+        expect(outline.style).not.toBe("none");
+        expect(outline.width).toBeGreaterThan(0);
+      });
+
+      for (const key of ["Enter", "Space"]) {
+        test(`${key} scrolls to the top and focuses the logo link`, async ({
+          page,
+        }) => {
+          await scrollToY(page, 200);
+          await expect(backToTop(page)).toBeVisible();
+          await backToTop(page).focus();
+          await page.keyboard.press(key);
+          await expect.poll(() => scrollY(page)).toBe(0);
+          const firstHeaderLink = await page.evaluate(
+            () => document.activeElement === document.querySelector("header a"),
+          );
+          expect(firstHeaderLink).toBe(true);
+        });
+      }
+
+      test("reduced motion jumps at once with no fade", async ({ page }) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await scrollToY(page, 200);
+        await expect(backToTop(page)).toBeVisible();
+        const duration = await backToTop(page).evaluate(
+          (node) => getComputedStyle(node).transitionDuration,
+        );
+        expect(duration).toBe("0s");
+        await backToTop(page).click();
+        expect(await scrollY(page)).toBe(0);
+      });
+
+      for (const viewport of [
+        { width: 320, height: 640 },
+        { width: 1440, height: 900 },
+      ]) {
+        test(`does not overlap the cookie banner or footer links at ${viewport.width}px`, async ({
+          page,
+        }) => {
+          await page.setViewportSize(viewport);
+          const banner = page
+            .getByRole("heading", { name: "Privacy Preferences" })
+            .locator("xpath=ancestor::div[contains(@class,'fixed')][1]");
+          await expect(
+            page.getByRole("heading", { name: "Privacy Preferences" }),
+          ).toBeVisible({ timeout: 5000 });
+          await scrollToY(page, "end");
+          await expect(backToTop(page)).toBeVisible();
+          const box = (await backToTop(page).boundingBox())!;
+          const bannerBox = (await banner.boundingBox())!;
+          expect(overlaps(box, bannerBox), "banner").toBe(false);
+          const links = await page.locator("footer a").evaluateAll((nodes) =>
+            nodes.map((node) => {
+              const rect = node.getBoundingClientRect();
+              return {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: rect.height,
+              };
+            }),
+          );
+          expect(links.length).toBeGreaterThan(0);
+          for (const link of links) {
+            expect(overlaps(box, link), JSON.stringify(link)).toBe(false);
+          }
+          if (viewport.width === 1440) {
+            const column = await page
+              .locator(target.text)
+              .first()
+              .boundingBox();
+            expect(box.x + box.width).toBeLessThan(column!.x);
+          }
+        });
+      }
+
+      test("JavaScript off: the button is not visible", async ({ browser }) => {
+        const context = await browser.newContext({ javaScriptEnabled: false });
+        const noJs = await context.newPage();
+        await noJs.goto(target.path);
+        await expect(backToTop(noJs)).toBeHidden();
+        await context.close();
+      });
+    });
+  }
+
+  test("a very tall screen never shows the button on /faq", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 5000 });
+    await page.goto("/faq");
+    await page.evaluate(() =>
+      window.scrollTo({
+        top: document.documentElement.scrollHeight,
+        behavior: "instant",
+      }),
+    );
+    await page.waitForTimeout(300);
+    await expect(backToTop(page)).toBeHidden();
+  });
+
+  for (const path of ["/blog", "/pricing"]) {
+    test(`${path} has no back-to-top, search or copy-link controls`, async ({
+      page,
+    }) => {
+      await page.goto(path);
+      await scrollToY(page, "end");
+      await expect(
+        page.getByRole("button", { name: "Back to top", includeHidden: true }),
+      ).toHaveCount(0);
+      await expect(page.getByLabel("What would you like to know?")).toHaveCount(
+        0,
+      );
+      await expect(
+        page.getByRole("button", { name: /^Copy link/, includeHidden: true }),
+      ).toHaveCount(0);
+    });
+  }
+
+  test("touch targets and width at 320px on /faq", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/faq");
+    const input = await page
+      .getByLabel("What would you like to know?")
+      .boundingBox();
+    expect(input!.height).toBeGreaterThanOrEqual(44);
+    const copy = await page
+      .getByRole("button", { name: /^Copy link: / })
+      .first()
+      .boundingBox();
+    expect(copy!.width).toBeGreaterThanOrEqual(44);
+    expect(copy!.height).toBeGreaterThanOrEqual(44);
+    await scrollToY(page, 200);
+    await expect(backToTop(page)).toBeVisible();
+    const back = (await backToTop(page).boundingBox())!;
+    expect(back.width).toBeGreaterThanOrEqual(44);
+    expect(back.height).toBeGreaterThanOrEqual(44);
+    const sideways = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    expect(sideways).toBe(false);
+  });
+});
