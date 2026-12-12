@@ -174,8 +174,10 @@ export const postPublicEvent = async (args: {
   durationMs?: number;
   pageNumber?: number;
   sectionOffset?: number;
-}): Promise<void> => {
+  headers?: Record<string, string>;
+}): Promise<Record<string, unknown>> => {
   const res = await args.request.post("/api/public/events", {
+    headers: args.headers,
     data: {
       kind: "event",
       linkId: args.linkId,
@@ -190,6 +192,7 @@ export const postPublicEvent = async (args: {
     },
   });
   expect(res.status()).toBe(200);
+  return (await res.json()) as Record<string, unknown>;
 };
 
 export const postFeedback = async (args: {

@@ -36,6 +36,7 @@ import type { Theme } from "@/types/theme";
 import type { WatermarkOverlayModel } from "@/lib/watermark";
 import { analyticsDebugLog } from "@/lib/analytics/debug";
 import { trackProductEvent } from "@/lib/analytics/productEvents";
+import { DWELL_REPORT_INTERVAL_MS } from "@/lib/analytics/reportedDuration";
 import PdfViewerWithControls from "@/components/documents/pdf/PdfViewerWithControls";
 import { PdfViewerErrorState } from "@/components/documents/pdf/PdfViewerErrorState";
 import {
@@ -449,7 +450,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
     ],
   );
 
-  const isPageActive = usePageActivity();
+  const { isActive: isPageActive, countedUntil } = usePageActivity();
 
   const publicTrackingRef = useRef<PublicViewerTrackingHandlers | undefined>(
     publicTracking,
@@ -549,7 +550,8 @@ const Viewer: React.FC<DocumentViewerProps> = ({
       }
       const startedAt = pageDwellStartRef.current;
       if (startedAt === null) return;
-      const dwell = Date.now() - startedAt;
+      // Time past the idle limit never counts, even when this commit runs late.
+      const dwell = countedUntil(Date.now()) - startedAt;
       if (dwell > 500 && pageRef.current > 0) {
         const promise = publicTrackingRef.current.trackDocPageView(
           pageRef.current,
@@ -564,7 +566,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
       }
       pageDwellStartRef.current = null;
     },
-    [isPdfDocument],
+    [countedUntil, isPdfDocument],
   );
 
   const commitPageDwellRef = useRef(commitPageDwell);
@@ -714,7 +716,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
     const interval = window.setInterval(() => {
       commitPageDwellRef.current();
       startPageDwellRef.current(true);
-    }, 10000);
+    }, DWELL_REPORT_INTERVAL_MS);
     return () => {
       window.clearInterval(interval);
     };

@@ -3,7 +3,9 @@ type DeploymentEnv = "local" | "staging" | "production";
 const isDeploymentEnv = (v: unknown): v is DeploymentEnv =>
   v === "local" || v === "staging" || v === "production";
 
-const getDeploymentEnv = (): DeploymentEnv => {
+// Hosted builds set NEXT_PUBLIC_APP_ENV (inlined at build time); a production
+// build without it counts as production, so only local runs are ever "local".
+export const getDeploymentEnv = (): DeploymentEnv => {
   const publicEnv = process.env.NEXT_PUBLIC_APP_ENV;
   if (isDeploymentEnv(publicEnv)) return publicEnv;
 

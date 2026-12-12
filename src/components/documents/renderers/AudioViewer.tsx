@@ -9,6 +9,10 @@ import React, {
 } from "react";
 import { cn } from "@/lib/utils";
 import type { PublicViewerTrackingHandlers } from "@/hooks/usePublicViewerTracking";
+import {
+  MEDIA_SECTION_SECONDS,
+  mediaSectionDurationMs,
+} from "@/lib/analytics/reportedDuration";
 import UnsupportedWithDownload from "@/components/documents/renderers/UnsupportedWithDownload";
 import { MusicNote } from "@phosphor-icons/react";
 
@@ -60,7 +64,7 @@ const AudioViewer: React.FC<AudioViewerProps> = ({
       if (!tracking?.trackMediaBucket) return;
       if (bucket < 0) return;
       if (sentBuckets.current.has(bucket)) return;
-      const elapsed = Math.min(5000, Date.now() - bucketStartTs.current);
+      const elapsed = mediaSectionDurationMs(bucketStartTs.current, Date.now());
       if (elapsed <= 0) return;
       sentBuckets.current.add(bucket);
       bucketStartTs.current = Date.now();
@@ -90,7 +94,8 @@ const AudioViewer: React.FC<AudioViewerProps> = ({
    * Uses same bucketing strategy as video (5-second intervals) to track listening patterns.
    * See VideoViewer for detailed explanation of the bucketing algorithm.
    */
-  const currentBucket = (t: number) => Math.floor(t / 5) * 5;
+  const currentBucket = (t: number) =>
+    Math.floor(t / MEDIA_SECTION_SECONDS) * MEDIA_SECTION_SECONDS;
 
   if (!canPlay) {
     return (
@@ -145,9 +150,14 @@ const AudioViewer: React.FC<AudioViewerProps> = ({
               const a = e.currentTarget;
               const b = currentBucket(a.currentTime);
               activeBucketRef.current = b;
-              if (b >= 5 && !sentBuckets.current.has(b - 5)) {
-                flushBucket(b - 5);
+              const previous = b - MEDIA_SECTION_SECONDS;
+              if (previous >= 0 && !sentBuckets.current.has(previous)) {
+                flushBucket(previous);
               }
+            }}
+            onPlay={() => {
+              // Waiting before play, or a pause, never counts as listening.
+              bucketStartTs.current = Date.now();
             }}
             onPause={(e) => {
               if (!tracking?.trackMediaBucket) return;

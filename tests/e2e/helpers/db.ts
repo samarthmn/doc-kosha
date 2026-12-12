@@ -1000,6 +1000,34 @@ export const waitForViewerAnalytics = async (args: {
   throw new Error("Timed out waiting for viewer analytics");
 };
 
+// Everything a link's views have recorded: view count, reading time and
+// per-viewer records (the visit state behind revisit counts).
+export const getLinkAnalyticsTotals = async (
+  linkId: string,
+): Promise<{ views: number; timeMs: number; viewers: number }> => {
+  const svc = getServiceClient();
+  const { data, error } = await svc
+    .from("analytics_v2_resources_daily")
+    .select("total_views, total_time_ms")
+    .eq("link_id", linkId);
+  if (error) {
+    throw new Error(`Failed to read link analytics: ${error.message}`);
+  }
+  const { count, error: viewerError } = await svc
+    .from("analytics_v2_viewer_state")
+    .select("viewer_key", { count: "exact", head: true })
+    .eq("link_id", linkId);
+  if (viewerError) {
+    throw new Error(`Failed to read link viewers: ${viewerError.message}`);
+  }
+  const rows = data ?? [];
+  return {
+    views: rows.reduce((sum, row) => sum + Number(row.total_views), 0),
+    timeMs: rows.reduce((sum, row) => sum + Number(row.total_time_ms), 0),
+    viewers: count ?? 0,
+  };
+};
+
 export const waitForFeedback = async (linkId: string) => {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {

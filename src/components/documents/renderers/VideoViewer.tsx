@@ -10,6 +10,10 @@ import React, {
 import videojs from "video.js";
 import { cn } from "@/lib/utils";
 import type { PublicViewerTrackingHandlers } from "@/hooks/usePublicViewerTracking";
+import {
+  MEDIA_SECTION_SECONDS,
+  mediaSectionDurationMs,
+} from "@/lib/analytics/reportedDuration";
 import UnsupportedWithDownload from "@/components/documents/renderers/UnsupportedWithDownload";
 import { CircleNotch, FilmStrip } from "@phosphor-icons/react";
 import "video.js/dist/video-js.css";
@@ -96,15 +100,19 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
    * 1. Crossing into a new 5s boundary (onTimeUpdate)
    * 2. User pauses (capture partial bucket if >0ms elapsed)
    * 3. User seeks to different position (capture current partial bucket first)
+   *
+   * Each report is play time, at most one 5s section (far below the server's
+   * one-minute cap per report); paused time is not counted.
    */
-  const currentBucket = (t: number) => Math.floor(t / 5) * 5;
+  const currentBucket = (t: number) =>
+    Math.floor(t / MEDIA_SECTION_SECONDS) * MEDIA_SECTION_SECONDS;
 
   const flushBucket = useCallback(
     (bucket: number) => {
       if (!tracking?.trackMediaBucket) return;
       if (bucket < 0) return;
       if (sentBuckets.current.has(bucket)) return;
-      const elapsed = Math.min(5000, Date.now() - bucketStartTs.current);
+      const elapsed = mediaSectionDurationMs(bucketStartTs.current, Date.now());
       if (elapsed <= 0) return;
       sentBuckets.current.add(bucket);
       bucketStartTs.current = Date.now();
@@ -207,9 +215,15 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       const currentTime = player.currentTime() || 0;
       const bucket = currentBucket(currentTime);
       activeBucketRef.current = bucket;
-      if (bucket >= 5 && !sentBuckets.current.has(bucket - 5)) {
-        flushBucket(bucket - 5);
+      const previousBucket = bucket - MEDIA_SECTION_SECONDS;
+      if (previousBucket >= 0 && !sentBuckets.current.has(previousBucket)) {
+        flushBucket(previousBucket);
       }
+    };
+
+    // Waiting before play, or a pause, never counts as watching.
+    const handlePlay = () => {
+      bucketStartTs.current = Date.now();
     };
 
     const handlePause = () => {
@@ -228,12 +242,14 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     };
 
     player.on("timeupdate", handleTimeUpdate);
+    player.on("play", handlePlay);
     player.on("pause", handlePause);
     player.on("seeking", handleSeeking);
     player.on("ended", handleEnded);
 
     return () => {
       player.off("timeupdate", handleTimeUpdate);
+      player.off("play", handlePlay);
       player.off("pause", handlePause);
       player.off("seeking", handleSeeking);
       player.off("ended", handleEnded);

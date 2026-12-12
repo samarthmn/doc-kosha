@@ -27,7 +27,11 @@ import {
   normalizeViewerEmail,
 } from "@/server/linkAllowlist";
 import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
-import { isProbablyBot } from "@/server/analyticsBotFilter";
+import {
+  isLocalHeadlessAllowed,
+  isProbablyBot,
+} from "@/server/analyticsBotFilter";
+import { clampReportedDurationMs } from "@/lib/analytics/reportedDuration";
 import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability";
 import { createViewNotificationToken } from "@/server/viewNotification";
 import {
@@ -605,7 +609,9 @@ async function handleEvent(
 
   const sessionId = payload.sessionId ?? "";
   const pageNumber = payload.pageNumber ?? 0;
-  const durationMs = payload.durationMs ?? 0;
+  // One page_view or section_time report adds at most a minute (only those
+  // two events record a duration). Numbers already recorded stay as they are.
+  const durationMs = clampReportedDurationMs(payload.durationMs ?? 0);
   const sectionOffset = payload.sectionOffset ?? 0;
   const viewerEmail = normalizedEmail ?? "";
 
@@ -754,11 +760,14 @@ export async function POST(req: NextRequest) {
 
     try {
       if (payload.kind === PublicSubmissionKind.Event) {
-        const botCheck = isProbablyBot(req.headers);
-        if (botCheck.isBot) {
+        // Bots and headless browsers add no view, time or alert: their events
+        // return here, before anything is recorded. Only a local Playwright
+        // run may let headless browsers through (never a hosted build), and
+        // not for requests that send the strict bot-filter header.
+        const allowHeadless = isLocalHeadlessAllowed(req.headers);
+        if (isProbablyBot(req.headers, { allowHeadless })) {
           console.info("[Public Events] bot filtered", {
             event: payload.event,
-            reason: botCheck.reason ?? null,
           });
           const cookieResourceType =
             payload.resourceType === TrackerResourceType.DataRoom
