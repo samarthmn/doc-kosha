@@ -19,7 +19,9 @@ variables.
 Assign `staging.dockosha.com` to the `staging` Git branch using the preview
 environment and staging service credentials. Keep the production domains and
 production service credentials assigned to `main` through Vercel's production
-environment. Protect both branches with PR review and required checks.
+environment. Protect both branches with PR review and the five required checks
+`Lint`, `Typecheck`, `Unit tests`, `Build` and `E2E` (see
+[Pull request checks](../testing-docs/TESTING.md#pull-request-checks)).
 Keep Git fork protection enabled so outside pull requests require maintainer
 authorization before Vercel runs their code with the project's environment
 variables.
@@ -34,13 +36,19 @@ See the [contribution workflow](../CONTRIBUTING.md#branch-and-release-workflow).
 Other branches use preview deployments. A separate GitHub Actions deployment
 workflow and a GitHub Actions Vercel token are unnecessary for this setup.
 
-Public GitHub CI checks the source boundary and release tooling. The full
-maintainer application jobs are separately protected, manually dispatched,
-and restricted to GitHub's default branch. With `staging` configured as the
-default, run these checks on `staging` before opening the production release
-PR. Ensure the `maintainer-engine-ci` environment permits that branch while
-retaining its approval protections. A green public CI run alone does not
-certify an application build.
+Public GitHub CI checks the source boundary and release tooling. On every pull
+request, fork pull requests included, and on every push to `staging` and
+`main`, it also runs the five application checks: lint, typecheck, unit tests,
+the build and the default browser suite against local services. They use no
+secrets and no environment. The full maintainer application jobs are
+separately protected, manually dispatched, and restricted to GitHub's default
+branch; they add the format check, the engine unit gate, the audit-tool tests,
+the manifest and licence audits, the engine build-trace check and the engine
+browser suite. With `staging` configured as the default, run these
+checks on `staging` before opening the production release PR. Ensure the
+`maintainer-engine-ci` environment permits that branch while retaining its
+approval protections. Green checks do not replace the staging verification in
+the release checks below.
 
 ## Build settings
 

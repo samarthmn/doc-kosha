@@ -42,8 +42,71 @@ supabase test db --local
 uses `PLAYWRIGHT_BASE_URL`, defaulting to `http://localhost:3000`, and reads
 test mail from `MAILPIT_BASE_URL`, defaulting to `http://localhost:54324`.
 Default engine discovery and Playwright discovery exclude sample-dependent
-tests. Maintainers with `doc-kosha-private` use its documented sample-test
-entry points; missing fixtures or private packages are errors, not skips.
+tests. `pnpm e2e` also skips tests tagged `@engine`; `pnpm e2e:engine` runs
+only those. Maintainers with `doc-kosha-private` use its documented
+sample-test entry points; missing fixtures or private packages are errors, not
+skips.
+
+## Pull request checks
+
+Every pull request, from this repository or from a fork, runs five checks in
+the `CI` workflow (`.github/workflows/ci.yml`). They also run on every push to
+`staging` and `main`, and on no other event; on a push to any other branch
+they are listed as skipped, and the pull request's own run is the one that
+passes or fails. Each check is a separate job, so one failure never hides
+another.
+
+| Check        | What it runs                                                                            | Time limit |
+| ------------ | --------------------------------------------------------------------------------------- | ---------- |
+| `Lint`       | `pnpm lint`                                                                             | 20 minutes |
+| `Typecheck`  | `pnpm typecheck`                                                                        | 20 minutes |
+| `Unit tests` | `pnpm test:unit`                                                                        | 20 minutes |
+| `Build`      | `pnpm build`                                                                            | 20 minutes |
+| `E2E`        | starts local Supabase, MinIO and Mailpit, installs Chromium and WebKit, then `pnpm e2e` | 45 minutes |
+
+Mark exactly these five check names as required on `staging` and `main`:
+`Lint`, `Typecheck`, `Unit tests`, `Build` and `E2E`.
+
+To run them locally, run the same commands from this checkout: `pnpm lint`,
+`pnpm typecheck`, `pnpm test:unit` and `pnpm build`. For `E2E`, start the
+local services with `pnpm dev:backend:up`, install the browsers once with
+`pnpm exec playwright install --with-deps chromium webkit` (the system
+packages need `sudo`), stop any server on port 3000, and run `pnpm e2e`.
+Playwright then builds and starts the app itself. CI runs each check in a
+fresh checkout with no `.env.local`, using the placeholder settings written in
+the workflow; `E2E` replaces the Supabase URL and keys with the ones that
+`supabase start` prints.
+
+The checks run code from the pull request, so they hold nothing a fork could
+take:
+
+- No job uses a secret, a deployment environment or `pull_request_target`, and
+  the workflow token can only read the repository. No step is built from pull
+  request text such as its title or branch name.
+- Checkout keeps no credentials (`persist-credentials: false`), and Node.js
+  setup configures no registry and no cache, so a fork cannot leave a cache
+  for a later run to trust.
+- Every action is pinned to a full commit SHA, the same commit the rest of the
+  workflow uses.
+- Dependencies install with `pnpm install --frozen-lockfile --ignore-scripts`:
+  the locked versions only, from npmjs.com with no token, and no install
+  scripts.
+
+`E2E` uses the Supabase CLI 2.39.2, like the maintainer job, so a new migration
+must apply cleanly on that version. It runs `pnpm e2e`, which skips tests
+tagged `@engine`. Those are the engine browser suite, which the maintainer job
+runs with `pnpm e2e:engine`. A test that needs a DocYantra build newer than the
+locked release must carry the tag too, so that it runs only with
+`pnpm e2e:engine` on a local engine build (see
+[Local engine builds](#local-engine-builds)) and never in the five checks.
+
+The format check, the engine unit gate and the licence audit are not among the
+five; they stay in the maintainer jobs. The audit-tool tests run in the public
+source job and the maintainer jobs, and the database tests
+(`supabase test db --local`) run locally.
+`scripts/audit-tools.test.mjs` and `tests/unit/engine/package-freshness.test.ts`
+pin the five jobs and the rules above, so change them together with the
+workflow.
 
 ## Local engine builds
 
@@ -142,9 +205,10 @@ a visual cover.
 Run the focused test for a changed area first, then the commands in the
 [README](../README.md). CI uses synthetic local configuration and does not access
 customer data or use engine package/source contents as fixtures or published
-test artifacts; use synthetic documents instead. The maintainer checks install
+test artifacts; use synthetic documents instead. The
+[pull request checks](#pull-request-checks) and the maintainer checks install
 the four DocYantra packages from npmjs.com with no token, and the workflow uses
-no repository secrets; public source CI installs nothing. The
+no repository secrets; the public source job installs nothing. The
 same public repository workflow supports a manual `run_maintainer_engine`
 opt-in, default false, protected by the `maintainer-engine-ci` environment and
 restricted to GitHub's default branch (`staging` in the documented workflow).

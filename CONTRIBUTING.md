@@ -53,10 +53,11 @@ and contribution PRs. Reserve `main` for verified production releases.
 4. Merging the release PR triggers the production build and deployment to
    `www.dockosha.com` once the Git integration is configured.
 
-Protect both branches with PR review and required checks. If an emergency fix
-is released through a PR directly to `main`, merge `main` back into `staging`
-before continuing development. The licensing and CLA gate below still applies
-to contributions targeting `staging`.
+Protect both branches with PR review and the required checks listed in
+[Pull request checks](./testing-docs/TESTING.md#pull-request-checks). If an
+emergency fix is released through a PR directly to `main`, merge `main` back
+into `staging` before continuing development. The licensing and CLA gate below
+still applies to contributions targeting `staging`.
 
 See [Maintainer Vercel deployments](./docs/vercel-deployment.md) for branch,
 domain, environment, and release-check configuration.

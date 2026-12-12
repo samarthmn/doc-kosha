@@ -64,7 +64,8 @@ Manifest and secret audits default to `--source=export`, the filtered current
 working tree. `--source=candidate` strictly rejects non-public paths without
 reading ignored credential buffers; `--source=committed` reads immutable HEAD
 tree/blob data. These checks use only Node's built-in modules (apart from the
-pinned Gitleaks executable), so the public CI job does not install packages.
+pinned Gitleaks executable), so the public source job in CI does not install
+packages.
 
 ## Application checks
 
@@ -78,7 +79,11 @@ pnpm build
 
 The full application checks require the DocYantra packages and the local
 services. For the full local browser suite, start the local services and run
-`pnpm e2e`. Database tests use `supabase test db --local`. To run the app on an
+`pnpm e2e`. Every pull request runs `pnpm lint`, `pnpm typecheck`,
+`pnpm test:unit`, `pnpm build` and `pnpm e2e` as the checks `Lint`,
+`Typecheck`, `Unit tests`, `Build` and `E2E` (see
+[Pull request checks](./testing-docs/TESTING.md#pull-request-checks)).
+Database tests use `supabase test db --local`. To run the app on an
 unreleased DocYantra build, use `pnpm engine:local` and `pnpm engine:release`
 (see [Testing](./testing-docs/TESTING.md#local-engine-builds)).
 

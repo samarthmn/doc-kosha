@@ -38,6 +38,7 @@ type WorkflowStep = {
 type WorkflowJob = {
   environment?: string;
   if?: string;
+  name?: string;
   needs?: string;
   steps: WorkflowStep[];
 };
@@ -49,6 +50,9 @@ type ParsedWorkflow = {
     };
   };
 };
+// The checks every pull request runs (DK-10). They run code from forks, so
+// they are held to the same pins as every other job.
+const PULL_REQUEST_CHECKS = ["Lint", "Typecheck", "Unit tests", "Build", "E2E"];
 
 const readPackage = (name: string) => {
   const manifestPath = requireCjs.resolve(`${name}/package.json`);
@@ -208,7 +212,16 @@ test("CI actions use immutable upstream commit pins", () => {
       "utf8",
     ),
   ) as Pick<ParsedWorkflow, "jobs">;
-  const actionReferences = Object.values(workflow.jobs).flatMap((job) =>
+  const jobs = Object.values(workflow.jobs);
+  for (const name of PULL_REQUEST_CHECKS) {
+    const job = jobs.find((candidate) => candidate.name === name);
+    assert.ok(job, `ci.yml has no job named ${name}`);
+    assert.ok(
+      job.steps.some((step) => step.uses?.startsWith("actions/checkout@")),
+      `${name} must check out the source with a pinned action`,
+    );
+  }
+  const actionReferences = jobs.flatMap((job) =>
     job.steps
       .map((step) => step.uses)
       .filter(
@@ -216,11 +229,23 @@ test("CI actions use immutable upstream commit pins", () => {
       ),
   );
   assert.ok(actionReferences.length > 0);
+  const pinsByAction = new Map<string, Set<string>>();
   for (const reference of actionReferences) {
     assert.match(
       reference,
       /^[^@\s]+@[0-9a-f]{40}$/u,
       "CI action is not pinned to a full commit SHA: " + reference,
+    );
+    const [action, pin] = reference.split("@") as [string, string];
+    pinsByAction.set(action, (pinsByAction.get(action) ?? new Set()).add(pin));
+  }
+  // One reviewed commit per action across the workflow, so a new job reuses
+  // the pins already in the file instead of introducing an unreviewed one.
+  for (const [action, pins] of pinsByAction) {
+    assert.equal(
+      pins.size,
+      1,
+      `${action} is pinned to more than one commit: ${[...pins].join(", ")}`,
     );
   }
 });
