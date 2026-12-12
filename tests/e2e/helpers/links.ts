@@ -250,21 +250,3 @@ export const postFeedback = async (args: {
   });
   expect(res.status()).toBe(200);
 };
-
-export const postQuestion = async (args: {
-  request: APIRequestContext;
-  linkId: string;
-  documentId: string;
-  question: string;
-}): Promise<void> => {
-  const res = await args.request.post("/api/public/events", {
-    data: {
-      kind: "qa",
-      linkId: args.linkId,
-      resourceId: args.documentId,
-      resourceType: "document",
-      question: args.question,
-    },
-  });
-  expect(res.status()).toBe(200);
-};

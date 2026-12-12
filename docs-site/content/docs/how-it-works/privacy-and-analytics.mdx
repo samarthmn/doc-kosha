@@ -12,7 +12,7 @@ Two different analytics systems run in DocKosha, with different rules. Reviewers
 
 ## Viewer analytics
 
-When someone opens a shared link, the workspace that shared it gets a record of that access. Events are recorded server-side by `src/app/api/public/events/route.ts` for entitled workspaces. The event model is deliberately small: `view`, `download`, `page_view`, `section_time`, plus `feedback` and `qa` submissions.
+When someone opens a shared link, the workspace that shared it gets a record of that access. Events are recorded server-side by `src/app/api/public/events/route.ts` for entitled workspaces. The event model is deliberately small: `view`, `download`, `page_view`, `section_time`, plus `feedback` submissions.
 
 ### Raw IP addresses are never stored
 

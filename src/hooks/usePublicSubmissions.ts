@@ -189,30 +189,8 @@ export const usePublicSubmissions = () => {
     [callIngest],
   );
 
-  const submitQA = useCallback(
-    async (args: {
-      linkId: string;
-      resourceId: string;
-      resourceType?: TrackerResourceType;
-      question: string;
-      answer?: string | null;
-      workspaceId?: string;
-    }): Promise<void> => {
-      await callIngest({
-        kind: PublicSubmissionKind.Qa,
-        linkId: args.linkId,
-        resourceId: args.resourceId,
-        resourceType: args.resourceType ?? TrackerResourceType.Document,
-        workspaceId: args.workspaceId,
-        question: args.question,
-        answer: args.answer ?? null,
-      });
-    },
-    [callIngest],
-  );
-
   return useMemo(
-    () => ({ insertEvent, submitFeedback, submitQA }),
-    [insertEvent, submitFeedback, submitQA],
+    () => ({ insertEvent, submitFeedback }),
+    [insertEvent, submitFeedback],
   );
 };

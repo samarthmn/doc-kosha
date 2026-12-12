@@ -3,7 +3,6 @@ import { TrackerEvent, TrackerResourceType } from "./publicTracker";
 export enum PublicSubmissionKind {
   Event = "event",
   Feedback = "feedback",
-  Qa = "qa",
 }
 
 export interface PublicEventSubmission {
@@ -29,15 +28,5 @@ export interface PublicFeedbackSubmission {
   submission: unknown;
 }
 
-export interface PublicQASubmission {
-  kind: PublicSubmissionKind.Qa;
-  linkId: string;
-  resourceId: string;
-  resourceType?: TrackerResourceType;
-  workspaceId?: string;
-  question: string;
-  answer?: string | null;
-}
-
 export type PublicSubmissionRequest =
-  PublicEventSubmission | PublicFeedbackSubmission | PublicQASubmission;
+  PublicEventSubmission | PublicFeedbackSubmission;

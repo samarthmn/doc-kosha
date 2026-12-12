@@ -2,10 +2,8 @@ import { z } from "zod";
 import { clientEnv } from "@/lib/env";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { claimEmailDelivery, sendClaimedEmail } from "@/server/emailDeliveries";
-import {
-  buildViewAlertEmail,
-  type ViewAlertRecipientRole,
-} from "@/server/emails/templates/viewAlert";
+import { buildViewAlertEmail } from "@/server/emails/templates/viewAlert";
+import { resolveLinkNotificationRecipients } from "@/server/linkNotificationRecipients";
 import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
 import {
   decideViewAlert,
@@ -101,51 +99,6 @@ export type ViewAlertDeliveryDependencies = {
   markAlertSent: (visitId: string, at: Date) => Promise<void>;
 };
 
-type Recipient = {
-  userId: string;
-  email: string;
-  role: ViewAlertRecipientRole;
-};
-
-/**
- * The link's creator (while still a member) and the workspace's creator, one
- * email each; one email when they are the same person.
- */
-const resolveRecipients = async (
-  link: ViewAlertLink,
-  workspace: { createdBy: string },
-  deps: ViewAlertDeliveryDependencies,
-): Promise<Recipient[]> => {
-  const candidates: Array<{ userId: string; role: ViewAlertRecipientRole }> =
-    [];
-  if (link.createdBy && link.createdBy === workspace.createdBy) {
-    candidates.push({
-      userId: link.createdBy,
-      role: "link_and_workspace_creator",
-    });
-  } else {
-    if (
-      link.createdBy &&
-      (await deps.isWorkspaceMember(link.workspaceId, link.createdBy))
-    ) {
-      candidates.push({ userId: link.createdBy, role: "link_creator" });
-    }
-    candidates.push({
-      userId: workspace.createdBy,
-      role: "workspace_creator",
-    });
-  }
-
-  const recipients: Recipient[] = [];
-  for (const candidate of candidates) {
-    const email = (await deps.loadUserEmail(candidate.userId))?.trim();
-    if (email) {
-      recipients.push({ ...candidate, email });
-    }
-  }
-  return recipients;
-};
-
 /**
  * Handles one queued 'view-alert' job: waits while the visit is active, then
  * sends one email per recipient for the visit and marks it alerted. Throws
@@ -199,7 +152,15 @@ export async function deliverViewAlert(
   const workspace = await deps.loadWorkspace(link.workspaceId);
   if (!workspace) return "skipped";
 
-  const recipients = await resolveRecipients(link, workspace, deps);
+  // The link's creator (while still a member) and the workspace's creator.
+  const recipients = await resolveLinkNotificationRecipients(
+    {
+      workspaceId: link.workspaceId,
+      linkCreatedBy: link.createdBy,
+      workspaceCreatedBy: workspace.createdBy,
+    },
+    deps,
+  );
   if (recipients.length === 0) return "skipped";
 
   const subject = await deps.loadSubject(link, visit);

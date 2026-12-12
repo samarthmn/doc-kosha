@@ -2858,6 +2858,7 @@ export type Database = {
           resource_id: string
           resource_type: Database["public"]["Enums"]["resource_type"]
           submission: Json
+          viewer_email: string | null
           workspace_id: string
         }
         Insert: {
@@ -2868,6 +2869,7 @@ export type Database = {
           resource_id: string
           resource_type: Database["public"]["Enums"]["resource_type"]
           submission: Json
+          viewer_email?: string | null
           workspace_id: string
         }
         Update: {
@@ -2878,6 +2880,7 @@ export type Database = {
           resource_id?: string
           resource_type?: Database["public"]["Enums"]["resource_type"]
           submission?: Json
+          viewer_email?: string | null
           workspace_id?: string
         }
         Relationships: [

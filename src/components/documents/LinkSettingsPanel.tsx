@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -213,6 +213,7 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
 }) => {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const emailSchema = useMemo(() => z.string().email(), []);
+  const commentsVisibilityId = useId();
   const [newAllowlistEmail, setNewAllowlistEmail] = useState("");
   const [allowlistError, setAllowlistError] = useState<string | null>(null);
   const [newBlocklistEmail, setNewBlocklistEmail] = useState("");
@@ -1442,6 +1443,13 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                                 Let viewers create text-anchored comments in the
                                 PDF viewer.
                               </p>
+                              <p
+                                id={commentsVisibilityId}
+                                className="text-xs text-muted-foreground"
+                              >
+                                Everyone who opens this link can read every
+                                comment.
+                              </p>
                             </div>
                             <Switch
                               checked={settings.commentsEnabled}
@@ -1449,6 +1457,7 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                                 update("commentsEnabled", value)
                               }
                               aria-label="Toggle comments"
+                              aria-describedby={commentsVisibilityId}
                             />
                           </div>
                           {settings.commentsEnabled ? (

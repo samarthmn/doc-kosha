@@ -12,6 +12,7 @@ type DataRoomRow = Database["public"]["Tables"]["data_rooms"]["Row"];
 type FolderRow = Database["public"]["Tables"]["folders"]["Row"];
 type NdaSignatureRow = Database["public"]["Tables"]["nda_signatures"]["Row"];
 type LinkVisitRow = Database["public"]["Tables"]["link_visits"]["Row"];
+type FeedbackRow = Database["public"]["Tables"]["feedback"]["Row"];
 type LifecycleEmailJobRow =
   Database["public"]["Tables"]["lifecycle_email_jobs"]["Row"];
 type WorkspaceStorageCurrentRow =
@@ -1085,18 +1086,17 @@ export const waitForFeedback = async (linkId: string) => {
   throw new Error("Timed out waiting for feedback row");
 };
 
-export const waitForQa = async (linkId: string) => {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    const { data, error } = await getServiceClient()
-      .from("qas")
-      .select("id")
-      .eq("link_id", linkId)
-      .limit(1);
-    if (!error && data?.[0]) return data[0];
-    await sleep(500);
-  }
-  throw new Error("Timed out waiting for Q&A row");
+// The feedback the events route saved for a link, oldest first.
+export const getFeedbackRows = async (
+  linkId: string,
+): Promise<FeedbackRow[]> => {
+  const { data, error } = await getServiceClient()
+    .from("feedback")
+    .select("*")
+    .eq("link_id", linkId)
+    .order("created_at", { ascending: true });
+  if (error) throw new Error(`Failed to read feedback: ${error.message}`);
+  return data ?? [];
 };
 
 export const waitForNdaSignature = async (args: {

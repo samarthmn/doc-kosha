@@ -1,4 +1,5 @@
 import type { LifecycleModuleHandlers } from "@/modules/lifecycle-email/server";
+import { deliverFeedbackEmail } from "@/modules/feedback/server/feedbackDelivery";
 import { deliverViewAlert } from "@/modules/view-alerts/server/viewAlertDelivery";
 
 /**
@@ -8,4 +9,5 @@ import { deliverViewAlert } from "@/modules/view-alerts/server/viewAlertDelivery
  */
 export const lifecycleModuleHandlers: LifecycleModuleHandlers = {
   viewAlert: (visitId) => deliverViewAlert(visitId),
+  feedbackReceived: (feedbackId) => deliverFeedbackEmail(feedbackId),
 };

@@ -22,6 +22,7 @@ import {
   buildTrialEndingSoonEmail,
   buildInactiveOwnerEmail,
   buildViewAlertEmail,
+  buildFeedbackReceivedEmail,
   buildWorkspaceInviteAcceptedEmail,
 } from "../../src/server/emails/templates";
 
@@ -91,6 +92,37 @@ const previews = [
       startedAt: new Date("2026-12-12T14:05:00.000Z"),
       readingMs: 45_000,
       analyticsUrl: "https://dockosha.com/data-rooms/demo-room/analytics",
+      recipientRole: "workspace_creator",
+      workspaceName: "Acme Capital",
+    }).html,
+  },
+  {
+    file: "feedback-received-document.html",
+    html: buildFeedbackReceivedEmail({
+      resourceType: "document",
+      documentTitle: "Q3 Investor Update",
+      senderEmail: "jamie@example.com",
+      message: "Page 3 has last year's numbers.\nCould you send the update?",
+      linkName: "Investor link",
+      receivedAt: new Date("2026-12-12T14:05:00.000Z"),
+      analyticsUrl:
+        "https://dockosha.com/documents/view/demo-doc/analytics#feedback",
+      recipientRole: "link_and_workspace_creator",
+      workspaceName: "Acme Capital",
+    }).html,
+  },
+  {
+    file: "feedback-received-data-room.html",
+    html: buildFeedbackReceivedEmail({
+      resourceType: "data_room",
+      dataRoomName: "Series A Data Room",
+      fileName: "Cap table.xlsx",
+      senderEmail: null,
+      message: "The cap table link is broken.",
+      linkName: "Room link",
+      receivedAt: new Date("2026-12-12T14:05:00.000Z"),
+      analyticsUrl:
+        "https://dockosha.com/data-rooms/demo-room/analytics#feedback",
       recipientRole: "workspace_creator",
       workspaceName: "Acme Capital",
     }).html,

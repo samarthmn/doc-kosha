@@ -50,6 +50,7 @@ import { cn } from "@/lib/utils";
 import { showError } from "@/lib/toast";
 import { formatDuration } from "@/lib/format";
 import { resolveViewerInsightsRpcState } from "@/components/analytics/viewerInsightsState";
+import FeedbackList from "@/components/analytics/FeedbackList";
 /* datetimeLocal helpers now delegated to AnalyticsFilterBar */
 
 const PageTimeBarChart = dynamic(
@@ -1625,6 +1626,12 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
             />
           </div>
         </section>
+
+        <FeedbackList
+          resourceType="data_room"
+          resourceId={dataRoom.id}
+          workspaceId={dataRoom.workspace_id}
+        />
       </div>
     </PageContainer>
   );

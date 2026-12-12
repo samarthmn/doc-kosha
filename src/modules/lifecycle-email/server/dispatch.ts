@@ -11,6 +11,7 @@ type Result = "sent" | "skipped" | "deferred";
  */
 export type LifecycleModuleHandlers = {
   viewAlert: (visitId: string) => Promise<Result>;
+  feedbackReceived: (feedbackId: string) => Promise<Result>;
 };
 
 export async function dispatchLifecycleJob(
@@ -30,6 +31,12 @@ export async function dispatchLifecycleJob(
   if (job.email_key === "view-alert") {
     const payload = z.object({ visitId: z.string().uuid() }).parse(job.payload);
     return handlers.viewAlert(payload.visitId);
+  }
+  if (job.email_key === "feedback-received") {
+    const payload = z
+      .object({ feedbackId: z.string().uuid() })
+      .parse(job.payload);
+    return handlers.feedbackReceived(payload.feedbackId);
   }
   return handlers.workspace(job);
 }

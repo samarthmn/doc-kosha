@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  PUBLIC_FEEDBACK_SUBMISSION_MAX_CHARS,
-  PUBLIC_QA_ANSWER_MAX_CHARS,
-  PUBLIC_QA_QUESTION_MAX_CHARS,
-} from "@/lib/constants";
+import { PUBLIC_FEEDBACK_SUBMISSION_MAX_CHARS } from "@/lib/constants";
 
 const isBoundedJson = (value: unknown): boolean => {
   try {
@@ -17,20 +13,13 @@ const isBoundedJson = (value: unknown): boolean => {
   }
 };
 
+/**
+ * A viewer's feedback: one message. Other keys, the browser's email included,
+ * are dropped; the server adds the verified email itself.
+ */
 export const publicFeedbackSubmissionSchema = z
-  .unknown()
+  .object({ message: z.string().trim().min(1) })
   .refine(isBoundedJson, { message: "Feedback submission is too large" });
-
-export const publicQAQuestionSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(PUBLIC_QA_QUESTION_MAX_CHARS);
-
-export const publicQAAnswerSchema = z
-  .string()
-  .trim()
-  .max(PUBLIC_QA_ANSWER_MAX_CHARS);
 
 export const sanitizePublicFeedbackSubmission = (
   submission: unknown,

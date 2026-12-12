@@ -63,6 +63,7 @@ const lifecycleEmailJobSchema = z.object({
     "workspace-invite-accepted",
     "login-session",
     "view-alert",
+    "feedback-received",
   ]),
   workspace_id: z.string().uuid().nullable(),
   user_id: z.string().uuid().nullable(),

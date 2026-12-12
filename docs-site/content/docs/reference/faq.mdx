@@ -154,9 +154,9 @@ Four core events, recorded server-side for entitled workspaces:
 | `page_view`    | Time spent on a specific page |
 | `section_time` | Time spent in a media section |
 
-Viewer-submitted `feedback` and `qa` events are recorded when those surfaces are
-enabled on the link. Country is derived server-side on the `view` event and kept
-only as aggregated counts. Viewer analytics are pruned at 365 days.
+Viewer-submitted `feedback` is recorded only while the link allows feedback.
+Country is derived server-side on the `view` event and kept only as aggregated
+counts. Viewer analytics are pruned at 365 days.
 
 Collection and presentation are separate questions. Viewer analytics,
 page-level events, country aggregates, media sections, and the shipped export

@@ -21,6 +21,7 @@ import {
   buildTrialEndingSoonEmail,
   buildInactiveOwnerEmail,
   buildViewAlertEmail,
+  buildFeedbackReceivedEmail,
   buildWorkspaceInviteAcceptedEmail,
 } from "../../src/server/emails/templates";
 
@@ -103,6 +104,50 @@ const roomVisited = buildViewAlertEmail({
 });
 assertIncludes(roomVisited.html, "Financials.xlsx", "Room alert html");
 assertIncludes(roomVisited.text, "Someone visited", "Room alert text");
+
+const feedbackReceived = buildFeedbackReceivedEmail({
+  resourceType: "document",
+  documentTitle: "Q3 Investor Update",
+  senderEmail: "jamie@example.com",
+  message: "Page 3 is <b>wrong</b>.\nPlease fix.",
+  linkName: "Investor link",
+  receivedAt: new Date("2026-12-12T14:05:00.000Z"),
+  analyticsUrl:
+    "https://dockosha.com/documents/view/demo-doc/analytics#feedback",
+  recipientRole: "link_creator",
+  workspaceName: "Acme Capital",
+});
+assertIncludes(
+  feedbackReceived.subject,
+  "jamie@example.com left feedback on Q3 Investor Update",
+  "Feedback subject",
+);
+assertIncludes(
+  feedbackReceived.html,
+  "Page 3 is &lt;b&gt;wrong&lt;/b&gt;.<br>Please fix.",
+  "Feedback html",
+);
+assertNotIncludes(feedbackReceived.html, "<b>wrong</b>", "Feedback html");
+assertIncludes(feedbackReceived.text, "Allow feedback", "Feedback text");
+
+const roomFeedback = buildFeedbackReceivedEmail({
+  resourceType: "data_room",
+  dataRoomName: "Series A Data Room",
+  fileName: "Cap table.xlsx",
+  senderEmail: null,
+  message: "The cap table link is broken.",
+  linkName: "Room link",
+  receivedAt: new Date("2026-12-12T14:05:00.000Z"),
+  analyticsUrl: "https://dockosha.com/data-rooms/demo-room/analytics#feedback",
+  recipientRole: "workspace_creator",
+  workspaceName: "Acme Capital",
+});
+assertIncludes(
+  roomFeedback.text,
+  "Someone left feedback",
+  "Room feedback text",
+);
+assertIncludes(roomFeedback.html, "Cap table.xlsx", "Room feedback html");
 
 const ndaViewer = buildNdaSignedViewerEmail({
   resourceTitle: "Series A Data Room",

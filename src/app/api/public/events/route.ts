@@ -16,8 +16,12 @@ import {
   type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
-import { ResourceType as ResourceTypeSchema } from "@/lib/validators/events";
-import type { Database, Json } from "@/types/generated/supabase";
+import {
+  PublicEventsRequestSchema,
+  type PublicEventsRequest,
+  ResourceType as ResourceTypeSchema,
+} from "@/lib/validators/events";
+import type { Database } from "@/types/generated/supabase";
 import {
   TrackerEvent,
   TrackerResourceType,
@@ -34,12 +38,6 @@ import {
 import { clampReportedDurationMs } from "@/lib/analytics/reportedDuration";
 import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability";
 import {
-  publicFeedbackSubmissionSchema,
-  publicQAAnswerSchema,
-  publicQAQuestionSchema,
-  sanitizePublicFeedbackSubmission,
-} from "@/lib/validators/publicSubmissions";
-import {
   requiresVerifiedViewerEmail,
   shouldPersistViewerEmail,
 } from "@/lib/publicLinkEmailPolicy";
@@ -48,124 +46,26 @@ import {
   hashViewerKey,
   recordVisitActivity,
 } from "@/modules/view-alerts/server/visits";
+import {
+  submitPublicFeedback,
+  type SubmitPublicFeedbackResult,
+} from "@/modules/feedback/server/submitFeedback";
 
 type ResourceType = z.infer<typeof ResourceTypeSchema>;
 
-const EventSchema = z.object({
-  kind: z.literal(PublicSubmissionKind.Event),
-  linkId: z.string().uuid(),
-  resourceId: z.string().uuid(),
-  resourceType: ResourceTypeSchema.default(TrackerResourceType.Document),
-  workspaceId: z.string().uuid().optional(),
-  documentId: z.string().uuid().optional().nullable(),
-  event: z.enum([
-    TrackerEvent.View,
-    TrackerEvent.Download,
-    TrackerEvent.PageView,
-    TrackerEvent.SectionTime,
-  ]),
-  sessionId: z.string().optional().nullable(),
-  pageNumber: z.number().optional().nullable(),
-  sectionOffset: z.number().optional().nullable(),
-  durationMs: z.number().optional().nullable(),
-});
-
-const EventSchemaValidated = EventSchema.superRefine((value, ctx) => {
-  const ensureInt = (input: unknown): number | null => {
-    if (typeof input !== "number") return null;
-    if (!Number.isFinite(input)) return null;
-    if (!Number.isInteger(input)) return null;
-    return input;
-  };
-
-  if (value.event === TrackerEvent.PageView) {
-    const pageNumber = ensureInt(value.pageNumber);
-    if (pageNumber === null || pageNumber < 1) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["pageNumber"],
-        message: "pageNumber must be an integer >= 1 for page_view events",
-      });
-    }
-    const durationMs = ensureInt(value.durationMs);
-    if (durationMs === null || durationMs < 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["durationMs"],
-        message: "durationMs must be an integer >= 0 for page_view events",
-      });
-    }
-  }
-
-  if (value.event === TrackerEvent.SectionTime) {
-    const sectionOffset = ensureInt(value.sectionOffset);
-    if (sectionOffset === null || sectionOffset < 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["sectionOffset"],
-        message:
-          "sectionOffset must be an integer >= 0 for section_time events",
-      });
-    }
-    const durationMs = ensureInt(value.durationMs);
-    if (durationMs === null || durationMs < 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["durationMs"],
-        message: "durationMs must be an integer >= 0 for section_time events",
-      });
-    }
-  }
-});
-
-const FeedbackSchema = z.object({
-  kind: z.literal(PublicSubmissionKind.Feedback),
-  linkId: z.string().uuid(),
-  resourceId: z.string().uuid(),
-  resourceType: ResourceTypeSchema.default(TrackerResourceType.Document),
-  workspaceId: z.string().uuid().optional(),
-  submission: publicFeedbackSubmissionSchema,
-});
-
-const QASchema = z.object({
-  kind: z.literal(PublicSubmissionKind.Qa),
-  linkId: z.string().uuid(),
-  resourceId: z.string().uuid(),
-  resourceType: ResourceTypeSchema.default(TrackerResourceType.Document),
-  workspaceId: z.string().uuid().optional(),
-  question: publicQAQuestionSchema,
-  answer: publicQAAnswerSchema.optional().nullable(),
-});
-
-const RequestSchema = z.discriminatedUnion("kind", [
-  EventSchemaValidated,
-  FeedbackSchema,
-  QASchema,
-]);
-
-type RequestPayload = z.infer<typeof RequestSchema>;
+type RequestPayload = PublicEventsRequest;
 
 interface AccessContext {
   workspaceId: string;
   verifiedEmail: string | null;
   collectEmailForAnalytics: boolean;
+  /** The link's "Allow feedback" switch. */
+  showFeedback: boolean;
   /** What the link shares: one file, or a data room. */
   linkResourceType: "document" | "data_room";
   documentFileType?: string | null;
   documentStoragePath?: string | null;
 }
-
-const toJson = (value: unknown): Json => {
-  try {
-    const jsonString = JSON.stringify(value);
-    if (jsonString === undefined) {
-      return null;
-    }
-    return JSON.parse(jsonString) as Json;
-  } catch {
-    return null;
-  }
-};
 
 type AccessError = {
   status: number;
@@ -241,7 +141,7 @@ async function ensureDocumentAccess(
   const { data: link } = await supabase
     .from("links")
     .select(
-      "id, document_id, data_room_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, apply_watermark, dynamic_watermark_email, open_once, revoked_at, expires_at",
+      "id, document_id, data_room_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, show_feedback, apply_watermark, dynamic_watermark_email, open_once, revoked_at, expires_at",
     )
     .eq("id", linkId)
     .maybeSingle();
@@ -380,6 +280,7 @@ async function ensureDocumentAccess(
       workspaceId: doc.workspace_id,
       verifiedEmail,
       collectEmailForAnalytics,
+      showFeedback: Boolean(link.show_feedback),
       linkResourceType: link.data_room_id ? "data_room" : "document",
       documentFileType: doc.file_type,
       documentStoragePath: doc.storage_path,
@@ -396,7 +297,7 @@ async function ensureDataRoomAccess(
   const { data: link } = await supabase
     .from("links")
     .select(
-      "id, data_room_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, apply_watermark, dynamic_watermark_email, open_once, revoked_at, expires_at",
+      "id, data_room_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, show_feedback, apply_watermark, dynamic_watermark_email, open_once, revoked_at, expires_at",
     )
     .eq("id", linkId)
     .eq("data_room_id", resourceId)
@@ -496,6 +397,7 @@ async function ensureDataRoomAccess(
       workspaceId: dataRoom.workspace_id,
       verifiedEmail,
       collectEmailForAnalytics,
+      showFeedback: Boolean(link.show_feedback),
       linkResourceType: "data_room",
     },
   } as const;
@@ -715,48 +617,42 @@ async function handleFeedback(
   supabase: ReturnType<typeof createSupabaseServiceClient>,
   payload: Extract<RequestPayload, { kind: PublicSubmissionKind.Feedback }> &
     AccessContext,
-) {
-  const insertResult = await supabase.from("feedback").insert({
-    workspace_id: payload.workspaceId,
-    link_id: payload.linkId,
-    resource_type: payload.resourceType,
-    resource_id: payload.resourceId,
-    submission: toJson(
-      sanitizePublicFeedbackSubmission(payload.submission, {
-        collectEmailForAnalytics: payload.collectEmailForAnalytics,
-        verifiedEmail: payload.verifiedEmail,
-      }),
-    ),
-    form_schema: null,
+): Promise<SubmitPublicFeedbackResult> {
+  // The per-viewer limit knows a verified viewer by their email and anyone
+  // else by the anonymous viewer cookie.
+  const viewerKey =
+    payload.verifiedEmail ??
+    (await getOrCreateAnonymousUserId({
+      resourceType: payload.resourceType,
+      resourceId: payload.resourceId,
+      linkId: payload.linkId,
+    }));
+
+  return submitPublicFeedback(supabase, {
+    workspaceId: payload.workspaceId,
+    linkId: payload.linkId,
+    resourceType: payload.resourceType,
+    resourceId: payload.resourceId,
+    submission: payload.submission,
+    showFeedback: payload.showFeedback,
+    verifiedEmail: payload.verifiedEmail,
+    collectEmailForAnalytics: payload.collectEmailForAnalytics,
+    viewerKey,
   });
-  if (insertResult.error) {
-    throw new Error("Failed to record feedback");
-  }
 }
 
-async function handleQA(
-  supabase: ReturnType<typeof createSupabaseServiceClient>,
-  payload: Extract<RequestPayload, { kind: PublicSubmissionKind.Qa }> &
-    AccessContext,
-) {
-  const insertResult = await supabase.from("qas").insert({
-    workspace_id: payload.workspaceId,
-    link_id: payload.linkId,
-    resource_type: payload.resourceType,
-    resource_id: payload.resourceId,
-    question: payload.question,
-    answer: payload.answer ?? null,
-    author_email_hash: null,
-  });
-  if (insertResult.error) {
-    throw new Error("Failed to record Q&A");
-  }
-}
+const FEEDBACK_REFUSALS: Record<
+  Extract<SubmitPublicFeedbackResult, { ok: false }>["code"],
+  string
+> = {
+  FEEDBACK_DISABLED: "Feedback is turned off for this link",
+  FEEDBACK_RATE_LIMITED: "Too much feedback; try again later",
+};
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const parsed = RequestSchema.safeParse(body);
+    const parsed = PublicEventsRequestSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
         { error: "Invalid request", code: "INVALID_REQUEST" },
@@ -850,10 +746,17 @@ export async function POST(req: NextRequest) {
           path: "/",
         });
         return response;
-      } else if (payload.kind === PublicSubmissionKind.Feedback) {
-        await handleFeedback(supabase, { ...payload, ...context });
       } else {
-        await handleQA(supabase, { ...payload, ...context });
+        const feedback = await handleFeedback(supabase, {
+          ...payload,
+          ...context,
+        });
+        if (!feedback.ok) {
+          return NextResponse.json(
+            { error: FEEDBACK_REFUSALS[feedback.code], code: feedback.code },
+            { status: feedback.status },
+          );
+        }
       }
     } catch (err) {
       if (err instanceof InvalidPublicEventError) {
