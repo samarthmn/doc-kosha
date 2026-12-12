@@ -10,6 +10,24 @@ const ADAPTER = "@samarthmn/dockosha-provider-docyantra";
 const FONTS = "@samarthmn/doc-yantra-fonts";
 const ENGINES = ["@samarthmn/doc-yantra", "@samarthmn/doc-yantra-office"];
 const VERSION = "0.0.28";
+// The 0.0.28 tarballs on npmjs.com are byte-identical to the ones the app
+// first locked. These are the four integrity values from origin/staging's
+// pnpm-lock.yaml, so moving the registry must never change them.
+const LOCKED_INTEGRITY: Record<string, string> = {
+  [ADAPTER]:
+    "sha512-hDydKWqI0jrddFIjVor2TrKZzy1+OW3uVKUppgwtCzJ7nvkS6X/CSAZ6DCXHMApMRKjBz3PL352LlRo5dg1T9g==",
+  [FONTS]:
+    "sha512-G7oAJ2qhK8VzKwAjMDo18sWizmnfyrNdlwQu5LfolfpV2goiMvWBxkiQyQ5n1dnTg8HPG2MrQXtrNzu23fdAbQ==",
+  [ENGINES[0]]:
+    "sha512-BK4Cc2PEMbiQuWC5IRgeBthCXdO5HlpHhB0ETBucx9TYpU8XIFFR8trLToc+iks/70YjHZtlzEZIh/NA7zYMVw==",
+  [ENGINES[1]]:
+    "sha512-nFgB2JJ66JthkeUPfx/xCLbNAVT4i11qEpUHk/FbZiQkit8EMv7wk2yMUqG97aO3jMvjipDMYaGfxUStyiIUXQ==",
+};
+const NPMJS_REGISTRY = "https://registry.npmjs.org/";
+// Built from parts so that this file never names the retired registry or its
+// token itself; the repository-wide search for them must find only history.
+const GITHUB_PACKAGES_HOST = ["npm", "pkg", "github", "com"].join(".");
+const SCOPE = "@" + "samarthmn";
 const requireCjs = createRequire(import.meta.url);
 type WorkflowStep = {
   env?: Record<string, string>;
@@ -100,20 +118,48 @@ test("DocKosha records exact registry-style engine dependencies", () => {
     lockfile,
     /(?:^|[\n ])(?:file:|link:|workspace:|localhost)(?:[^A-Za-z]|$)/u,
   );
-  assert.match(lockfile, /https:\/\/npm\.pkg\.github\.com\//u);
+  assert.equal(
+    lockfile.includes(GITHUB_PACKAGES_HOST),
+    false,
+    "no lockfile entry may resolve from GitHub Packages",
+  );
   for (const name of [ADAPTER, FONTS, ...ENGINES]) {
     const marker = `  '${name}@${VERSION}':\n`;
     const entry = lockfile.split(marker)[1]?.split("\n\n")[0];
     assert.ok(entry, `Missing registry metadata for ${name}`);
+    assert.equal(
+      entry.match(/integrity: (sha512-[A-Za-z0-9+/]+={0,2})/u)?.[1],
+      LOCKED_INTEGRITY[name],
+      `${name} must keep the integrity it was first locked with`,
+    );
     const tarball = entry.match(/tarball: ([^,}\s]+)/u)?.[1];
-    assert.ok(tarball, `Missing immutable tarball for ${name}`);
-    const url = new URL(tarball);
-    assert.equal(url.origin, "https://npm.pkg.github.com");
-    assert.equal(url.username, "");
-    assert.equal(url.password, "");
-    assert.ok(url.pathname.startsWith(`/download/${name}/${VERSION}/`));
-    assert.match(entry, /integrity: sha512-[A-Za-z0-9+/]+={0,2}/u);
+    if (tarball !== undefined) {
+      assert.ok(
+        tarball.startsWith(NPMJS_REGISTRY),
+        `${name} must resolve from npmjs.com, not ${tarball}`,
+      );
+      const url = new URL(tarball);
+      assert.equal(url.username, "");
+      assert.equal(url.password, "");
+    }
   }
+});
+
+test("the engine scope installs from npmjs.com with no registry login", () => {
+  const workspace = readFileSync(
+    path.join(process.cwd(), "pnpm-workspace.yaml"),
+    "utf8",
+  );
+  const registries = workspace.split(/^registries:\n/mu)[1]?.split(/^\S/mu)[0];
+  assert.ok(registries, "pnpm-workspace.yaml must list its registries");
+  assert.deepEqual(
+    registries
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
+    [`default: ${NPMJS_REGISTRY}`, `"${SCOPE}": ${NPMJS_REGISTRY}`],
+  );
+  assert.equal(workspace.includes(GITHUB_PACKAGES_HOST), false);
 });
 
 test("maintainer engine CI is manual, default-branch-only, and environment-protected", () => {
@@ -138,15 +184,21 @@ test("maintainer engine CI is manual, default-branch-only, and environment-prote
   const privateE2e = workflow.jobs["private-engine-e2e"];
   assert.equal(privateChecks.environment, "maintainer-engine-ci");
   assert.match(privateChecks.if!, /workflow_dispatch.*default_branch/u);
-  assert.equal(
-    privateChecks.steps[2]!.with!["registry-url"],
-    "https://npm.pkg.github.com",
-  );
-  assert.equal(
-    privateChecks.steps[3]!.env!.NODE_AUTH_TOKEN,
-    "${{ secrets.GH_PACKAGES_READ_TOKEN }}",
-  );
   assert.equal(privateE2e.needs, "private-engine-checks");
+  // The engine packages come from npmjs.com like every other dependency, so
+  // the maintainer jobs need no registry setup and no token.
+  for (const job of [privateChecks, privateE2e]) {
+    const setupNode = job.steps[2]!;
+    const install = job.steps[3]!;
+    assert.match(setupNode.uses!, /^actions\/setup-node@/u);
+    assert.equal(setupNode.with!["registry-url"], undefined);
+    assert.equal(install.env?.NODE_AUTH_TOKEN, undefined);
+    assert.equal(install.env, undefined);
+    assert.equal(
+      install.run,
+      "pnpm install --frozen-lockfile --ignore-scripts",
+    );
+  }
 });
 
 test("CI actions use immutable upstream commit pins", () => {

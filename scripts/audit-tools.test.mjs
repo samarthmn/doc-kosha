@@ -736,7 +736,10 @@ test("auditTrackedFiles allows only the four approved DocYantra package names", 
 
 test("auditTrackedFiles permits only the intended scoped registry mapping", async () => {
   const scope = "@" + "samarthmn";
-  const mapping = `  "${scope}": https://npm.pkg.github.com/\n`;
+  const mapping = `  "${scope}": https://registry.npmjs.org/\n`;
+  // The retired GitHub Packages host, built from parts so that this file
+  // never names it.
+  const retiredHost = ["npm", "pkg", "github", "com"].join(".");
   const allowed = await auditTrackedFiles(["pnpm-workspace.yaml"], async () =>
     Buffer.from(`registries:\n${mapping}`),
   );
@@ -744,9 +747,10 @@ test("auditTrackedFiles permits only the intended scoped registry mapping", asyn
   for (const [file, content] of [
     ["src/invalid.ts", mapping],
     ["pnpm-workspace.yaml", `  "${scope}": https://example.com/\n`],
+    ["pnpm-workspace.yaml", `  "${scope}": https://${retiredHost}/\n`],
     [
       "pnpm-workspace.yaml",
-      `  "${scope}/private": https://npm.pkg.github.com/\n`,
+      `  "${scope}/private": https://registry.npmjs.org/\n`,
     ],
   ]) {
     const rejected = await auditTrackedFiles([file], async () =>
@@ -832,13 +836,7 @@ test("public source CI cannot install or authenticate private engine packages", 
     /NODE_AUTH_TOKEN|registry-url|actions\/cache|upload-artifact|upload-pages-artifact/u,
   );
   assert.equal(publicSource.steps[1].with["package-manager-cache"], false);
-  assert.deepEqual(
-    workflowText.match(/\$\{\{\s*secrets\.[A-Z0-9_]+\s*\}\}/gu),
-    [
-      "${{ secrets.GH_PACKAGES_READ_TOKEN }}",
-      "${{ secrets.GH_PACKAGES_READ_TOKEN }}",
-    ],
-  );
+  assert.doesNotMatch(workflowText, /NODE_AUTH_TOKEN|registry-url/u);
 
   const privateChecks = workflow.jobs["private-engine-checks"];
   const privateText = JSON.stringify(privateChecks);
@@ -850,8 +848,8 @@ test("public source CI cannot install or authenticate private engine packages", 
   );
   assert.equal(privateChecks.steps[2].with["package-manager-cache"], false);
   assert.equal(
-    privateChecks.steps[3].env.NODE_AUTH_TOKEN,
-    "${{ secrets.GH_PACKAGES_READ_TOKEN }}",
+    privateChecks.steps[3].run,
+    "pnpm install --frozen-lockfile --ignore-scripts",
   );
 
   const privateE2e = workflow.jobs["private-engine-e2e"];
@@ -863,9 +861,19 @@ test("public source CI cannot install or authenticate private engine packages", 
     /packages: read|GITHUB_TOKEN|actions\/cache|upload-artifact/u,
   );
   assert.equal(
-    privateE2e.steps[3].env.NODE_AUTH_TOKEN,
-    "${{ secrets.GH_PACKAGES_READ_TOKEN }}",
+    privateE2e.steps[3].run,
+    "pnpm install --frozen-lockfile --ignore-scripts",
   );
+});
+
+test("the CI workflow uses no repository secrets", () => {
+  // Every dependency, the DocYantra packages included, installs from
+  // npmjs.com without a token, so no job needs a stored secret.
+  const workflowSource = readFileSync(
+    path.join(process.cwd(), ".github", "workflows", "ci.yml"),
+    "utf8",
+  );
+  assert.doesNotMatch(workflowSource, /secrets\./u);
 });
 
 test("gitleaks detects assigned Cloudflare Worker origin secrets", () => {

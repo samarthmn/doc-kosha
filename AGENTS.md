@@ -28,7 +28,24 @@ routes.
 
 DocYantra is the mandatory direct `0.0.28` document-processing dependency, open source under AGPL-3.0-or-later.
 It provides the validated PDF and Office operations; package and contract failures
-must fail closed and must never silently fall back.
+must fail closed and must never silently fall back. Its four packages install
+from npmjs.com with no token.
+
+To run the app on an unreleased DocYantra build, swap it in and back:
+
+```bash
+pnpm engine:local                  # build ../doc-yantra and install it (3 to 4 minutes)
+pnpm engine:local --yantra <path>  # build another doc-yantra checkout
+pnpm engine:status                 # "release <version>" or "local <commit>" for each package
+pnpm engine:release                # put the locked release back
+```
+
+`engine:local` runs DocYantra's `scripts/pack-local.sh` and refuses a build
+whose version differs from the app's pin. Neither command changes
+`package.json` or `pnpm-lock.yaml`, and neither writes into the files pnpm
+installed (they are hard links into its store): the four package folders are
+replaced. Never commit a `file:` or `link:` dependency. See
+[Testing](testing-docs/TESTING.md#local-engine-builds).
 
 Conversion must not silently omit visible content. When conversion fails, the
 viewer serves the original file. Required watermarking must fail closed rather

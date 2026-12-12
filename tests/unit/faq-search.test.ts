@@ -85,7 +85,7 @@ test("FAQ questions, answers and section titles are not reworded", () => {
     .digest("hex");
   assert.equal(
     hash,
-    "3a26a31d1f9dc033a4f196179c0285b7075572b30e8068811b0d63ba47f21c78",
+    "105c715841fcc15b01690d290f30e1e9bfce25bd52d2eb308089cb37fca6d98f",
   );
 });
 

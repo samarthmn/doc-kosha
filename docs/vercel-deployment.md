@@ -21,7 +21,8 @@ environment and staging service credentials. Keep the production domains and
 production service credentials assigned to `main` through Vercel's production
 environment. Protect both branches with PR review and required checks.
 Keep Git fork protection enabled so outside pull requests require maintainer
-authorization before Vercel runs their code with private dependencies.
+authorization before Vercel runs their code with the project's environment
+variables.
 
 Once connected, feature PRs merge into `staging` and automatically update the
 staging website. After verification there, open a release PR from `staging`
@@ -44,14 +45,14 @@ certify an application build.
 ## Build settings
 
 Use the Next.js framework preset and Node.js `24.x`. The repository pins pnpm
-`11.25.0` and DocYantra `0.0.28`. Its workspace configuration selects the
-GitHub Packages registry for DocYantra and the hoisted dependency layout required by the
-Vercel function packager.
+`11.25.0` and DocYantra `0.0.28`. Its workspace configuration installs
+DocYantra from npmjs.com, like every other dependency, and selects the hoisted
+dependency layout required by the Vercel function packager.
 
 Configure this install command in the Vercel project:
 
 ```sh
-test -n "$GITHUB_PACKAGES_TOKEN" && npm install --global pnpm@11.25.0 && npm config set --location=user "//npm.pkg.github.com/:_authToken" "$GITHUB_PACKAGES_TOKEN" && pnpm install --frozen-lockfile
+npm install --global pnpm@11.25.0 && pnpm install --frozen-lockfile
 ```
 
 Configure this build command:
@@ -64,11 +65,11 @@ The final verification requires the document engine, fonts, and runtime files
 to be present in the server bundle. A missing DocYantra package or incomplete
 bundle must fail the build.
 
-Store `GITHUB_PACKAGES_TOKEN` as a sensitive Vercel environment variable for
-authorized production and preview builds. It must have read access to the
-four DocYantra packages. Keep credentials out of source files, build logs,
-and public CI. Maintain and rotate this credential through the private
-maintainer process.
+The install needs no registry token. A project set up while DocYantra came
+from GitHub Packages still has an install command that requires
+`GITHUB_PACKAGES_TOKEN`: replace it with the command above, then delete that
+environment variable. Keep credentials out of source files, build logs, and
+public CI.
 
 ## Release checks
 

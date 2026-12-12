@@ -208,7 +208,7 @@ test.describe("free-plan marketing SEO @cloud", () => {
       "Self-host DocKosha with the source in your hands",
     );
     await expect(page.locator("main")).toContainText("0.0.28");
-    await expect(page.locator("main")).toContainText("read:packages");
+    await expect(page.locator("main")).toContainText("npmjs.com");
     await expect(page.locator("main")).toContainText(
       "not officially supported",
     );

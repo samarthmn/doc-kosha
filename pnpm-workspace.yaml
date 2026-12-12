@@ -8,7 +8,7 @@
 nodeLinker: hoisted
 registries:
   default: https://registry.npmjs.org/
-  "@samarthmn": https://npm.pkg.github.com/
+  "@samarthmn": https://registry.npmjs.org/
 allowBuilds:
   "@sentry/cli": true
   core-js: true

@@ -61,7 +61,7 @@ const selfHostFit = [
   "You want to inspect or modify the DocKosha source under the AGPL-3.0-or-later license.",
   "You want to review the architecture and contribute improvements.",
   "You are comfortable running DocKosha yourself without official support.",
-  "You can operate Postgres, object storage, email, and DocYantra's packages from GitHub Packages.",
+  "You can operate Postgres, object storage, email, and DocYantra's packages from npmjs.com.",
 ] as const;
 
 const cloudFit = [
@@ -159,7 +159,7 @@ const responsibilitySplit = [
   {
     concern: "DocYantra engine",
     selfHosted:
-      "Open source under AGPL-3.0-or-later; install its packages from GitHub Packages with a GitHub token.",
+      "Open source under AGPL-3.0-or-later; install its packages from npmjs.com with no token.",
     cloud: "Already running; no separate key to buy.",
   },
   {
@@ -324,8 +324,8 @@ const HostedVsSelfHostPage: React.FC = () => {
 
           <p className="mt-8 max-w-[70ch] text-sm leading-7 text-muted-foreground">
             The repository ships the application source and maintainer reference
-            material, and DocYantra&apos;s packages install from GitHub
-            Packages. There is no official self-hosting support.
+            material, and DocYantra&apos;s packages install from npmjs.com with
+            no token. There is no official self-hosting support.
           </p>
         </MarketingContainer>
       </MarketingSection>
@@ -502,8 +502,7 @@ const HostedVsSelfHostPage: React.FC = () => {
                     <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
                     <span>
                       DocYantra is open source under AGPL-3.0-or-later. Its
-                      packages install from GitHub Packages, which requires a
-                      GitHub token with read:packages.
+                      packages install from npmjs.com with no token.
                     </span>
                   </li>
                   <li className="flex gap-2">

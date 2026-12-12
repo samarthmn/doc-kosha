@@ -30,7 +30,7 @@
       },
       {
         "title": "Open-source processing engine",
-        "body": "DocYantra is the mandatory direct 0.0.28 dependency for this application and is open source under AGPL-3.0-or-later. Its packages install from GitHub Packages. Enterprise licensing for DocYantra requires a separate signed agreement."
+        "body": "DocYantra is the mandatory direct 0.0.28 dependency for this application and is open source under AGPL-3.0-or-later. Its packages install from npmjs.com with no token. Enterprise licensing for DocYantra requires a separate signed agreement."
       },
       {
         "title": "Enterprise is a separate agreement",

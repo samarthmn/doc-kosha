@@ -3,7 +3,7 @@
 This page describes the public provider contract and DocYantra, the provider
 every DocKosha build uses. DocYantra is open source under AGPL-3.0-or-later at
 [github.com/samarthmn/doc-yantra](https://github.com/samarthmn/doc-yantra), and
-its packages install from GitHub Packages.
+its packages install from npmjs.com with no token.
 
 DocKosha delegates document processing to a provider behind the
 `@dockosha/provider-interface` contract. A provider declares an `id`, a
