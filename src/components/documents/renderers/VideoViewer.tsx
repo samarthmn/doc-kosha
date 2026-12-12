@@ -20,6 +20,19 @@ import {
   usePublicMessages,
 } from "@/modules/public-links/PublicMessagesContext";
 import { CircleNotch, FilmStrip } from "@phosphor-icons/react";
+import {
+  OnScreenWatermark,
+  OnScreenWatermarkFailure,
+} from "@/components/documents/watermark/OnScreenWatermark";
+import {
+  useWatermarkGate,
+  type OnScreenWatermarkTarget,
+} from "@/components/documents/watermark/useWatermarkGate";
+import {
+  guardOnScreenWatermarkVideo,
+  onScreenWatermarkPlayerOptions,
+  supportsElementFullscreen,
+} from "@/components/documents/watermark/videoWatermarkRules";
 import "video.js/dist/video-js.css";
 import "@/styles/videojs.css";
 
@@ -30,6 +43,8 @@ interface VideoViewerProps {
   className?: string;
   tracking?: PublicViewerTrackingHandlers;
   allowDownload?: boolean;
+  /** A watermark link: the video plays only under its on-screen mark. */
+  watermark?: OnScreenWatermarkTarget | null;
 }
 const INLINE_PLAYABLE_VIDEO_EXTS = new Set(["mp4", "webm"]);
 
@@ -43,6 +58,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   className,
   tracking,
   allowDownload = true,
+  watermark = null,
 }) => {
   const { player: playerMessages, viewer: viewerMessages } =
     usePublicMessages();
@@ -65,6 +81,19 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const normalizedExt = ext.toLowerCase();
   const [canInlinePlay, setCanInlinePlay] = useState(false);
   const inlineSupportedFormat = INLINE_PLAYABLE_VIDEO_EXTS.has(normalizedExt);
+  // Formats that cannot play here keep their download fallback (no mark is
+  // needed for a file that is not shown).
+  const watermarkRequired = Boolean(watermark) && inlineSupportedFormat;
+  const gate = useWatermarkGate({
+    required: watermarkRequired,
+    linkId: watermark?.linkId ?? "",
+    documentId: watermark?.documentId ?? "",
+    dataRoomId: watermark?.dataRoomId ?? null,
+  });
+  // Fail closed: the video gets its source only once the mark is on screen,
+  // or when the link has no watermark.
+  const mediaAllowed = gate.state === "ready" || gate.state === "not_required";
+  const [player, setPlayer] = useState<VideoPlayerInstance | null>(null);
 
   useEffect(() => {
     if (!inlineSupportedFormat) {
@@ -150,6 +179,16 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     setErr(null);
     setLoading(true);
 
+    // Watermark links: no picture-in-picture, and fullscreen only where the
+    // player element itself goes fullscreen, so the mark goes with it.
+    const lockdown = watermarkRequired
+      ? onScreenWatermarkPlayerOptions({
+          elementFullscreen: supportsElementFullscreen(document),
+        })
+      : null;
+
+    // Created without a source: the source effect below adds it once the
+    // watermark gate allows it.
     const options: VideoPlayerOptions = {
       language: playerLanguage,
       controls: true,
@@ -164,13 +203,13 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       inactivityTimeout: 2000,
       controlBar: {
         volumePanel: { inline: false },
+        ...lockdown?.controlBar,
       },
-      sources: [
-        {
-          src,
-          type: normalizedExt === "webm" ? "video/webm" : "video/mp4",
-        },
-      ],
+      ...(lockdown && {
+        disablePictureInPicture: lockdown.disablePictureInPicture,
+        enableDocumentPictureInPicture: lockdown.enableDocumentPictureInPicture,
+        userActions: lockdown.userActions,
+      }),
     };
 
     if (playerRef.current) {
@@ -182,6 +221,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     const player = videojs(videoRef.current, options);
     player.addClass("dk-video-player");
     playerRef.current = player;
+    setPlayer(player);
 
     sentBuckets.current.clear();
     bucketStartTs.current = Date.now();
@@ -214,6 +254,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       flushBucket(activeBucketRef.current);
       player.dispose();
       playerRef.current = null;
+      setPlayer(null);
     };
   }, [
     canPlay,
@@ -223,7 +264,30 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     src,
     unableToPlayVideo,
     videoJsLabels,
+    watermarkRequired,
   ]);
+
+  useEffect(() => {
+    if (!player || !mediaAllowed) return undefined;
+    player.src({
+      src,
+      type: normalizedExt === "webm" ? "video/webm" : "video/mp4",
+    });
+    return undefined;
+  }, [mediaAllowed, normalizedExt, player, src]);
+
+  // A mark that stops drawing stops the video too (V3 replaces the player).
+  useEffect(() => {
+    if (gate.state === "failed") player?.pause();
+  }, [gate.state, player]);
+
+  // Picture-in-picture, the device's own player and the bare <video> in
+  // fullscreen would show the file without the mark: pause and leave them.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!watermarkRequired || !player || !video) return undefined;
+    return guardOnScreenWatermarkVideo({ document, video });
+  }, [player, watermarkRequired]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -292,6 +356,10 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     );
   }
 
+  if (gate.state === "failed") {
+    return <OnScreenWatermarkFailure className={className} />;
+  }
+
   // The container is inline-playable but the browser could not DECODE this
   // particular file (e.g. an HEVC/H.265 recording from an iPhone, or another
   // codec the viewer's browser lacks). Rather than leave a broken player with
@@ -350,12 +418,23 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                 maxHeight: "78vh",
               }}
             >
+              {/* video.js adopts this element as player.el(): the overlay
+                  inside it stays over the video in the player's fullscreen. */}
               <div data-vjs-player className="h-full w-full">
                 <video
                   ref={videoRef}
                   className="video-js vjs-big-play-centered dk-video-player h-full w-full"
                   playsInline
+                  disablePictureInPicture={watermarkRequired}
+                  disableRemotePlayback={watermarkRequired}
+                  x-webkit-airplay={watermarkRequired ? "deny" : undefined}
                 />
+                {gate.lines.length > 0 ? (
+                  <OnScreenWatermark
+                    lines={gate.lines}
+                    onDrawn={gate.onDrawn}
+                  />
+                ) : null}
               </div>
             </div>
           </div>

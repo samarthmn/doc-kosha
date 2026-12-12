@@ -9,6 +9,7 @@ import AudioViewer from "@/components/documents/renderers/AudioViewer";
 import { useRenderController } from "@/components/documents/RenderControllerContext";
 import type { PublicViewerTrackingHandlers } from "@/hooks/usePublicViewerTracking";
 import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
+import type { OnScreenWatermarkTarget } from "@/components/documents/watermark/useWatermarkGate";
 import {
   isAudioExtension,
   isImageExtension,
@@ -54,6 +55,8 @@ interface DocumentRendererProps {
   className?: string;
   allowDownload?: boolean;
   tracking?: PublicViewerTrackingHandlers;
+  /** Set on public watermark links: images and video show the mark on screen. */
+  watermark?: OnScreenWatermarkTarget | null;
 }
 
 const scaleFromZoom = (zoom: number) => Math.max(0.25, Math.min(zoom / 100, 3));
@@ -65,6 +68,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
   className,
   allowDownload = true,
   tracking,
+  watermark = null,
 }) => {
   const { viewer: viewerMessages, player: playerMessages } =
     usePublicMessages();
@@ -106,6 +110,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
         scale={scale}
         className={className}
         tracking={tracking}
+        watermark={watermark}
       />
     );
   }
@@ -130,6 +135,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
           className={className}
           tracking={tracking}
           allowDownload={allowDownload}
+          watermark={watermark}
         />
       </MediaRendererBoundary>
     );

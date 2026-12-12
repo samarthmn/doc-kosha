@@ -19,12 +19,22 @@ import { DWELL_REPORT_INTERVAL_MS } from "@/lib/analytics/reportedDuration";
 import { useOptionalSidebarLayoutTransitionCoordinator } from "@/components/layouts/SidebarLayoutTransitionContext";
 import { createSidebarAwareResizeCommitter } from "@/components/layouts/sidebarLayoutTransition";
 import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
+import {
+  OnScreenWatermark,
+  OnScreenWatermarkFailure,
+} from "@/components/documents/watermark/OnScreenWatermark";
+import {
+  useWatermarkGate,
+  type OnScreenWatermarkTarget,
+} from "@/components/documents/watermark/useWatermarkGate";
 
 interface ImageViewerProps {
   src: string;
   scale: number;
   className?: string;
   tracking?: PublicViewerTrackingHandlers;
+  /** A watermark link: the image shows only under its on-screen mark. */
+  watermark?: OnScreenWatermarkTarget | null;
 }
 
 // Shorter dwell stays pending until it adds up (or the viewer closes).
@@ -48,8 +58,18 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   scale,
   className,
   tracking,
+  watermark = null,
 }) => {
   const { image: messages } = usePublicMessages().viewer;
+  const gate = useWatermarkGate({
+    required: Boolean(watermark),
+    linkId: watermark?.linkId ?? "",
+    documentId: watermark?.documentId ?? "",
+    dataRoomId: watermark?.dataRoomId ?? null,
+  });
+  // Fail closed: the image gets its source only once the mark is on screen,
+  // or when the link has no watermark.
+  const mediaAllowed = gate.state === "ready" || gate.state === "not_required";
   const sidebarLayoutTransition =
     useOptionalSidebarLayoutTransitionCoordinator();
   /**
@@ -197,6 +217,10 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     return { baseWidth: fallbackBase, zoomFactor: s };
   }, [containerSize.height, containerSize.width, scale, natural]);
 
+  if (gate.state === "failed") {
+    return <OnScreenWatermarkFailure className={className} />;
+  }
+
   if (status === "error") {
     return (
       <div className={cn("h-full w-full", className)}>
@@ -219,28 +243,40 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
           ref={containerRef}
           className="inline-block w-full max-w-full overflow-hidden rounded-lg border border-border/70 bg-card p-2 [box-shadow:var(--dk-shadow-card)] md:p-3"
         >
-          {status === "loading" ? (
-            <Skeleton
-              aria-label={messages.loading}
-              className="h-[60vh] w-full rounded-md"
-            />
-          ) : null}
-          <img
-            ref={imgRef}
-            src={src}
-            alt={messages.alt}
-            onLoad={onLoad}
-            onError={() => setStatus("error")}
+          {/* The zoom wrapper: the overlay sits inside it, so the mark
+              scales with the image at every zoom level. */}
+          <div
+            data-dk-image-zoom=""
+            className="relative max-w-full will-change-transform"
             style={{
               width: `${baseWidth}px`,
               transform: `scale(${zoomFactor})`,
               transformOrigin: "center center",
             }}
-            className={cn(
-              "block h-auto max-w-full will-change-transform select-none",
-              status === "loading" && "hidden",
-            )}
-          />
+          >
+            {status === "loading" || !mediaAllowed ? (
+              <Skeleton
+                aria-label={messages.loading}
+                className="h-[60vh] w-full rounded-md"
+              />
+            ) : null}
+            {mediaAllowed ? (
+              <img
+                ref={imgRef}
+                src={src}
+                alt={messages.alt}
+                onLoad={onLoad}
+                onError={() => setStatus("error")}
+                className={cn(
+                  "block h-auto w-full select-none",
+                  status === "loading" && "hidden",
+                )}
+              />
+            ) : null}
+            {gate.lines.length > 0 ? (
+              <OnScreenWatermark lines={gate.lines} onDrawn={gate.onDrawn} />
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

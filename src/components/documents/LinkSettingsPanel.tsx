@@ -120,6 +120,10 @@ export interface LinkSettings {
 
 type NdaTemplateOption = Pick<Tables<"nda_templates">, "id" | "name">;
 
+// Copy O4 (DK-13): what the watermark does to each kind of file.
+const WATERMARK_MODES_NOTE =
+  "PDF and Office files get the mark burned in. Images and video show it on screen, and their downloads are not marked. Audio has no mark.";
+
 type UserGroupOption = {
   id: string;
   name: string;
@@ -214,6 +218,7 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const emailSchema = useMemo(() => z.string().email(), []);
   const commentsVisibilityId = useId();
+  const watermarkModesNoteId = useId();
   const [newAllowlistEmail, setNewAllowlistEmail] = useState("");
   const [allowlistError, setAllowlistError] = useState<string | null>(null);
   const [newBlocklistEmail, setNewBlocklistEmail] = useState("");
@@ -1782,6 +1787,12 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                                 Stamp your chosen watermark template on shared
                                 PDFs.
                               </p>
+                              <p
+                                id={watermarkModesNoteId}
+                                className="text-xs text-muted-foreground"
+                              >
+                                {WATERMARK_MODES_NOTE}
+                              </p>
                             </div>
                             <Switch
                               checked={
@@ -1790,6 +1801,7 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                               onCheckedChange={(v) => update("watermark", v)}
                               disabled={!watermarkFeatureEnabled}
                               aria-label="Toggle watermark"
+                              aria-describedby={watermarkModesNoteId}
                             />
                           </div>
                           {!watermarkFeatureEnabled ? (

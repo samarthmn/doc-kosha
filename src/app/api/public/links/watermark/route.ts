@@ -14,6 +14,7 @@ import {
   type WatermarkDynamicValues,
 } from "@/lib/branding";
 import type { WatermarkDefinition } from "@/lib/branding";
+import { buildWatermarkPayload } from "@/lib/watermarkPayload";
 import { extractClientIp } from "@/server/requestIp";
 import {
   materializeWatermark,
@@ -374,6 +375,9 @@ export async function POST(req: NextRequest) {
       definition,
       dynamic: dynamicValues ?? null,
       image_signed_url: imageSignedUrl,
+      // The lines a PDF on this link gets burned in; images and video show
+      // them on screen (DK-13).
+      lines: buildWatermarkPayload(definition, dynamicValues).lines,
     });
   } catch (error) {
     console.error("[public.links.watermark] unexpected error", error);

@@ -19,6 +19,7 @@ import {
   isCompletedConversionEligibleExtension,
   isPdfExtension,
 } from "@/lib/fileTypes";
+import { watermarkModeForFileType } from "@/server/watermarkPolicy";
 import { useDocumentAccess } from "@/hooks/useDocumentAccess";
 import type {
   PublicViewerTrackingHandlers,
@@ -239,6 +240,23 @@ const Viewer: React.FC<DocumentViewerProps> = ({
   });
   const useConverted = assetVariant === "converted";
   const securePreviewUnavailable = assetVariant === "unavailable";
+  // DK-13: on public watermark links, images and video show the mark on
+  // screen and stay hidden until it is drawn. PDF and Office keep the
+  // burned-in mark and audio has none; the owner's own viewer is unmarked.
+  const onScreenWatermark = useMemo(
+    () =>
+      accessMode === "public" &&
+      watermarkRequired &&
+      publicAccess &&
+      watermarkModeForFileType(ext) === "on_screen"
+        ? {
+            linkId: publicAccess.linkId,
+            documentId: publicAccess.documentId,
+            dataRoomId: publicAccess.dataRoomId ?? null,
+          }
+        : null,
+    [accessMode, ext, publicAccess, watermarkRequired],
+  );
   const isPdfDocument = isPdfExtension(ext) || useConverted;
   const isDataRoomDoc = Boolean(doc?.data_room_id);
   const baseBucket = isDataRoomDoc
@@ -1086,6 +1104,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
         )}
         allowDownload={allowDownload}
         tracking={publicTracking}
+        watermark={onScreenWatermark}
       />
     </RenderControllerProvider>
   );
