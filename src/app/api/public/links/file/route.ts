@@ -71,6 +71,7 @@ import {
 import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
 import { logEngineRuntimeFailure } from "@/server/engineRuntimeDiagnostics";
 import { createPublicFileInfrastructureFailureResponse } from "@/server/publicFileRouteDiagnostics";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 
 export const maxDuration = 180;
 export const runtime = "nodejs";
@@ -508,27 +509,36 @@ const handleFileRequest = async (
             );
           }
 
-          const { data: folders, error: foldersError } = await supabase
-            .from("folders")
-            .select("id, parent_folder_id")
-            .eq("data_room_id", dataRoomId as string);
+          // Folder rules are judged on the room's whole folder tree; a
+          // partial tree would refuse files in folders past the first page.
+          const alcFolders = await loadWholeLists(
+            fetchAllRows((from, to) =>
+              supabase
+                .from("folders")
+                .select("id, parent_folder_id")
+                .eq("data_room_id", dataRoomId as string)
+                .order("id", { ascending: true })
+                .range(from, to),
+            ),
+            "Access evaluation is temporarily unavailable",
+          );
 
-          if (foldersError) {
+          if (!alcFolders.ok) {
             return createPublicFileInfrastructureFailureResponse({
               requestId,
               operation: "alc_folder_lookup",
-              reasonCode: "alc_folder_lookup_failed",
-              status: 503,
+              reasonCode:
+                alcFolders.error.reason === "too_many_rows"
+                  ? "alc_folder_lookup_too_many_rows"
+                  : "alc_folder_lookup_failed",
+              status: alcFolders.failure.status,
               code: "ACCESS_EVALUATION_UNAVAILABLE",
-              message: "Access evaluation is temporarily unavailable",
+              message: alcFolders.failure.body.error,
             });
           }
 
           const { allowedDocumentIds } = filterDataRoomContentByAlc({
-            folders: (folders ?? []) as Array<{
-              id: string;
-              parent_folder_id: string | null;
-            }>,
+            folders: alcFolders.lists,
             documents: [{ id: documentId, folder_id: docFolderId }],
             roomAllowed: alcSeeds.roomAllowed,
             allowedFolderSeedIds: alcSeeds.allowedFolderSeedIds,

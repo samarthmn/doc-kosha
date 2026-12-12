@@ -68,6 +68,8 @@ import PublicNdaGate, {
   type OtpState,
 } from "@/components/public/PublicNdaGate";
 import { createTypedNdaSignatureImage } from "@/components/public/ndaSignatureImage";
+import { PublicRoomListFailure } from "@/components/public/PublicRoomListFailure";
+import { LIST_INCOMPLETE_CODE } from "@/lib/pagedQuery";
 import {
   formatPublicFileSize,
   getPublicMessages,
@@ -585,12 +587,15 @@ const PublicDataRoomViewerContent: React.FC<
 
         if (!res.ok) {
           const payload = await res.json().catch(() => null);
+          // V4: the room's list could not load in full, so no ZIP was made.
           showInfo(
-            pickPublicErrorMessage(
-              publicLanguage,
-              payload?.error,
-              messages.dataRoom.unableToDownloadZip,
-            ),
+            payload?.code === LIST_INCOMPLETE_CODE
+              ? messages.messages.roomListFailed
+              : pickPublicErrorMessage(
+                  publicLanguage,
+                  payload?.error,
+                  messages.dataRoom.unableToDownloadZip,
+                ),
           );
           return;
         }
@@ -626,6 +631,7 @@ const PublicDataRoomViewerContent: React.FC<
       linkId,
       messages.dataRoom.noFolderSelectedForDownload,
       messages.dataRoom.unableToDownloadZip,
+      messages.messages.roomListFailed,
       publicLanguage,
       room?.name,
     ],
@@ -1483,6 +1489,11 @@ const PublicDataRoomViewerContent: React.FC<
 
   if (!room && passwordError !== null) {
     return renderPasswordGate();
+  }
+
+  // V4: a room whose list could not load in full is never shown in part.
+  if (error === LIST_INCOMPLETE_CODE) {
+    return <PublicRoomListFailure onRetry={() => void runResolve()} />;
   }
 
   if (!room && error) {

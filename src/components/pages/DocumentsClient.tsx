@@ -75,6 +75,7 @@ import { showError, showSuccess } from "@/lib/toast";
 import { formatStorage } from "@/modules/billing/entitlements";
 import {
   getDocumentsClientCacheKey,
+  invalidateDocumentsClientCache,
   readDocumentsClientCache,
   writeDocumentsClientCache,
 } from "@/modules/documents/clientCache";
@@ -112,6 +113,8 @@ import { useRecentlyAddedRows } from "@/hooks/useRecentlyAddedRows";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatFileSize } from "@/lib/format";
+import { fetchAllRows } from "@/lib/pagedQuery";
+import { FileListLoadError } from "@/components/documents/FileListLoadError";
 
 const formatRelativeDate = (s?: string | null) => {
   if (!s) return "—";
@@ -208,6 +211,11 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(
     () => !hasCachedDocumentsState,
   );
+  // A list that could not load in full shows O6 with a retry, never part of
+  // the list.
+  const [listLoadFailed, setListLoadFailed] = useState<boolean>(false);
+  // The latest list load; a newer load or leaving the page aborts it.
+  const listLoadRef = React.useRef<AbortController | null>(null);
   const [documents, setDocuments] = useState<DocumentType[]>(
     () => cachedDocumentsState?.documents ?? [],
   );
@@ -540,28 +548,52 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   ]);
 
   const refresh = useCallback(
-    async (options: { silent?: boolean } = {}) => {
+    async (options: { silent?: boolean } = {}): Promise<DocumentType[]> => {
+      listLoadRef.current?.abort();
+      const controller = new AbortController();
+      listLoadRef.current = controller;
+      const { signal } = controller;
+      const isLatestLoad = () => listLoadRef.current === controller;
       if (!options.silent) {
         setIsLoading(true);
+        setListLoadFailed(false);
       }
+      // A room's lists, or the workspace's lists outside any room.
+      const roomOperator = dataRoomId ? "eq" : "is";
+      const roomValue = dataRoomId ?? null;
       try {
-        const documentsQuery = supabase.from("documents").select("*");
-        const foldersQuery = supabase.from("folders").select("*");
-        if (dataRoomId) {
-          documentsQuery.eq("data_room_id", dataRoomId);
-          foldersQuery.eq("data_room_id", dataRoomId);
-        } else {
-          documentsQuery.is("data_room_id", null);
-          foldersQuery.is("data_room_id", null);
-        }
         const workspacesPromise =
           scopeKind === "workspace"
             ? supabase.from("workspaces").select("*")
             : Promise.resolve<{ data: Tables<"workspaces">[] | null }>({
                 data: [],
               });
-        const [{ data: docs }, { data: folders }, { data: wss }] =
-          await Promise.all([documentsQuery, foldersQuery, workspacesPromise]);
+        const [docs, folders, { data: wss }] = await Promise.all([
+          fetchAllRows<DocumentType>(
+            (from, to) =>
+              supabase
+                .from("documents")
+                .select("*")
+                .filter("data_room_id", roomOperator, roomValue)
+                .order("id", { ascending: true })
+                .range(from, to)
+                .abortSignal(signal),
+            { signal },
+          ),
+          fetchAllRows<FolderType>(
+            (from, to) =>
+              supabase
+                .from("folders")
+                .select("*")
+                .filter("data_room_id", roomOperator, roomValue)
+                .order("id", { ascending: true })
+                .range(from, to)
+                .abortSignal(signal),
+            { signal },
+          ),
+          workspacesPromise,
+        ]);
+        if (!isLatestLoad()) return [];
         const normalizeTitle = (value: string): string =>
           (value ?? "").trim().toLowerCase();
         const dedupeDocs = (
@@ -591,9 +623,10 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
           return Array.from(byKey.values());
         };
 
-        const nextDocs = dedupeDocs((docs || []) as Tables<"documents">[]);
-        const nextFolders = folders || [];
+        const nextDocs = dedupeDocs(docs);
+        const nextFolders = folders;
         const nextWorkspaces = scopeKind === "workspace" ? wss || [] : [];
+        setListLoadFailed(false);
         setDocuments(nextDocs);
         setFolderList(nextFolders);
         setWorkspaces(nextWorkspaces);
@@ -606,13 +639,40 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
         }
         void refetchUsage();
         return nextDocs;
+      } catch (error) {
+        // A load replaced by a newer one, or abandoned on leaving the page,
+        // changes nothing.
+        if (!isLatestLoad()) return [];
+        // Stop the other list's remaining pages; neither will be shown.
+        controller.abort();
+        console.error("[DocumentsClient] file list did not load in full", {
+          dataRoomId,
+          error,
+        });
+        setListLoadFailed(true);
+        setDocuments([]);
+        setFolderList([]);
+        if (documentsCacheKey) {
+          invalidateDocumentsClientCache(documentsCacheKey);
+        }
+        return [];
       } finally {
-        if (!options.silent) {
+        // The latest load ends the loading state, even a silent one that
+        // replaced a visible load.
+        if (isLatestLoad()) {
           setIsLoading(false);
         }
       }
     },
     [supabase, dataRoomId, scopeKind, refetchUsage, documentsCacheKey],
+  );
+
+  useEffect(
+    () => () => {
+      listLoadRef.current?.abort();
+      listLoadRef.current = null;
+    },
+    [],
   );
 
   const {
@@ -627,13 +687,20 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
 
   useEffect(() => {
     if (!documentsCacheKey) return;
-    if (isLoading) return;
+    if (isLoading || listLoadFailed) return;
     writeDocumentsClientCache(documentsCacheKey, {
       documents,
       folders: folderList,
       workspaces,
     });
-  }, [documents, documentsCacheKey, folderList, isLoading, workspaces]);
+  }, [
+    documents,
+    documentsCacheKey,
+    folderList,
+    isLoading,
+    listLoadFailed,
+    workspaces,
+  ]);
 
   // Central function to update URL parameters
   const updateUrlParams = (updates: Record<string, string | null>) => {
@@ -1748,7 +1815,9 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   // An empty folder replaces the table surface entirely, so the framed empty
   // state stays the only bordered region in the table pane. The inline
   // "create folder" row lives inside the table, so keep the table while it runs.
-  const showFolderEmptyState = !isLoading && isEmpty && !isCreatingFolder;
+  // A list that failed to load shows O6 instead, so it never looks empty.
+  const showFolderEmptyState =
+    !isLoading && !listLoadFailed && isEmpty && !isCreatingFolder;
 
   const folderTreeCreateAction = canEditWorkspace ? (
     <Button
@@ -2214,7 +2283,9 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                   </nav>
                 ) : null}
 
-                {showFolderEmptyState ? (
+                {listLoadFailed ? (
+                  <FileListLoadError onRetry={() => void refresh()} />
+                ) : showFolderEmptyState ? (
                   <div data-guide="documents-empty-state">
                     <EmptyState
                       variant="framed"

@@ -1,4 +1,8 @@
-const DEFAULT_ALC_METADATA_PAGE_SIZE = 1_000;
+import {
+  DEFAULT_LIST_PAGE_SIZE,
+  IncompleteListError,
+  fetchAllRows,
+} from "@/lib/pagedQuery";
 
 type AlcMetadataPage<T> = {
   rows: readonly T[] | null;
@@ -29,40 +33,34 @@ type LoadCompleteAlcContentMetadataArgs<TFolder, TDocument> = {
 };
 
 /**
- * Reads a complete, stably ordered metadata collection. Completion is proven
- * by an empty page rather than a short page because PostgREST may apply a
- * server-side cap smaller than the requested range.
+ * Reads a complete, stably ordered metadata collection through
+ * `fetchAllRows`: completion is proven by an empty page rather than a short
+ * page because PostgREST may apply a server-side cap smaller than the
+ * requested range.
  */
 export const collectPaginatedAlcMetadata = async <T>({
   signal,
   fetchPage,
-  pageSize = DEFAULT_ALC_METADATA_PAGE_SIZE,
+  pageSize = DEFAULT_LIST_PAGE_SIZE,
 }: CollectPaginatedAlcMetadataArgs<T>): Promise<T[]> => {
-  if (!Number.isInteger(pageSize) || pageSize < 1) {
-    throw new Error("ALC metadata page size must be a positive integer");
-  }
-
-  const rows: T[] = [];
-  let from = 0;
-
-  while (true) {
-    signal.throwIfAborted();
-    const page = await fetchPage({
-      from,
-      to: from + pageSize - 1,
-      signal,
-    });
+  try {
+    return await fetchAllRows<T>(
+      async (from, to) => {
+        const page = await fetchPage({ from, to, signal });
+        return { data: page.rows ? [...page.rows] : null, error: page.error };
+      },
+      { pageSize, signal },
+    );
+  } catch (error) {
     // Supabase resolves an aborted PostgREST request with an error response.
-    // Preserve abort semantics before inspecting that error so cancellation is
-    // silent and cannot become visible metadata failure UI.
+    // Rethrow the signal's own abort so cancellation stays silent and cannot
+    // become visible metadata failure UI.
     signal.throwIfAborted();
-    if (page.error) throw page.error;
-
-    const pageRows = page.rows ?? [];
-    if (pageRows.length === 0) return rows;
-
-    rows.push(...pageRows);
-    from += pageRows.length;
+    // A failed page surfaces the page's own error to the dialog.
+    if (error instanceof IncompleteListError && error.reason === "page_error") {
+      throw error.cause;
+    }
+    throw error;
   }
 };
 

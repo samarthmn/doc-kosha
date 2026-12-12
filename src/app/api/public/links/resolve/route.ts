@@ -37,6 +37,10 @@ import type { PublicLanguage } from "@/modules/public-links/types";
 import { consumeRateLimit } from "@/server/rateLimit";
 import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
 import { resolveTrustedRequestHost } from "@/server/trustedCountryResolver";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
+
+/** English answer for a room whose list could not load in full (V4). */
+const ROOM_LIST_FAILED_MESSAGE = "This room's files couldn't load.";
 
 const ResolveRequestSchema = z
   .object({
@@ -1426,19 +1430,31 @@ const resolveDataRoom = async ({
   }
 
   const [
-    { data: folders, error: folderError },
-    { data: documents, error: docError },
+    roomLists,
     { data: workspace, error: workspaceError },
     brandingHeader,
   ] = await Promise.all([
-    supabase
-      .from("folders")
-      .select("id, name, parent_folder_id")
-      .eq("data_room_id", resolvedDataRoomId),
-    supabase
-      .from("documents")
-      .select("id, title, file_type, size_bytes, folder_id")
-      .eq("data_room_id", resolvedDataRoomId),
+    loadWholeLists(
+      Promise.all([
+        fetchAllRows((from, to) =>
+          supabase
+            .from("folders")
+            .select("id, name, parent_folder_id")
+            .eq("data_room_id", resolvedDataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        ),
+        fetchAllRows((from, to) =>
+          supabase
+            .from("documents")
+            .select("id, title, file_type, size_bytes, folder_id")
+            .eq("data_room_id", resolvedDataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        ),
+      ]),
+      ROOM_LIST_FAILED_MESSAGE,
+    ),
     supabase
       .from("workspaces")
       .select("name")
@@ -1452,13 +1468,6 @@ const resolveDataRoom = async ({
     ),
   ]);
 
-  if (folderError) {
-    console.error("[Resolve Data Room] Failed to load folders", folderError);
-  }
-  if (docError) {
-    console.error("[Resolve Data Room] Failed to load documents", docError);
-  }
-
   if (workspaceError) {
     console.error(
       "[Resolve Data Room] Workspace lookup failed",
@@ -1466,18 +1475,21 @@ const resolveDataRoom = async ({
     );
   }
 
-  const effectiveFolders = (folders ?? []) as Array<{
-    id: string;
-    name: string | null;
-    parent_folder_id: string | null;
-  }>;
-  const effectiveDocuments = (documents ?? []) as Array<{
-    id: string;
-    title: string | null;
-    file_type: string | null;
-    size_bytes: number | null;
-    folder_id: string | null;
-  }>;
+  // A partial room is never shown: the viewer gets an error and a retry, and
+  // an open-once link is not spent on it.
+  if (!roomLists.ok) {
+    console.error("[Resolve Data Room] Room list did not load in full", {
+      linkId,
+      reason: roomLists.error.reason,
+      cause: roomLists.error.cause,
+    });
+    return NextResponse.json(
+      { ...roomLists.failure.body, public_language: publicLanguage },
+      { status: roomLists.failure.status },
+    );
+  }
+
+  const [effectiveFolders, effectiveDocuments] = roomLists.lists;
 
   const { filteredFolders, filteredDocuments } =
     alcActive && alcSeeds
@@ -1811,28 +1823,38 @@ const resolveDataRoomDocument = async ({
   }
 
   if (alcActive && alcSeeds) {
-    const { data: folders, error: foldersError } = await supabase
-      .from("folders")
-      .select("id, parent_folder_id")
-      .eq("data_room_id", dataRoomId);
+    // Folder rules are judged on the room's whole folder tree; a partial tree
+    // would refuse files in folders past the first page.
+    const alcFolders = await loadWholeLists(
+      fetchAllRows((from, to) =>
+        supabase
+          .from("folders")
+          .select("id, parent_folder_id")
+          .eq("data_room_id", dataRoomId)
+          .order("id", { ascending: true })
+          .range(from, to),
+      ),
+      ROOM_LIST_FAILED_MESSAGE,
+    );
 
-    if (foldersError) {
-      console.error("[Resolve Data Room Doc] Failed to load folders for ALC", {
-        linkId,
-        dataRoomId,
-        error: foldersError,
-      });
+    if (!alcFolders.ok) {
+      console.error(
+        "[Resolve Data Room Doc] Folders for ALC did not load in full",
+        {
+          linkId,
+          dataRoomId,
+          reason: alcFolders.error.reason,
+          cause: alcFolders.error.cause,
+        },
+      );
       return NextResponse.json(
-        { error: "Access denied", code: "ALC_NOT_ALLOWED" },
-        { status: 403 },
+        { ...alcFolders.failure.body, public_language: publicLanguage },
+        { status: alcFolders.failure.status },
       );
     }
 
     const { allowedDocumentIds } = filterDataRoomContentByAlc({
-      folders: (folders ?? []) as Array<{
-        id: string;
-        parent_folder_id: string | null;
-      }>,
+      folders: alcFolders.lists,
       documents: [
         {
           id: documentId,
