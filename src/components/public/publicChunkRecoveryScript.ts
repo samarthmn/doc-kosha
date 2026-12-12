@@ -1,3 +1,6 @@
+import { getPublicMessages } from "@/modules/public-links/i18n";
+import { PUBLIC_LANGUAGE_VALUES } from "@/modules/public-links/types";
+
 /**
  * Inline recovery watchdog for the public recipient routes (/d, /r).
  *
@@ -18,9 +21,27 @@
  * Recovery reloads once per short window (fresh HTML references fresh chunk
  * URLs, which resolves the stale-deploy case) and falls back to a plain
  * reload prompt when reloading did not help. It self-gates to /d and /r.
+ *
+ * The prompt speaks the link's language: the viewer's server HTML wraps the
+ * page in `[data-dk-public-shell]` with the link's `lang`, which is there even
+ * when React never mounts.
  */
+const recoveryCopy = Object.fromEntries(
+  PUBLIC_LANGUAGE_VALUES.map((language) => {
+    const { viewer } = getPublicMessages(language);
+    return [
+      language,
+      {
+        message: viewer.chunkRecoveryMessage,
+        reload: viewer.routeError.reload,
+      },
+    ];
+  }),
+);
+
 export const publicChunkRecoveryScript = `(function () {
   if (!/^\\/(d|r)\\//.test(window.location.pathname)) return;
+  var COPY = ${JSON.stringify(recoveryCopy)};
   var RELOAD_KEY = "dk-chunk-recovery:" + window.location.pathname;
   var RELOAD_WINDOW_MS = 30000;
   var HYDRATION_GRACE_MS = 8000;
@@ -35,18 +56,23 @@ export const publicChunkRecoveryScript = `(function () {
 
   var showReloadPrompt = function () {
     if (!document.body || document.getElementById("dk-chunk-recovery-prompt")) return;
+    var shell = document.querySelector("[data-dk-public-shell]");
+    var language = shell && shell.getAttribute("lang");
+    if (!language || !Object.prototype.hasOwnProperty.call(COPY, language)) language = "en";
+    var copy = COPY[language];
     var overlay = document.createElement("div");
     overlay.id = "dk-chunk-recovery-prompt";
     overlay.setAttribute("role", "alert");
+    overlay.setAttribute("lang", language);
     overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;background-color:Canvas;color:CanvasText;text-align:center;";
     var box = document.createElement("div");
     box.style.cssText = "max-width:26rem;font:14px/1.6 system-ui,sans-serif;";
     var text = document.createElement("p");
-    text.textContent = "This page could not finish loading. Check your connection or any content blockers, then reload.";
+    text.textContent = copy.message;
     text.style.cssText = "margin:0 0 16px;";
     var button = document.createElement("button");
     button.type = "button";
-    button.textContent = "Reload page";
+    button.textContent = copy.reload;
     button.style.cssText = "font:inherit;padding:8px 20px;border-radius:6px;border:1px solid currentColor;background:transparent;color:inherit;cursor:pointer;";
     button.onclick = function () { window.location.reload(); };
     box.appendChild(text);

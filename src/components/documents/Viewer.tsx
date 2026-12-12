@@ -55,6 +55,11 @@ import {
   resolveViewerAssetVariant,
   type PublicFileFailure,
 } from "@/components/documents/viewerAsset";
+import { pickPublicErrorMessage } from "@/modules/public-links/i18n";
+import {
+  usePublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
 
 type ConvertedAssetLoadFallbackProps = {
   error: PdfLoadFailure;
@@ -199,12 +204,12 @@ const Viewer: React.FC<DocumentViewerProps> = ({
     accessMode,
   });
 
+  const messages = usePublicMessages();
+  const language = usePublicLanguage();
+  const viewerMessages = messages.viewer;
   const ext = (doc?.file_type || "").toLowerCase();
-  const {
-    label: resourceLabel,
-    nounLower: resourceNounLower,
-    actionVerb: resourceActionVerb,
-  } = describeFileType(doc?.file_type);
+  const { category: resourceCategory } = describeFileType(doc?.file_type);
+  const resourceLabel = viewerMessages.resources[resourceCategory].label;
   const convertible = isCompletedConversionEligibleExtension(ext);
   const convertedAssetKey =
     doc?.id && doc.converted_storage_path
@@ -763,12 +768,14 @@ const Viewer: React.FC<DocumentViewerProps> = ({
         className="flex flex-1 items-center justify-center rounded-lg border border-border/70 bg-card/35 px-6 py-10"
         role="status"
         aria-live="polite"
-        aria-label={`Loading ${resourceNounLower}`}
+        aria-label={viewerMessages.loadingResource(resourceCategory)}
       >
         <div className="w-full max-w-md">
           <Skeleton className="h-[60%] min-h-155 rounded-md" />
         </div>
-        <span className="sr-only">Loading {resourceNounLower}...</span>
+        <span className="sr-only">
+          {viewerMessages.loadingResource(resourceCategory)}…
+        </span>
       </div>
     );
   }
@@ -780,8 +787,11 @@ const Viewer: React.FC<DocumentViewerProps> = ({
           className,
         )}
       >
-        {reason ||
-          `You don’t have access to ${resourceActionVerb} this ${resourceNounLower}.`}
+        {pickPublicErrorMessage(
+          language,
+          reason,
+          viewerMessages.noAccess(resourceCategory),
+        )}
       </div>
     );
   }
@@ -802,7 +812,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
             role="status"
             aria-live="polite"
           >
-            <span>Secure preview temporarily unavailable.</span>
+            <span>{viewerMessages.securePreviewUnavailable}</span>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {onRefreshStatus ? (
                 <Button
@@ -811,7 +821,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
                   className="shrink-0"
                   onClick={handleManualPublicRetry}
                 >
-                  Refresh
+                  {viewerMessages.refresh}
                 </Button>
               ) : null}
               {onRetry ? (
@@ -821,7 +831,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
                   className="shrink-0"
                   onClick={() => void onRetry()}
                 >
-                  Try again
+                  {messages.common.tryAgain}
                 </Button>
               ) : null}
             </div>
@@ -845,15 +855,15 @@ const Viewer: React.FC<DocumentViewerProps> = ({
             )}
             role="status"
             aria-live="polite"
-            aria-label={`Processing ${resourceNounLower}`}
+            aria-label={viewerMessages.processingResource(resourceCategory)}
           >
             <div className="dk-nocturne-surface w-full max-w-xl rounded-lg p-5 text-sm text-muted-foreground">
               <div className="space-y-3 text-center">
                 <div className="font-medium text-foreground">
-                  Processing is taking longer than expected.
+                  {viewerMessages.processingTakingLonger}
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  Refresh to check the latest status.
+                  {viewerMessages.refreshToCheckStatus}
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
                   {onRefreshStatus ? (
@@ -862,7 +872,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
                       variant="outline"
                       onClick={() => void onRefreshStatus()}
                     >
-                      Refresh
+                      {viewerMessages.refresh}
                     </Button>
                   ) : null}
                   {onRetry ? (
@@ -871,7 +881,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
                       variant="outline"
                       onClick={() => void onRetry()}
                     >
-                      Restart processing
+                      {viewerMessages.restartProcessing}
                     </Button>
                   ) : null}
                 </div>
@@ -886,7 +896,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
           className="flex flex-1 items-center justify-center rounded-lg border border-border/70 bg-card/35 px-6 py-10"
           role="status"
           aria-live="polite"
-          aria-label={`Processing ${resourceNounLower}`}
+          aria-label={viewerMessages.processingResource(resourceCategory)}
         >
           <div className="relative w-full max-w-md">
             <Skeleton className="h-[60%] min-h-155 rounded-md" />
@@ -897,11 +907,10 @@ const Viewer: React.FC<DocumentViewerProps> = ({
               />
               <div className="space-y-1">
                 <p className="text-sm font-medium text-foreground">
-                  Processing {resourceNounLower}...
+                  {viewerMessages.processingResource(resourceCategory)}…
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  The preview will appear here automatically once it&apos;s
-                  ready.
+                  {viewerMessages.previewAppearsWhenReady}
                 </p>
               </div>
             </div>
@@ -913,10 +922,12 @@ const Viewer: React.FC<DocumentViewerProps> = ({
     if (status === "failed" || status === "pending") {
       const title =
         status === "failed"
-          ? "Processing failed."
-          : "This file is queued for processing.";
+          ? viewerMessages.processingFailed
+          : viewerMessages.queuedForProcessing;
       const actionLabel =
-        status === "failed" ? "Retry processing" : "Start processing";
+        status === "failed"
+          ? viewerMessages.retryProcessing
+          : viewerMessages.startProcessing;
 
       // Never dead-end: Office originals cannot render in-browser, so offer
       // the original file for download while conversion is pending/failed
@@ -939,7 +950,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
                     className="shrink-0"
                     onClick={() => void onRefreshStatus()}
                   >
-                    Refresh
+                    {viewerMessages.refresh}
                   </Button>
                 ) : null}
                 {onRetry ? (
@@ -958,7 +969,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
           {signedUrl ? (
             <UnsupportedWithDownload
               src={signedUrl}
-              message="Preview isn't available yet. Download the original file to view it."
+              message={viewerMessages.previewNotReady}
               allowDownload={allowDownload}
               tracking={publicTracking}
             />

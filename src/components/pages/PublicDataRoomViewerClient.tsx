@@ -68,37 +68,40 @@ import PublicNdaGate, {
   type OtpState,
 } from "@/components/public/PublicNdaGate";
 import { createTypedNdaSignatureImage } from "@/components/public/ndaSignatureImage";
-import { getPublicMessages } from "@/modules/public-links/i18n";
+import {
+  formatPublicFileSize,
+  getPublicMessages,
+  pickPublicErrorMessage,
+  pickPublicRequestError,
+} from "@/modules/public-links/i18n";
+import {
+  PublicMessagesProvider,
+  usePublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
 import {
   DEFAULT_PUBLIC_LANGUAGE,
   normalizePublicLanguage,
   type PublicLanguage,
 } from "@/modules/public-links/types";
-import { formatFileSize } from "@/lib/format";
 
 interface PublicDataRoomViewerClientProps {
   dataRoomId: string;
   linkId: string;
   slug?: string[];
+  /** The link's language as the server knows it, so the first HTML is in it. */
+  initialLanguage?: PublicLanguage;
 }
+
+type PublicDataRoomViewerContentProps = Omit<
+  PublicDataRoomViewerClientProps,
+  "initialLanguage"
+> & {
+  onLanguageResolved: (language: PublicLanguage) => void;
+};
 
 const NDA_EMAIL_MAX_LENGTH = 254;
 const ndaEmailSchema = z.string().email().max(NDA_EMAIL_MAX_LENGTH);
-
-const getLocalizedDataRoomResourceCopy = (
-  language: PublicLanguage,
-): { plainName: string; actionVerb: string } => {
-  switch (language) {
-    case "fr":
-      return { plainName: "cet espace sécurisé", actionVerb: "voir" };
-    case "es":
-      return { plainName: "esta sala de datos", actionVerb: "ver" };
-    case "de":
-      return { plainName: "diesen Datenraum", actionVerb: "ansehen" };
-    default:
-      return { plainName: "this data room", actionVerb: "view" };
-  }
-};
 
 const buildFolderMap = (folders: PublicDataRoomFolder[]) => {
   const byId = new Map<string, PublicDataRoomFolder>();
@@ -132,11 +135,9 @@ const writeCachedDataRoomResolve = (
   result: DataRoomResolveResult,
 ) => dataRoomResolveCache.set(key, { atMs: Date.now(), result });
 
-const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
-  dataRoomId,
-  linkId,
-  slug = [],
-}) => {
+const PublicDataRoomViewerContent: React.FC<
+  PublicDataRoomViewerContentProps
+> = ({ dataRoomId, linkId, slug = [], onLanguageResolved }) => {
   const router = useRouter();
   const pathname = usePathname();
   const basePath = useMemo(
@@ -208,14 +209,8 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
   const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
   const [resendCooldownSec, setResendCooldownSec] = useState<number>(0);
   const [ndaResendCooldownSec, setNdaResendCooldownSec] = useState<number>(0);
-  const [publicLanguage, setPublicLanguage] = useState<PublicLanguage>(
-    DEFAULT_PUBLIC_LANGUAGE,
-  );
-
-  const messages = useMemo(
-    () => getPublicMessages(publicLanguage),
-    [publicLanguage],
-  );
+  const publicLanguage = usePublicLanguage();
+  const messages = usePublicMessages();
 
   const clearNdaSignatureState = () => {
     setNdaDrawnSignature(null);
@@ -341,12 +336,17 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
       const data = await res.json().catch(() => null);
 
       if (!res.ok) {
-        const message = data?.error || messages.common.failedToSendCode;
-        throw new Error(message);
+        throw new Error(
+          pickPublicRequestError(
+            publicLanguage,
+            { status: res.status, body: data },
+            messages.common.failedToSendCode,
+          ),
+        );
       }
 
       if (data?.devOtpCode) {
-        showInfo(`Dev mode: your verification code is ${data.devOtpCode}.`, {
+        showInfo(messages.common.devVerificationCode(data.devOtpCode), {
           autoClose: 7000,
         });
       }
@@ -415,8 +415,15 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
 
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        const message = data?.error || messages.common.verificationFailed;
-        throw new Error(message);
+        throw new Error(
+          pickPublicRequestError(
+            publicLanguage,
+            { status: res.status, body: data },
+            res.status === 401
+              ? messages.common.invalidOrExpiredCode
+              : messages.common.verificationFailed,
+          ),
+        );
       }
 
       setState((prev) => ({
@@ -453,8 +460,13 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
 
     const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const message = data?.error || messages.common.unableToVerifyNdaStatus;
-      throw new Error(message);
+      throw new Error(
+        pickPublicErrorMessage(
+          publicLanguage,
+          data?.error,
+          messages.common.unableToVerifyNdaStatus,
+        ),
+      );
     }
 
     return (data ?? { hasSigned: false, pdfReady: false }) as {
@@ -463,7 +475,12 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
       pdfReady?: boolean;
       email?: string;
     };
-  }, [dataRoomId, linkId, messages.common.unableToVerifyNdaStatus]);
+  }, [
+    dataRoomId,
+    linkId,
+    messages.common.unableToVerifyNdaStatus,
+    publicLanguage,
+  ]);
 
   useEffect(() => {
     if (resendCooldownSec <= 0) return;
@@ -568,10 +585,13 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
 
         if (!res.ok) {
           const payload = await res.json().catch(() => null);
-          const message =
-            (typeof payload?.error === "string" && payload.error) ||
-            messages.dataRoom.unableToDownloadZip;
-          showInfo(message);
+          showInfo(
+            pickPublicErrorMessage(
+              publicLanguage,
+              payload?.error,
+              messages.dataRoom.unableToDownloadZip,
+            ),
+          );
           return;
         }
 
@@ -606,6 +626,7 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
       linkId,
       messages.dataRoom.noFolderSelectedForDownload,
       messages.dataRoom.unableToDownloadZip,
+      publicLanguage,
       room?.name,
     ],
   );
@@ -676,7 +697,7 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
     const crumbs: Array<{ id: string; name: string; href: string }> = [
       {
         id: "root",
-        name: room?.name || "All documents",
+        name: room?.name || messages.dataRoom.allDocuments,
         href: basePath,
       },
     ];
@@ -689,7 +710,7 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
     while (cursor) {
       stack.unshift({
         id: cursor.id,
-        name: cursor.name || "Untitled folder",
+        name: cursor.name || messages.dataRoom.untitledFolder,
         href: buildFolderHref(cursor.id),
       });
       const parent = cursor.parent_folder_id;
@@ -699,7 +720,15 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
       cursor = folderMap.get(parent) || null;
     }
     return crumbs.concat(stack);
-  }, [room?.name, basePath, currentFolderId, folderMap, buildFolderHref]);
+  }, [
+    room?.name,
+    basePath,
+    currentFolderId,
+    folderMap,
+    buildFolderHref,
+    messages.dataRoom.allDocuments,
+    messages.dataRoom.untitledFolder,
+  ]);
 
   const childFolders = useMemo(() => {
     const parentKey = currentFolderId === "root" ? null : currentFolderId;
@@ -717,13 +746,13 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
     return documents
       .filter((doc) => (doc.folder_id || null) === parentKey)
       .sort((a, b) =>
-        (a.title || "Untitled document").localeCompare(
-          b.title || "Untitled document",
+        (a.title || messages.dataRoom.untitledDocument).localeCompare(
+          b.title || messages.dataRoom.untitledDocument,
           undefined,
           { sensitivity: "base" },
         ),
       );
-  }, [documents, currentFolderId]);
+  }, [documents, currentFolderId, messages.dataRoom.untitledDocument]);
 
   const folderStatsById = useMemo(() => {
     type Stats = {
@@ -814,7 +843,7 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
   }, [folderStatsById]);
 
   const applyResolvedDataRoom = (res: DataRoomResolveResult) => {
-    setPublicLanguage(
+    onLanguageResolved(
       normalizePublicLanguage(res.public_language ?? res.link.public_language),
     );
     setRoom(res.room);
@@ -870,7 +899,7 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
           : publicLanguage;
       const nextMessages = getPublicMessages(nextLanguage);
       if (typeof resolveError.publicLanguage === "string") {
-        setPublicLanguage(nextLanguage);
+        onLanguageResolved(nextLanguage);
       }
       const message =
         e instanceof Error ? e.message : nextMessages.common.unableToOpenLink;
@@ -879,7 +908,7 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
         setPasswordError("");
         setError(null);
       } else if (message === "BAD_PASSWORD") {
-        setPasswordError(messages.common.incorrectPassword);
+        setPasswordError(nextMessages.common.incorrectPassword);
         setError(null);
       } else if (
         message === "NDA_SIGN_REQUIRED" ||
@@ -1011,7 +1040,7 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
   if (loading && !room && !error && !passwordError) {
     // Match the public document viewer's branded first paint (ScreenLoader)
     // instead of a bare text line.
-    return <ScreenLoader />;
+    return <ScreenLoader label={messages.viewer.loading} />;
   }
 
   const renderPasswordGate = () => (
@@ -1023,7 +1052,7 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
       <form className="space-y-3" onSubmit={handleSubmitPassword}>
         <Input
           type="password"
-          aria-label="Access password"
+          aria-label={messages.common.accessPasswordLabel}
           value={gatePassword}
           onChange={(e) => setGatePassword(e.target.value)}
           placeholder={messages.document.enterPasswordPlaceholder}
@@ -1049,7 +1078,7 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
           <Input
             placeholder={messages.document.enterEmailPlaceholder}
             type="email"
-            aria-label="Email address"
+            aria-label={messages.common.emailAddressLabel}
             spellCheck={false}
             autoComplete="email"
             value={emailOtp.email}
@@ -1094,7 +1123,7 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
           <Input
             placeholder={messages.document.enterCodePlaceholder}
             inputMode="numeric"
-            aria-label="Verification code"
+            aria-label={messages.common.verificationCodeLabel}
             autoComplete="one-time-code"
             value={emailOtp.code}
             disabled={emailOtp.verifying}
@@ -1265,8 +1294,13 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
         });
         if (!res.ok) {
           const data = await res.json().catch(() => null);
-          const message = data?.error || messages.nda.failedToSign;
-          throw new Error(message);
+          throw new Error(
+            pickPublicErrorMessage(
+              publicLanguage,
+              data?.error,
+              messages.nda.failedToSign,
+            ),
+          );
         }
         clearNdaSignatureState();
         setError(null);
@@ -1283,14 +1317,12 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
       }
     };
 
-    const localizedResourceCopy =
-      getLocalizedDataRoomResourceCopy(publicLanguage);
     const resourcePlainName =
-      room?.name?.trim() || localizedResourceCopy.plainName;
+      room?.name?.trim() || messages.dataRoom.resourcePlainName;
     const resourceQuotedName = room?.name?.trim()
       ? `"${room.name.trim()}"`
-      : localizedResourceCopy.plainName;
-    const resourceActionVerb = localizedResourceCopy.actionVerb;
+      : messages.dataRoom.resourcePlainName;
+    const resourceActionVerb = messages.dataRoom.resourceActionVerb;
 
     const introDescription = workspaceName
       ? messages.nda.introDescription(
@@ -1618,7 +1650,10 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
                   ) : null}
                 </div>
               </div>
-              <nav aria-label="Folder breadcrumbs" className="pb-2 text-sm">
+              <nav
+                aria-label={messages.dataRoom.breadcrumbs}
+                className="pb-2 text-sm"
+              >
                 <ol className="flex flex-wrap items-center gap-1">
                   {breadcrumbs.map((crumb, index) => {
                     const isLast = index === breadcrumbs.length - 1;
@@ -1705,8 +1740,11 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
                             stats.fileCount === 0
                               ? "—"
                               : stats.unknownSizeCount > 0
-                                ? `${formatFileSize(stats.knownBytes)}+`
-                                : formatFileSize(stats.knownBytes);
+                                ? `${formatPublicFileSize(stats.knownBytes, publicLanguage)}+`
+                                : formatPublicFileSize(
+                                    stats.knownBytes,
+                                    publicLanguage,
+                                  );
                           const fileCountLabel =
                             stats.fileCount === 0
                               ? messages.dataRoom.empty
@@ -1760,7 +1798,10 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
                                 {doc.file_type
                                   ? `${doc.file_type.toUpperCase()} · `
                                   : ""}
-                                {formatFileSize(doc.size_bytes)}
+                                {formatPublicFileSize(
+                                  doc.size_bytes,
+                                  publicLanguage,
+                                )}
                               </span>
                             </span>
                             <Eye
@@ -1797,8 +1838,11 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
                                 stats.fileCount === 0
                                   ? "—"
                                   : stats.unknownSizeCount > 0
-                                    ? `${formatFileSize(stats.knownBytes)}+`
-                                    : formatFileSize(stats.knownBytes);
+                                    ? `${formatPublicFileSize(stats.knownBytes, publicLanguage)}+`
+                                    : formatPublicFileSize(
+                                        stats.knownBytes,
+                                        publicLanguage,
+                                      );
                               const fileCountLabel =
                                 stats.fileCount === 0
                                   ? messages.dataRoom.empty
@@ -1897,7 +1941,10 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
                                   </div>
                                 </TableCell>
                                 <TableCell className="text-sm text-muted-foreground">
-                                  {formatFileSize(doc.size_bytes)}
+                                  {formatPublicFileSize(
+                                    doc.size_bytes,
+                                    publicLanguage,
+                                  )}
                                 </TableCell>
                                 <TableCell className="text-right">
                                   <Link
@@ -1930,6 +1977,28 @@ const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
         </main>
       </ScreenshotShield>
     </div>
+  );
+};
+
+/**
+ * The public data room viewer. It starts in the language the server found for
+ * the link, switches to the one the resolve call returns, and gives
+ * everything below it that language's messages.
+ */
+const PublicDataRoomViewerClient: React.FC<PublicDataRoomViewerClientProps> = ({
+  initialLanguage,
+  ...props
+}) => {
+  const [publicLanguage, setPublicLanguage] = useState<PublicLanguage>(
+    initialLanguage ?? DEFAULT_PUBLIC_LANGUAGE,
+  );
+  return (
+    <PublicMessagesProvider language={publicLanguage}>
+      <PublicDataRoomViewerContent
+        {...props}
+        onLanguageResolved={setPublicLanguage}
+      />
+    </PublicMessagesProvider>
   );
 };
 

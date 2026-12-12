@@ -14,6 +14,7 @@ import {
   mediaSectionDurationMs,
 } from "@/lib/analytics/reportedDuration";
 import UnsupportedWithDownload from "@/components/documents/renderers/UnsupportedWithDownload";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 import { MusicNote } from "@phosphor-icons/react";
 
 interface AudioViewerProps {
@@ -30,6 +31,7 @@ const AudioViewer: React.FC<AudioViewerProps> = ({
   className,
   tracking,
 }) => {
+  const messages = usePublicMessages();
   const [duration, setDuration] = useState<number | undefined>();
   const sentBuckets = useRef<Set<number>>(new Set());
   const bucketStartTs = useRef<number>(Date.now());
@@ -56,7 +58,7 @@ const AudioViewer: React.FC<AudioViewerProps> = ({
     setCanInlinePlay(mime ? a.canPlayType(mime) !== "" : false);
   }, [normalizedExt]);
 
-  const displayName = fileName || "Audio";
+  const displayName = fileName || messages.viewer.resources.audio.label;
   const canPlay = useMemo(() => canInlinePlay, [canInlinePlay]);
 
   const flushBucket = useCallback(
@@ -101,7 +103,7 @@ const AudioViewer: React.FC<AudioViewerProps> = ({
     return (
       <UnsupportedWithDownload
         src={src}
-        message={`This browser cannot play .${ext} audio. Download to listen.`}
+        message={messages.player.audioUnsupported(ext)}
         className={className}
         tracking={tracking}
       />

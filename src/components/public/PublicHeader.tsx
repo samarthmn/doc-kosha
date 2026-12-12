@@ -63,6 +63,9 @@ interface PublicHeaderProps {
     verifiedWorkspace: string;
     backToDataRoom: string;
     poweredByDocKosha?: string;
+    documentTitleFallback?: string;
+    logoAlt?: string;
+    feedbackSubmitFailed?: string;
   };
 }
 
@@ -85,6 +88,7 @@ const PublicHeader: React.FC<PublicHeaderProps> = ({
     branding?.companyName || branding?.logoUrl || branding?.websiteUrl,
   );
   const poweredByLabel = labels?.poweredByDocKosha ?? "Powered by DocKosha";
+  const fallbackTitle = labels?.documentTitleFallback ?? "Document Viewer";
 
   return (
     <div
@@ -110,12 +114,15 @@ const PublicHeader: React.FC<PublicHeaderProps> = ({
 
           {hasBranding ? (
             <div className="flex min-w-0 items-center gap-2.5 overflow-hidden sm:gap-3">
-              <h1 className="sr-only">{title || "Document Viewer"}</h1>
+              <h1 className="sr-only">{title || fallbackTitle}</h1>
               {branding?.logoUrl && (
                 <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border/70 bg-card/70 p-0.5 shadow-sm">
                   <img
                     src={branding.logoUrl}
-                    alt={branding.companyName || "Logo"}
+                    alt={
+                      branding.companyName ||
+                      (labels?.logoAlt ?? "Company logo")
+                    }
                     className="h-full w-full object-contain"
                   />
                 </div>
@@ -160,7 +167,7 @@ const PublicHeader: React.FC<PublicHeaderProps> = ({
                   : (labels?.sharedViaDocKosha ?? "Shared via DocKosha")}
               </span>
               <h1 className="max-w-[42vw] truncate text-[13px] font-medium tracking-[-0.01em] sm:max-w-sm sm:text-sm">
-                {title || "Document Viewer"}
+                {title || fallbackTitle}
               </h1>
             </div>
           )}
@@ -222,7 +229,8 @@ const PublicHeader: React.FC<PublicHeaderProps> = ({
                         setFeedbackOpen(false);
                       } catch {
                         setFeedbackError(
-                          "We couldn't submit your feedback. Please try again.",
+                          labels?.feedbackSubmitFailed ??
+                            "We couldn't submit your feedback. Please try again.",
                         );
                       } finally {
                         setFeedbackSubmitting(false);

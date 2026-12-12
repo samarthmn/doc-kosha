@@ -8,6 +8,7 @@ import AudioViewer from "@/components/documents/renderers/AudioViewer";
 // Removed ODP/ODT support viewers
 import { useRenderController } from "@/components/documents/RenderControllerContext";
 import type { PublicViewerTrackingHandlers } from "@/hooks/usePublicViewerTracking";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 import {
   isAudioExtension,
   isImageExtension,
@@ -65,6 +66,8 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
   allowDownload = true,
   tracking,
 }) => {
+  const { viewer: viewerMessages, player: playerMessages } =
+    usePublicMessages();
   const ext = fileType.toLowerCase();
   const { zoom } = useRenderController();
   const scale = scaleFromZoom(zoom);
@@ -88,7 +91,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
     return (
       <UnsupportedWithDownload
         src={src}
-        message="Preview is being prepared. Download the original file to view it now."
+        message={viewerMessages.previewBeingPrepared}
         className={className}
         allowDownload={allowDownload}
         tracking={tracking}
@@ -113,7 +116,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
         fallback={
           <UnsupportedWithDownload
             src={src}
-            message="The video player failed to load. Reload the page to try again, or download the original file."
+            message={playerMessages.videoPlayerFailed}
             className={className}
             allowDownload={allowDownload}
             tracking={tracking}
@@ -147,7 +150,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
   return (
     <UnsupportedWithDownload
       src={src}
-      message={`Preview for .${ext} is not supported. Download to view.`}
+      message={viewerMessages.previewNotSupported(ext)}
       className={className}
       allowDownload={allowDownload}
       tracking={tracking}

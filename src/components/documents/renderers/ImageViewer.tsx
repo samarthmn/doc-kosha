@@ -18,6 +18,7 @@ import { analyticsDebugLog } from "@/lib/analytics/debug";
 import { DWELL_REPORT_INTERVAL_MS } from "@/lib/analytics/reportedDuration";
 import { useOptionalSidebarLayoutTransitionCoordinator } from "@/components/layouts/SidebarLayoutTransitionContext";
 import { createSidebarAwareResizeCommitter } from "@/components/layouts/sidebarLayoutTransition";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 
 interface ImageViewerProps {
   src: string;
@@ -48,6 +49,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   className,
   tracking,
 }) => {
+  const { image: messages } = usePublicMessages().viewer;
   const sidebarLayoutTransition =
     useOptionalSidebarLayoutTransitionCoordinator();
   /**
@@ -203,8 +205,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
             role="alert"
             className="dk-nocturne-surface w-full max-w-xl rounded-lg p-6 text-center text-sm text-muted-foreground"
           >
-            This image could not be loaded. Refresh the page or contact the
-            sender.
+            {messages.loadFailed}
           </div>
         </div>
       </div>
@@ -220,14 +221,14 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
         >
           {status === "loading" ? (
             <Skeleton
-              aria-label="Loading image"
+              aria-label={messages.loading}
               className="h-[60vh] w-full rounded-md"
             />
           ) : null}
           <img
             ref={imgRef}
             src={src}
-            alt="Document image"
+            alt={messages.alt}
             onLoad={onLoad}
             onError={() => setStatus("error")}
             style={{

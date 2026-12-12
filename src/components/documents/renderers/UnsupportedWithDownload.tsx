@@ -4,6 +4,7 @@ import React from "react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import type { PublicViewerTrackingHandlers } from "@/hooks/usePublicViewerTracking";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 
 interface UnsupportedProps {
   src: string;
@@ -20,6 +21,7 @@ const UnsupportedWithDownload: React.FC<UnsupportedProps> = ({
   allowDownload = true,
   tracking,
 }) => {
+  const { viewer: messages } = usePublicMessages();
   return (
     <div
       className={cn(
@@ -41,7 +43,7 @@ const UnsupportedWithDownload: React.FC<UnsupportedProps> = ({
           }}
           className={buttonVariants({ variant: "outline" })}
         >
-          Download file
+          {messages.downloadFile}
         </a>
       ) : null}
     </div>

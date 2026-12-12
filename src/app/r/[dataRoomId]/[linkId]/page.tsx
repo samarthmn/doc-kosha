@@ -10,8 +10,16 @@ type Props = PageProps<"/r/[dataRoomId]/[linkId]">;
 
 const DataRoomPublicLinkPage: React.FC<Props> = async ({ params }) => {
   const p = (await params) as { dataRoomId: string; linkId: string };
+  const language = await getPublicLinkLanguageForMetadata({
+    linkId: p.linkId,
+    dataRoomId: p.dataRoomId,
+  });
   return (
-    <PublicDataRoomViewerClient dataRoomId={p.dataRoomId} linkId={p.linkId} />
+    <PublicDataRoomViewerClient
+      dataRoomId={p.dataRoomId}
+      linkId={p.linkId}
+      initialLanguage={language}
+    />
   );
 };
 

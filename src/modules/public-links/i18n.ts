@@ -3,7 +3,132 @@ import {
   type PublicLanguage,
 } from "@/modules/public-links/types";
 
-type PublicMessages = {
+/** The kinds of file a viewer can open; matches `describeFileType`. */
+export type PublicResourceCategory = "doc" | "image" | "video" | "audio";
+
+/**
+ * Every string video.js passes through `localize`: the keys of its English
+ * dictionary plus the literal labels in its code. `public-i18n.test.ts` checks
+ * this list against the installed video.js, so an upgrade that adds a label
+ * fails until it is translated.
+ */
+export const VIDEO_JS_LABELS = [
+  "Audio Player",
+  "Video Player",
+  "Play",
+  "Pause",
+  "Replay",
+  "Current Time",
+  "Duration",
+  "Remaining Time",
+  "Stream Type",
+  "LIVE",
+  "Seek to live, currently behind live",
+  "Seek to live, currently playing live",
+  "Loaded",
+  "Progress",
+  "Progress Bar",
+  "progress bar timing: currentTime={1} duration={2}",
+  "Fullscreen",
+  "Exit Fullscreen",
+  "Mute",
+  "Unmute",
+  "Playback Rate",
+  "Subtitles",
+  "subtitles off",
+  "Captions",
+  "captions off",
+  "Chapters",
+  "Descriptions",
+  "descriptions off",
+  "Audio Track",
+  "Volume Level",
+  "You aborted the media playback",
+  "A network error caused the media download to fail part-way.",
+  "The media could not be loaded, either because the server or network failed or because the format is not supported.",
+  "The media playback was aborted due to a corruption problem or because the media used features your browser did not support.",
+  "No compatible source was found for this media.",
+  "The media is encrypted and we do not have the keys to decrypt it.",
+  "Play Video",
+  "Close",
+  "Close Modal Dialog",
+  "Modal Window",
+  "This is a modal window",
+  "This is a modal window.",
+  "This modal can be closed by pressing the Escape key or activating the close button.",
+  ", opens captions settings dialog",
+  ", opens subtitles settings dialog",
+  ", opens descriptions settings dialog",
+  ", selected",
+  "captions settings",
+  "subtitles settings",
+  "descriptions settings",
+  "Text",
+  "White",
+  "Black",
+  "Red",
+  "Green",
+  "Blue",
+  "Yellow",
+  "Magenta",
+  "Cyan",
+  "Background",
+  "Window",
+  "Transparent",
+  "Semi-Transparent",
+  "Opaque",
+  "Font Size",
+  "Text Edge Style",
+  "None",
+  "Raised",
+  "Depressed",
+  "Uniform",
+  "Drop shadow",
+  "Font Family",
+  "Proportional Sans-Serif",
+  "Monospace Sans-Serif",
+  "Proportional Serif",
+  "Monospace Serif",
+  "Casual",
+  "Script",
+  "Small Caps",
+  "Reset",
+  "restore all settings to the default values",
+  "Done",
+  "Caption Settings Dialog",
+  "Beginning of dialog window. Escape will cancel and close the window.",
+  "End of dialog window.",
+  "{1} is loading.",
+  "Exit Picture-in-Picture",
+  "Picture-in-Picture",
+  "Playing in Picture-in-Picture",
+  "Playing in picture-in-picture",
+  "No content",
+  "Color",
+  "Opacity",
+  "Text Background",
+  "Caption Area Background",
+  "Skip backward {1} seconds",
+  "Skip forward {1} seconds",
+  "Skip Backward",
+  "Skip Forward",
+  "Time",
+] as const;
+
+type VideoJsLabel = (typeof VIDEO_JS_LABELS)[number];
+
+type ResourceCopy = {
+  /** Fallback file name, e.g. "Document". */
+  label: string;
+  /** Used in gate sentences, e.g. "this document". */
+  plainName: string;
+  /** Used in gate sentences, e.g. "view". */
+  actionVerb: string;
+};
+
+type TitledCopy = { title: string; description: string };
+
+export type PublicMessages = {
   metadata: {
     documentViewerTitle: string;
     documentViewerDescription: string;
@@ -27,6 +152,9 @@ type PublicMessages = {
     verifiedWorkspace: string;
     backToDataRoom: string;
     poweredByDocKosha: string;
+    documentTitleFallback: string;
+    logoAlt: string;
+    feedbackSubmitFailed: string;
   };
   common: {
     emailRequired: string;
@@ -57,6 +185,13 @@ type PublicMessages = {
     contactSenderForHelp: string;
     close: string;
     cancel: string;
+    emailAddressLabel: string;
+    verificationCodeLabel: string;
+    accessPasswordLabel: string;
+    emailNotAllowed: string;
+    tooManyRequests: string;
+    invalidOrExpiredCode: string;
+    devVerificationCode: (code: string) => string;
   };
   document: {
     emailVerificationRequired: string;
@@ -85,6 +220,8 @@ type PublicMessages = {
     allowPopupsToPrint: string;
     commentActionFailed: string;
     commentSelectionFailed: string;
+    commentEmailLabel: string;
+    commentCodeLabel: string;
   };
   dataRoom: {
     protectedTitle: string;
@@ -112,6 +249,9 @@ type PublicMessages = {
     allDocuments: string;
     untitledFolder: string;
     untitledDocument: string;
+    resourcePlainName: string;
+    resourceActionVerb: string;
+    breadcrumbs: string;
   };
   comments: {
     addComment: string;
@@ -157,6 +297,8 @@ type PublicMessages = {
       fullName: string,
       resourcePlainName: string,
     ) => string;
+    /** Stands in for the workspace name in `agreementBetween`. */
+    workspaceFallback: string;
     templateUnavailable: string;
     agreementPreview: string;
     reviewBeforeSigning: string;
@@ -211,6 +353,566 @@ type PublicMessages = {
     commentReplyLine: (replyBody: string) => string;
     commentReplyOpenDocument: string;
   };
+  /** Shared viewer surfaces: loading, processing, errors, PDF controls. */
+  viewer: {
+    loading: string;
+    resources: Record<PublicResourceCategory, ResourceCopy>;
+    loadingResource: (category: PublicResourceCategory) => string;
+    processingResource: (category: PublicResourceCategory) => string;
+    noAccess: (category: PublicResourceCategory) => string;
+    securePreviewUnavailable: string;
+    refresh: string;
+    processingTakingLonger: string;
+    refreshToCheckStatus: string;
+    restartProcessing: string;
+    previewAppearsWhenReady: string;
+    processingFailed: string;
+    queuedForProcessing: string;
+    retryProcessing: string;
+    startProcessing: string;
+    previewNotReady: string;
+    previewBeingPrepared: string;
+    previewNotSupported: (extension: string) => string;
+    downloadFile: string;
+    /** Byte, kilobyte, megabyte, gigabyte and terabyte symbols. */
+    fileSizeUnits: readonly [string, string, string, string, string];
+    screenshotProtectionTitle: string;
+    screenshotProtectionNote: string;
+    collapseFolder: (folderName: string) => string;
+    expandFolder: (folderName: string) => string;
+    image: {
+      loading: string;
+      alt: string;
+      loadFailed: string;
+    };
+    pdf: {
+      pages: string;
+      outline: string;
+      files: string;
+      openSidebar: string;
+      hideSidebar: string;
+      showSidebar: string;
+      previousPage: string;
+      currentPage: string;
+      nextPage: string;
+      zoomOut: string;
+      zoomLevel: string;
+      zoomIn: string;
+      pageFit: string;
+      pageWidth: string;
+      actualSize: string;
+      rotateLeft: string;
+      rotateRight: string;
+      download: string;
+      print: string;
+      moreActions: string;
+      documentNavigation: string;
+      search: string;
+      searchPlaceholder: string;
+      searchDocument: string;
+      noResults: string;
+      matchCase: string;
+      wholeWords: string;
+      previousMatch: string;
+      nextMatch: string;
+      collapseSection: string;
+      expandSection: string;
+      untitledBookmark: string;
+      loadingOutline: string;
+      noBookmarks: string;
+      noPages: string;
+      /** A page's name for thumbnails and screen readers, e.g. "Page 3". */
+      page: (page: number | string) => string;
+      loadingAttachments: string;
+      noAttachments: string;
+      passwordRequired: string;
+      passwordIncorrect: string;
+      passwordLabel: string;
+      submit: string;
+      loadingDocument: string;
+      couldNotLoad: string;
+      loadError: Record<
+        "bandwidth" | "forbidden" | "missing" | "generic",
+        TitledCopy
+      >;
+      retry: string;
+      /** pdf.js alt text for a note icon, e.g. "[Comment Annotation]". */
+      textAnnotation: (type: string) => string;
+      showComment: string;
+    };
+    routeError: TitledCopy & { reload: string };
+    chunkRecoveryMessage: string;
+  };
+  /** The video and audio players, including every video.js label. */
+  player: {
+    loadingVideo: string;
+    unableToPlayVideo: string;
+    videoPlayerFailed: string;
+    videoInlineUnavailable: (extension: string) => string;
+    videoInlineUnsupported: (extension: string) => string;
+    videoCodecUnsupportedDownload: string;
+    videoCodecUnsupported: string;
+    audioUnsupported: (extension: string) => string;
+    videoJs: Record<VideoJsLabel, string>;
+  };
+  /** Viewer messages from the copy table (V1 to V4) and later phases. */
+  messages: {
+    /** V1: preview failed; no download, or a watermark link. */
+    previewFailed: string;
+    /** V2: preview failed; downloads allowed and no watermark. */
+    previewFailedCanDownload: string;
+    /** V2 button. */
+    downloadFile: string;
+    /** V3: the on-screen watermark could not be drawn. */
+    watermarkFailed: string;
+    /** V4: a room's list could not load in full. */
+    roomListFailed: string;
+    /** V4 button. */
+    tryAgain: string;
+  };
+  /** The analytics consent banner, which follows `<html lang>`. */
+  cookieBanner: {
+    title: string;
+    gpcEnabled: string;
+    optInOnly: string;
+    manageAnytime: string;
+    close: string;
+    analytics: string;
+    analyticsDescription: string;
+    toggleAnalytics: string;
+    sessionRecording: string;
+    sessionRecordingDescription: string;
+    toggleSessionRecording: string;
+    customize: string;
+    cancel: string;
+    savePreferences: string;
+    reject: string;
+    accept: string;
+  };
+};
+
+const ENGLISH_RESOURCES: Record<PublicResourceCategory, ResourceCopy> = {
+  doc: { label: "Document", plainName: "this document", actionVerb: "view" },
+  image: { label: "Image", plainName: "this image", actionVerb: "view" },
+  video: { label: "Video", plainName: "this video", actionVerb: "watch" },
+  audio: { label: "Audio", plainName: "this audio", actionVerb: "listen to" },
+};
+
+const ENGLISH_NOUNS: Record<PublicResourceCategory, string> = {
+  doc: "document",
+  image: "image",
+  video: "video",
+  audio: "audio",
+};
+
+// video.js speaks English by default; its English dictionary only rewrites
+// the progress bar's value text.
+const ENGLISH_VIDEO_JS_LABELS: Record<VideoJsLabel, string> = {
+  ...(Object.fromEntries(
+    VIDEO_JS_LABELS.map((label) => [label, label]),
+  ) as Record<VideoJsLabel, string>),
+  "progress bar timing: currentTime={1} duration={2}": "{1} of {2}",
+};
+
+// The video.js control labels in French.
+const FRENCH_VIDEO_JS_LABELS: Record<VideoJsLabel, string> = {
+  "Audio Player": "Lecteur audio",
+  "Video Player": "Lecteur vidéo",
+  Play: "Lecture",
+  Pause: "Pause",
+  Replay: "Revoir",
+  "Current Time": "Temps écoulé",
+  Duration: "Durée",
+  "Remaining Time": "Temps restant",
+  "Stream Type": "Type de flux",
+  LIVE: "EN DIRECT",
+  "Seek to live, currently behind live":
+    "Revenir au direct, actuellement en différé",
+  "Seek to live, currently playing live":
+    "Revenir au direct, actuellement en direct",
+  Loaded: "Chargé",
+  Progress: "Progression",
+  "Progress Bar": "Barre de progression",
+  "progress bar timing: currentTime={1} duration={2}": "{1} sur {2}",
+  Fullscreen: "Plein écran",
+  "Exit Fullscreen": "Quitter le plein écran",
+  Mute: "Couper le son",
+  Unmute: "Rétablir le son",
+  "Playback Rate": "Vitesse de lecture",
+  Subtitles: "Sous-titres",
+  "subtitles off": "sous-titres désactivés",
+  Captions: "Sous-titres pour malentendants",
+  "captions off": "sous-titres pour malentendants désactivés",
+  Chapters: "Chapitres",
+  Descriptions: "Audiodescription",
+  "descriptions off": "audiodescription désactivée",
+  "Audio Track": "Piste audio",
+  "Volume Level": "Niveau du volume",
+  "You aborted the media playback": "Vous avez interrompu la lecture.",
+  "A network error caused the media download to fail part-way.":
+    "Une erreur réseau a interrompu le téléchargement du média.",
+  "The media could not be loaded, either because the server or network failed or because the format is not supported.":
+    "Le média n’a pas pu être chargé, soit à cause d’une erreur du serveur ou du réseau, soit parce que son format n’est pas pris en charge.",
+  "The media playback was aborted due to a corruption problem or because the media used features your browser did not support.":
+    "La lecture a été interrompue, car le média est corrompu ou utilise des fonctionnalités que votre navigateur ne prend pas en charge.",
+  "No compatible source was found for this media.":
+    "Aucune source compatible n’a été trouvée pour ce média.",
+  "The media is encrypted and we do not have the keys to decrypt it.":
+    "Le média est chiffré et nous ne disposons pas des clés pour le déchiffrer.",
+  "Play Video": "Lire la vidéo",
+  Close: "Fermer",
+  "Close Modal Dialog": "Fermer la boîte de dialogue",
+  "Modal Window": "Fenêtre modale",
+  "This is a modal window": "Ceci est une fenêtre modale",
+  "This is a modal window.": "Ceci est une fenêtre modale.",
+  "This modal can be closed by pressing the Escape key or activating the close button.":
+    "Vous pouvez fermer cette fenêtre en appuyant sur la touche Échap ou en activant le bouton Fermer.",
+  ", opens captions settings dialog":
+    ", ouvre les paramètres des sous-titres pour malentendants",
+  ", opens subtitles settings dialog": ", ouvre les paramètres des sous-titres",
+  ", opens descriptions settings dialog":
+    ", ouvre les paramètres de l’audiodescription",
+  ", selected": ", sélectionné",
+  "captions settings": "paramètres des sous-titres pour malentendants",
+  "subtitles settings": "paramètres des sous-titres",
+  "descriptions settings": "paramètres de l’audiodescription",
+  Text: "Texte",
+  White: "Blanc",
+  Black: "Noir",
+  Red: "Rouge",
+  Green: "Vert",
+  Blue: "Bleu",
+  Yellow: "Jaune",
+  Magenta: "Magenta",
+  Cyan: "Cyan",
+  Background: "Arrière-plan",
+  Window: "Fenêtre",
+  Transparent: "Transparent",
+  "Semi-Transparent": "Semi-transparent",
+  Opaque: "Opaque",
+  "Font Size": "Taille de police",
+  "Text Edge Style": "Style de contour du texte",
+  None: "Aucun",
+  Raised: "En relief",
+  Depressed: "En creux",
+  Uniform: "Uniforme",
+  "Drop shadow": "Ombre portée",
+  "Font Family": "Police",
+  "Proportional Sans-Serif": "Sans empattement proportionnelle",
+  "Monospace Sans-Serif": "Sans empattement à chasse fixe",
+  "Proportional Serif": "Avec empattement proportionnelle",
+  "Monospace Serif": "Avec empattement à chasse fixe",
+  Casual: "Décontractée",
+  Script: "Manuscrite",
+  "Small Caps": "Petites majuscules",
+  Reset: "Réinitialiser",
+  "restore all settings to the default values":
+    "rétablir tous les paramètres par défaut",
+  Done: "Terminé",
+  "Caption Settings Dialog": "Paramètres des sous-titres",
+  "Beginning of dialog window. Escape will cancel and close the window.":
+    "Début de la boîte de dialogue. La touche Échap annule et ferme la fenêtre.",
+  "End of dialog window.": "Fin de la boîte de dialogue.",
+  "{1} is loading.": "{1} en cours de chargement.",
+  "Exit Picture-in-Picture": "Quitter le mode image dans l’image",
+  "Picture-in-Picture": "Image dans l’image",
+  "Playing in Picture-in-Picture": "Lecture en mode image dans l’image",
+  "Playing in picture-in-picture": "Lecture en mode image dans l’image",
+  "No content": "Aucun contenu",
+  Color: "Couleur",
+  Opacity: "Opacité",
+  "Text Background": "Arrière-plan du texte",
+  "Caption Area Background": "Arrière-plan de la zone des sous-titres",
+  "Skip backward {1} seconds": "Reculer de {1} secondes",
+  "Skip forward {1} seconds": "Avancer de {1} secondes",
+  "Skip Backward": "Reculer",
+  "Skip Forward": "Avancer",
+  Time: "Temps",
+};
+
+// The video.js control labels in Spanish.
+const SPANISH_VIDEO_JS_LABELS: Record<VideoJsLabel, string> = {
+  "Audio Player": "Reproductor de audio",
+  "Video Player": "Reproductor de vídeo",
+  Play: "Reproducir",
+  Pause: "Pausa",
+  Replay: "Volver a reproducir",
+  "Current Time": "Tiempo actual",
+  Duration: "Duración",
+  "Remaining Time": "Tiempo restante",
+  "Stream Type": "Tipo de transmisión",
+  LIVE: "EN DIRECTO",
+  "Seek to live, currently behind live": "Ir al directo; ahora en diferido",
+  "Seek to live, currently playing live": "Ir al directo; ahora en directo",
+  Loaded: "Cargado",
+  Progress: "Progreso",
+  "Progress Bar": "Barra de progreso",
+  "progress bar timing: currentTime={1} duration={2}": "{1} de {2}",
+  Fullscreen: "Pantalla completa",
+  "Exit Fullscreen": "Salir de pantalla completa",
+  Mute: "Silenciar",
+  Unmute: "Activar sonido",
+  "Playback Rate": "Velocidad de reproducción",
+  Subtitles: "Subtítulos",
+  "subtitles off": "subtítulos desactivados",
+  Captions: "Subtítulos para sordos",
+  "captions off": "subtítulos para sordos desactivados",
+  Chapters: "Capítulos",
+  Descriptions: "Audiodescripción",
+  "descriptions off": "audiodescripción desactivada",
+  "Audio Track": "Pista de audio",
+  "Volume Level": "Nivel de volumen",
+  "You aborted the media playback": "Has cancelado la reproducción.",
+  "A network error caused the media download to fail part-way.":
+    "Un error de red ha interrumpido la descarga del contenido.",
+  "The media could not be loaded, either because the server or network failed or because the format is not supported.":
+    "No se ha podido cargar el contenido, bien por un fallo del servidor o de la red, bien porque el formato no es compatible.",
+  "The media playback was aborted due to a corruption problem or because the media used features your browser did not support.":
+    "La reproducción se ha interrumpido porque el contenido está dañado o usa funciones que tu navegador no admite.",
+  "No compatible source was found for this media.":
+    "No se ha encontrado ninguna fuente compatible para este contenido.",
+  "The media is encrypted and we do not have the keys to decrypt it.":
+    "El contenido está cifrado y no tenemos las claves para descifrarlo.",
+  "Play Video": "Reproducir vídeo",
+  Close: "Cerrar",
+  "Close Modal Dialog": "Cerrar cuadro de diálogo",
+  "Modal Window": "Ventana modal",
+  "This is a modal window": "Esta es una ventana modal",
+  "This is a modal window.": "Esta es una ventana modal.",
+  "This modal can be closed by pressing the Escape key or activating the close button.":
+    "Puedes cerrar esta ventana pulsando la tecla Esc o activando el botón Cerrar.",
+  ", opens captions settings dialog":
+    ", abre la configuración de subtítulos para sordos",
+  ", opens subtitles settings dialog": ", abre la configuración de subtítulos",
+  ", opens descriptions settings dialog":
+    ", abre la configuración de la audiodescripción",
+  ", selected": ", seleccionado",
+  "captions settings": "configuración de subtítulos para sordos",
+  "subtitles settings": "configuración de subtítulos",
+  "descriptions settings": "configuración de la audiodescripción",
+  Text: "Texto",
+  White: "Blanco",
+  Black: "Negro",
+  Red: "Rojo",
+  Green: "Verde",
+  Blue: "Azul",
+  Yellow: "Amarillo",
+  Magenta: "Magenta",
+  Cyan: "Cian",
+  Background: "Fondo",
+  Window: "Ventana",
+  Transparent: "Transparente",
+  "Semi-Transparent": "Semitransparente",
+  Opaque: "Opaco",
+  "Font Size": "Tamaño de fuente",
+  "Text Edge Style": "Estilo del borde del texto",
+  None: "Ninguno",
+  Raised: "En relieve",
+  Depressed: "Hundido",
+  Uniform: "Uniforme",
+  "Drop shadow": "Sombra paralela",
+  "Font Family": "Familia de fuentes",
+  "Proportional Sans-Serif": "Sans serif proporcional",
+  "Monospace Sans-Serif": "Sans serif monoespaciada",
+  "Proportional Serif": "Serif proporcional",
+  "Monospace Serif": "Serif monoespaciada",
+  Casual: "Informal",
+  Script: "Manuscrita",
+  "Small Caps": "Versalitas",
+  Reset: "Restablecer",
+  "restore all settings to the default values":
+    "restablecer todos los ajustes a los valores predeterminados",
+  Done: "Listo",
+  "Caption Settings Dialog": "Configuración de subtítulos",
+  "Beginning of dialog window. Escape will cancel and close the window.":
+    "Inicio del cuadro de diálogo. Pulsa Esc para cancelar y cerrar la ventana.",
+  "End of dialog window.": "Fin del cuadro de diálogo.",
+  "{1} is loading.": "{1} se está cargando.",
+  "Exit Picture-in-Picture": "Salir del modo imagen en imagen",
+  "Picture-in-Picture": "Imagen en imagen",
+  "Playing in Picture-in-Picture": "Reproduciendo en modo imagen en imagen",
+  "Playing in picture-in-picture": "Reproduciendo en modo imagen en imagen",
+  "No content": "Sin contenido",
+  Color: "Color",
+  Opacity: "Opacidad",
+  "Text Background": "Fondo del texto",
+  "Caption Area Background": "Fondo del área de subtítulos",
+  "Skip backward {1} seconds": "Retroceder {1} segundos",
+  "Skip forward {1} seconds": "Avanzar {1} segundos",
+  "Skip Backward": "Retroceder",
+  "Skip Forward": "Avanzar",
+  Time: "Tiempo",
+};
+
+// The video.js control labels in German.
+const GERMAN_VIDEO_JS_LABELS: Record<VideoJsLabel, string> = {
+  "Audio Player": "Audioplayer",
+  "Video Player": "Videoplayer",
+  Play: "Abspielen",
+  Pause: "Pause",
+  Replay: "Erneut abspielen",
+  "Current Time": "Aktuelle Zeit",
+  Duration: "Dauer",
+  "Remaining Time": "Verbleibende Zeit",
+  "Stream Type": "Streamtyp",
+  LIVE: "LIVE",
+  "Seek to live, currently behind live":
+    "Zum Live-Bild springen, aktuell zeitversetzt",
+  "Seek to live, currently playing live":
+    "Zum Live-Bild springen, aktuell live",
+  Loaded: "Geladen",
+  Progress: "Fortschritt",
+  "Progress Bar": "Fortschrittsbalken",
+  "progress bar timing: currentTime={1} duration={2}": "{1} von {2}",
+  Fullscreen: "Vollbild",
+  "Exit Fullscreen": "Vollbild beenden",
+  Mute: "Stummschalten",
+  Unmute: "Ton einschalten",
+  "Playback Rate": "Wiedergabegeschwindigkeit",
+  Subtitles: "Untertitel",
+  "subtitles off": "Untertitel aus",
+  Captions: "Untertitel für Hörgeschädigte",
+  "captions off": "Untertitel für Hörgeschädigte aus",
+  Chapters: "Kapitel",
+  Descriptions: "Audiodeskription",
+  "descriptions off": "Audiodeskription aus",
+  "Audio Track": "Tonspur",
+  "Volume Level": "Lautstärke",
+  "You aborted the media playback": "Du hast die Wiedergabe abgebrochen.",
+  "A network error caused the media download to fail part-way.":
+    "Ein Netzwerkfehler hat den Download des Mediums unterbrochen.",
+  "The media could not be loaded, either because the server or network failed or because the format is not supported.":
+    "Das Medium konnte nicht geladen werden, entweder wegen eines Server- oder Netzwerkfehlers oder weil das Format nicht unterstützt wird.",
+  "The media playback was aborted due to a corruption problem or because the media used features your browser did not support.":
+    "Die Wiedergabe wurde abgebrochen, weil das Medium beschädigt ist oder Funktionen nutzt, die dein Browser nicht unterstützt.",
+  "No compatible source was found for this media.":
+    "Für dieses Medium wurde keine kompatible Quelle gefunden.",
+  "The media is encrypted and we do not have the keys to decrypt it.":
+    "Das Medium ist verschlüsselt, und uns fehlen die Schlüssel, um es zu entschlüsseln.",
+  "Play Video": "Video abspielen",
+  Close: "Schließen",
+  "Close Modal Dialog": "Dialogfenster schließen",
+  "Modal Window": "Dialogfenster",
+  "This is a modal window": "Dies ist ein Dialogfenster",
+  "This is a modal window.": "Dies ist ein Dialogfenster.",
+  "This modal can be closed by pressing the Escape key or activating the close button.":
+    "Du kannst dieses Fenster mit der Esc-Taste oder über die Schaltfläche „Schließen“ schließen.",
+  ", opens captions settings dialog": ", öffnet die Untertiteleinstellungen",
+  ", opens subtitles settings dialog": ", öffnet die Untertiteleinstellungen",
+  ", opens descriptions settings dialog":
+    ", öffnet die Einstellungen für die Audiodeskription",
+  ", selected": ", ausgewählt",
+  "captions settings": "Untertiteleinstellungen",
+  "subtitles settings": "Untertiteleinstellungen",
+  "descriptions settings": "Einstellungen für die Audiodeskription",
+  Text: "Schrift",
+  White: "Weiß",
+  Black: "Schwarz",
+  Red: "Rot",
+  Green: "Grün",
+  Blue: "Blau",
+  Yellow: "Gelb",
+  Magenta: "Magenta",
+  Cyan: "Cyan",
+  Background: "Hintergrund",
+  Window: "Fenster",
+  Transparent: "Transparent",
+  "Semi-Transparent": "Halbtransparent",
+  Opaque: "Deckend",
+  "Font Size": "Schriftgröße",
+  "Text Edge Style": "Textrand",
+  None: "Keiner",
+  Raised: "Erhaben",
+  Depressed: "Vertieft",
+  Uniform: "Kontur",
+  "Drop shadow": "Schlagschatten",
+  "Font Family": "Schriftart",
+  "Proportional Sans-Serif": "Serifenlose Proportionalschrift",
+  "Monospace Sans-Serif": "Serifenlose Festbreitenschrift",
+  "Proportional Serif": "Proportionalschrift mit Serifen",
+  "Monospace Serif": "Festbreitenschrift mit Serifen",
+  Casual: "Freihand",
+  Script: "Schreibschrift",
+  "Small Caps": "Kapitälchen",
+  Reset: "Zurücksetzen",
+  "restore all settings to the default values":
+    "alle Einstellungen auf die Standardwerte zurücksetzen",
+  Done: "Fertig",
+  "Caption Settings Dialog": "Untertiteleinstellungen",
+  "Beginning of dialog window. Escape will cancel and close the window.":
+    "Anfang des Dialogfensters. Mit Esc brichst du ab und schließt das Fenster.",
+  "End of dialog window.": "Ende des Dialogfensters.",
+  "{1} is loading.": "{1} wird geladen.",
+  "Exit Picture-in-Picture": "Bild-im-Bild beenden",
+  "Picture-in-Picture": "Bild-im-Bild",
+  "Playing in Picture-in-Picture": "Wiedergabe im Bild-im-Bild-Modus",
+  "Playing in picture-in-picture": "Wiedergabe im Bild-im-Bild-Modus",
+  "No content": "Kein Inhalt",
+  Color: "Farbe",
+  Opacity: "Deckkraft",
+  "Text Background": "Texthintergrund",
+  "Caption Area Background": "Hintergrund des Untertitelbereichs",
+  "Skip backward {1} seconds": "{1} Sekunden zurückspringen",
+  "Skip forward {1} seconds": "{1} Sekunden vorspringen",
+  "Skip Backward": "Zurückspringen",
+  "Skip Forward": "Vorspringen",
+  Time: "Zeit",
+};
+
+const FRENCH_RESOURCES: Record<PublicResourceCategory, ResourceCopy> = {
+  doc: { label: "Document", plainName: "ce document", actionVerb: "voir" },
+  image: { label: "Image", plainName: "cette image", actionVerb: "voir" },
+  video: { label: "Vidéo", plainName: "cette vidéo", actionVerb: "voir" },
+  audio: {
+    label: "Fichier audio",
+    plainName: "cet audio",
+    actionVerb: "écouter",
+  },
+};
+
+/** "du document", "de l’image": the French nouns after "Chargement". */
+const FRENCH_OF_NOUNS: Record<PublicResourceCategory, string> = {
+  doc: "du document",
+  image: "de l’image",
+  video: "de la vidéo",
+  audio: "du fichier audio",
+};
+
+/** French elides "de" before a vowel: "d’écouter", but "de voir". */
+const frenchDe = (word: string): string =>
+  /^[aeiouyhàâéèêëîïôûù]/iu.test(word) ? `d’${word}` : `de ${word}`;
+
+const SPANISH_RESOURCES: Record<PublicResourceCategory, ResourceCopy> = {
+  doc: { label: "Documento", plainName: "este documento", actionVerb: "ver" },
+  image: { label: "Imagen", plainName: "esta imagen", actionVerb: "ver" },
+  video: { label: "Vídeo", plainName: "este vídeo", actionVerb: "ver" },
+  audio: {
+    label: "Archivo de audio",
+    plainName: "este audio",
+    actionVerb: "escuchar",
+  },
+};
+
+const SPANISH_NOUNS: Record<PublicResourceCategory, string> = {
+  doc: "documento",
+  image: "imagen",
+  video: "vídeo",
+  audio: "audio",
+};
+
+const GERMAN_RESOURCES: Record<PublicResourceCategory, ResourceCopy> = {
+  doc: {
+    label: "Dokument",
+    plainName: "dieses Dokument",
+    actionVerb: "ansehen",
+  },
+  image: { label: "Bild", plainName: "dieses Bild", actionVerb: "ansehen" },
+  video: { label: "Video", plainName: "dieses Video", actionVerb: "ansehen" },
+  audio: {
+    label: "Audiodatei",
+    plainName: "diese Audiodatei",
+    actionVerb: "anhören",
+  },
 };
 
 const dictionaries: Record<PublicLanguage, PublicMessages> = {
@@ -238,6 +940,10 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       verifiedWorkspace: "Verified workspace",
       backToDataRoom: "Back to data room",
       poweredByDocKosha: "Powered by DocKosha",
+      documentTitleFallback: "Document Viewer",
+      logoAlt: "Company logo",
+      feedbackSubmitFailed:
+        "We couldn't submit your feedback. Please try again.",
     },
     common: {
       emailRequired: "Email is required.",
@@ -270,6 +976,15 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
         "If you believe this is a mistake, contact the sender for help.",
       close: "Close",
       cancel: "Cancel",
+      emailAddressLabel: "Email address",
+      verificationCodeLabel: "Verification code",
+      accessPasswordLabel: "Access password",
+      emailNotAllowed: "This email address isn't allowed for this link.",
+      tooManyRequests:
+        "Too many attempts. Please wait a few minutes and try again.",
+      invalidOrExpiredCode: "This code is invalid or has expired.",
+      devVerificationCode: (code) =>
+        `Dev mode: your verification code is ${code}.`,
     },
     document: {
       emailVerificationRequired: "Email Verification Required",
@@ -320,6 +1035,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       commentActionFailed: "Unable to complete comment action",
       commentSelectionFailed:
         "Couldn't start a comment from this selection. Please reselect the text and try again.",
+      commentEmailLabel: "Comment verification email",
+      commentCodeLabel: "Comment verification code",
     },
     dataRoom: {
       protectedTitle: "Protected Data Room",
@@ -372,6 +1089,9 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       allDocuments: "All documents",
       untitledFolder: "Untitled folder",
       untitledDocument: "Untitled document",
+      resourcePlainName: "this data room",
+      resourceActionVerb: "view",
+      breadcrumbs: "Folder breadcrumbs",
     },
     comments: {
       addComment: "Add comment",
@@ -417,6 +1137,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       emailVerified: "Email verified.",
       agreementBetween: (workspaceName, fullName, resourcePlainName) =>
         `This agreement is between ${workspaceName} and ${fullName} in connection with ${resourcePlainName}. By signing you agree to keep the shared materials confidential.`,
+      workspaceFallback: "the workspace",
       templateUnavailable:
         "NDA template is unavailable. Please contact the sender.",
       agreementPreview: "Agreement Preview",
@@ -478,6 +1199,173 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       commentReplyLine: (replyBody) => `Reply: ${replyBody}`,
       commentReplyOpenDocument: "Open document",
     },
+    viewer: {
+      loading: "Loading",
+      resources: ENGLISH_RESOURCES,
+      loadingResource: (category) => `Loading ${ENGLISH_NOUNS[category]}`,
+      processingResource: (category) => `Processing ${ENGLISH_NOUNS[category]}`,
+      noAccess: (category) =>
+        `You don’t have access to ${ENGLISH_RESOURCES[category].actionVerb} ${ENGLISH_RESOURCES[category].plainName}.`,
+      securePreviewUnavailable: "Secure preview temporarily unavailable.",
+      refresh: "Refresh",
+      processingTakingLonger: "Processing is taking longer than expected.",
+      refreshToCheckStatus: "Refresh to check the latest status.",
+      restartProcessing: "Restart processing",
+      previewAppearsWhenReady:
+        "The preview will appear here automatically once it's ready.",
+      processingFailed: "Processing failed.",
+      queuedForProcessing: "This file is queued for processing.",
+      retryProcessing: "Retry processing",
+      startProcessing: "Start processing",
+      previewNotReady:
+        "Preview isn't available yet. Download the original file to view it.",
+      previewBeingPrepared:
+        "Preview is being prepared. Download the original file to view it now.",
+      previewNotSupported: (extension) =>
+        `Preview for .${extension} is not supported. Download to view.`,
+      downloadFile: "Download file",
+      fileSizeUnits: ["B", "KB", "MB", "GB", "TB"],
+      screenshotProtectionTitle: "Screenshot protection enabled",
+      screenshotProtectionNote:
+        "Best-effort only. OS-level screenshots (for example, Windows PrintScreen) can’t be fully blocked in the browser.",
+      collapseFolder: (folderName) => `Collapse ${folderName}`,
+      expandFolder: (folderName) => `Expand ${folderName}`,
+      image: {
+        loading: "Loading image",
+        alt: "Document image",
+        loadFailed:
+          "This image could not be loaded. Refresh the page or contact the sender.",
+      },
+      pdf: {
+        pages: "Pages",
+        outline: "Outline",
+        files: "Files",
+        openSidebar: "Open sidebar",
+        hideSidebar: "Hide sidebar",
+        showSidebar: "Show sidebar",
+        previousPage: "Previous page",
+        currentPage: "Current page",
+        nextPage: "Next page",
+        zoomOut: "Zoom out",
+        zoomLevel: "Zoom level",
+        zoomIn: "Zoom in",
+        pageFit: "Page fit",
+        pageWidth: "Page width",
+        actualSize: "Actual size",
+        rotateLeft: "Rotate left",
+        rotateRight: "Rotate right",
+        download: "Download",
+        print: "Print",
+        moreActions: "More actions",
+        documentNavigation: "Document navigation",
+        search: "Search",
+        searchPlaceholder: "Enter to search",
+        searchDocument: "Search document",
+        noResults: "No results found",
+        matchCase: "Match case",
+        wholeWords: "Whole words",
+        previousMatch: "Previous match",
+        nextMatch: "Next match",
+        collapseSection: "Collapse section",
+        expandSection: "Expand section",
+        untitledBookmark: "Untitled",
+        loadingOutline: "Loading outline…",
+        noBookmarks: "There is no bookmark",
+        noPages: "There is no page",
+        page: (page) => `Page ${page}`,
+        loadingAttachments: "Loading attachments…",
+        noAttachments: "There is no attachment",
+        passwordRequired: "This document requires a password to open.",
+        passwordIncorrect: "The password is wrong. Please try again.",
+        passwordLabel: "Document password",
+        submit: "Submit",
+        loadingDocument: "Loading document…",
+        couldNotLoad: "Document could not be loaded",
+        loadError: {
+          bandwidth: {
+            title: "Viewing limit reached",
+            description:
+              "This shared document is temporarily unavailable because the sender's workspace has reached its public viewing limit. Please contact the sender for help.",
+          },
+          forbidden: {
+            title: "Document unavailable",
+            description:
+              "We could not load this document with the current access session. Please refresh the page or contact the sender if this continues.",
+          },
+          missing: {
+            title: "Document unavailable",
+            description:
+              "This document is no longer available from this link. Please contact the sender for help.",
+          },
+          generic: {
+            title: "Document could not be loaded",
+            description:
+              "We could not retrieve this document right now. Please try again or contact the sender if this continues.",
+          },
+        },
+        retry: "Retry",
+        textAnnotation: (type) => `[${type} Annotation]`,
+        showComment: "Show comment",
+      },
+      routeError: {
+        title: "Something went wrong",
+        description:
+          "This page couldn't be displayed. Reloading usually fixes it — if the problem persists, ask the sender for a fresh link.",
+        reload: "Reload page",
+      },
+      chunkRecoveryMessage:
+        "This page could not finish loading. Check your connection or any content blockers, then reload.",
+    },
+    player: {
+      loadingVideo: "Loading video…",
+      unableToPlayVideo: "Unable to play video",
+      videoPlayerFailed:
+        "The video player failed to load. Reload the page to try again, or download the original file.",
+      videoInlineUnavailable: (extension) =>
+        `Inline playback for .${extension} is unavailable. Download to view.`,
+      videoInlineUnsupported: (extension) =>
+        `Inline playback for .${extension} is not supported in this browser.`,
+      videoCodecUnsupportedDownload:
+        "This video can't be played in your browser (unsupported codec). Download it to view.",
+      videoCodecUnsupported:
+        "This video can't be played in your browser (unsupported codec).",
+      audioUnsupported: (extension) =>
+        `This browser cannot play .${extension} audio. Download to listen.`,
+      videoJs: ENGLISH_VIDEO_JS_LABELS,
+    },
+    messages: {
+      previewFailed:
+        "This file can't be shown here. Please contact the person who shared it.",
+      previewFailedCanDownload:
+        "This file can't be shown here. You can download it or contact the person who shared it.",
+      downloadFile: "Download file",
+      watermarkFailed:
+        "This file can't be shown because its watermark couldn't be added. Please contact the person who shared it.",
+      roomListFailed: "This room's files couldn't load.",
+      tryAgain: "Try again",
+    },
+    cookieBanner: {
+      title: "Privacy Preferences",
+      gpcEnabled:
+        "Global Privacy Control is enabled in your browser. Analytics and session recording are disabled automatically.",
+      optInOnly: "We only load analytics after you opt in.",
+      manageAnytime:
+        "You can manage analytics and session recording anytime from Privacy settings.",
+      close: "Close privacy banner",
+      analytics: "Analytics",
+      analyticsDescription:
+        "Helps us understand usage and improve the product.",
+      toggleAnalytics: "Toggle product analytics",
+      sessionRecording: "Session Recording",
+      sessionRecordingDescription:
+        "Helps diagnose UX issues. Sensitive surfaces are masked and blocked from capture.",
+      toggleSessionRecording: "Toggle session recording",
+      customize: "Customize",
+      cancel: "Cancel",
+      savePreferences: "Save Preferences",
+      reject: "Reject",
+      accept: "Accept",
+    },
   },
   fr: {
     metadata: {
@@ -503,6 +1391,10 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       verifiedWorkspace: "Espace vérifié",
       backToDataRoom: "Retour à la data room",
       poweredByDocKosha: "Propulsé par DocKosha",
+      documentTitleFallback: "Visionneuse de document",
+      logoAlt: "Logo de l’entreprise",
+      feedbackSubmitFailed:
+        "Impossible d’envoyer votre retour. Veuillez réessayer.",
     },
     common: {
       emailRequired: "L’adresse mail est obligatoire.",
@@ -536,6 +1428,15 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
         "Si vous pensez qu'il s'agit d'une erreur, contactez l'expéditeur pour obtenir de l'aide.",
       close: "Fermer",
       cancel: "Annuler",
+      emailAddressLabel: "Adresse mail",
+      verificationCodeLabel: "Code de vérification",
+      accessPasswordLabel: "Mot de passe d’accès",
+      emailNotAllowed: "Cette adresse mail n’est pas autorisée pour ce lien.",
+      tooManyRequests:
+        "Trop de tentatives. Veuillez patienter quelques minutes, puis réessayer.",
+      invalidOrExpiredCode: "Ce code est invalide ou a expiré.",
+      devVerificationCode: (code) =>
+        `Mode développement : votre code de vérification est ${code}.`,
     },
     document: {
       emailVerificationRequired: "Vérification de l’adresse mail requise",
@@ -587,6 +1488,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       commentActionFailed: "Impossible d’effectuer cette action de commentaire",
       commentSelectionFailed:
         "Impossible de créer un commentaire à partir de cette sélection. Veuillez sélectionner à nouveau le texte et réessayer.",
+      commentEmailLabel: "Adresse mail de vérification pour commenter",
+      commentCodeLabel: "Code de vérification pour commenter",
     },
     dataRoom: {
       protectedTitle: "Data room protégée",
@@ -642,6 +1545,9 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       allDocuments: "Tous les documents",
       untitledFolder: "Dossier sans titre",
       untitledDocument: "Document sans titre",
+      resourcePlainName: "cet espace sécurisé",
+      resourceActionVerb: "voir",
+      breadcrumbs: "Fil d’Ariane des dossiers",
     },
     comments: {
       addComment: "Ajouter un commentaire",
@@ -687,6 +1593,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       emailVerified: "Adresse mail vérifiée.",
       agreementBetween: (workspaceName, fullName, resourcePlainName) =>
         `Le présent accord est conclu entre ${workspaceName} et ${fullName} au sujet de ${resourcePlainName}. En le signant, vous acceptez de garder les documents partagés confidentiels.`,
+      workspaceFallback: "l’espace",
       templateUnavailable:
         "Le modèle d’accord de confidentialité est indisponible. Veuillez contacter l’expéditeur.",
       agreementPreview: "Aperçu de l’accord",
@@ -711,8 +1618,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
         resourcePlainName,
       ) =>
         workspaceName
-          ? `Avant de ${resourceActionVerb} ${resourceQuotedName}, veuillez vérifier votre adresse mail et signer l’accord de confidentialité de ${workspaceName}.`
-          : `Avant de ${resourceActionVerb} ${resourcePlainName}, veuillez vérifier votre adresse mail et signer l’accord de confidentialité.`,
+          ? `Avant ${frenchDe(resourceActionVerb)} ${resourceQuotedName}, veuillez vérifier votre adresse mail et signer l’accord de confidentialité de ${workspaceName}.`
+          : `Avant ${frenchDe(resourceActionVerb)} ${resourcePlainName}, veuillez vérifier votre adresse mail et signer l’accord de confidentialité.`,
     },
     emails: {
       linkOtpSubject: "Votre code de vérification DocKosha",
@@ -752,6 +1659,181 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       commentReplyLine: (replyBody) => `Réponse : ${replyBody}`,
       commentReplyOpenDocument: "Ouvrir le document",
     },
+    viewer: {
+      loading: "Chargement",
+      resources: FRENCH_RESOURCES,
+      loadingResource: (category) => `Chargement ${FRENCH_OF_NOUNS[category]}`,
+      processingResource: (category) =>
+        `Traitement ${FRENCH_OF_NOUNS[category]}`,
+      noAccess: (category) =>
+        `Vous n’avez pas accès à ${FRENCH_RESOURCES[category].plainName}.`,
+      securePreviewUnavailable:
+        "L’aperçu sécurisé est temporairement indisponible.",
+      refresh: "Actualiser",
+      processingTakingLonger: "Le traitement prend plus de temps que prévu.",
+      refreshToCheckStatus:
+        "Actualisez la page pour connaître l’état le plus récent.",
+      restartProcessing: "Relancer le traitement",
+      previewAppearsWhenReady:
+        "L’aperçu s’affichera ici automatiquement dès qu’il sera prêt.",
+      processingFailed: "Le traitement a échoué.",
+      queuedForProcessing: "Ce fichier est en attente de traitement.",
+      retryProcessing: "Réessayer le traitement",
+      startProcessing: "Lancer le traitement",
+      previewNotReady:
+        "L’aperçu n’est pas encore disponible. Téléchargez le fichier d’origine pour le consulter.",
+      previewBeingPrepared:
+        "L’aperçu est en cours de préparation. Téléchargez le fichier d’origine pour le consulter dès maintenant.",
+      previewNotSupported: (extension) =>
+        `L’aperçu des fichiers .${extension} n’est pas pris en charge. Téléchargez le fichier pour le consulter.`,
+      downloadFile: "Télécharger le fichier",
+      fileSizeUnits: ["o", "Ko", "Mo", "Go", "To"],
+      screenshotProtectionTitle:
+        "Protection contre les captures d’écran activée",
+      screenshotProtectionNote:
+        "Protection limitée : les captures d’écran faites par le système (par exemple avec la touche Impr. écran de Windows) ne peuvent pas être totalement bloquées dans le navigateur.",
+      collapseFolder: (folderName) => `Replier ${folderName}`,
+      expandFolder: (folderName) => `Déplier ${folderName}`,
+      image: {
+        loading: "Chargement de l’image",
+        alt: "Image du document",
+        loadFailed:
+          "Impossible de charger cette image. Actualisez la page ou contactez l’expéditeur.",
+      },
+      pdf: {
+        pages: "Pages",
+        outline: "Plan",
+        files: "Fichiers",
+        openSidebar: "Ouvrir le panneau latéral",
+        hideSidebar: "Masquer le panneau latéral",
+        showSidebar: "Afficher le panneau latéral",
+        previousPage: "Page précédente",
+        currentPage: "Page actuelle",
+        nextPage: "Page suivante",
+        zoomOut: "Zoom arrière",
+        zoomLevel: "Niveau de zoom",
+        zoomIn: "Zoom avant",
+        pageFit: "Page entière",
+        pageWidth: "Pleine largeur",
+        actualSize: "Taille réelle",
+        rotateLeft: "Pivoter à gauche",
+        rotateRight: "Pivoter à droite",
+        download: "Télécharger",
+        print: "Imprimer",
+        moreActions: "Plus d’actions",
+        documentNavigation: "Navigation dans le document",
+        search: "Rechercher",
+        searchPlaceholder: "Entrée pour rechercher",
+        searchDocument: "Rechercher dans le document",
+        noResults: "Aucun résultat",
+        matchCase: "Respecter la casse",
+        wholeWords: "Mots entiers",
+        previousMatch: "Résultat précédent",
+        nextMatch: "Résultat suivant",
+        collapseSection: "Replier la section",
+        expandSection: "Déplier la section",
+        untitledBookmark: "Sans titre",
+        loadingOutline: "Chargement du plan…",
+        noBookmarks: "Aucun signet",
+        noPages: "Aucune page",
+        page: (page) => `Page ${page}`,
+        loadingAttachments: "Chargement des pièces jointes…",
+        noAttachments: "Aucune pièce jointe",
+        passwordRequired:
+          "Un mot de passe est nécessaire pour ouvrir ce document.",
+        passwordIncorrect: "Mot de passe incorrect. Veuillez réessayer.",
+        passwordLabel: "Mot de passe du document",
+        submit: "Valider",
+        loadingDocument: "Chargement du document…",
+        couldNotLoad: "Impossible de charger le document",
+        loadError: {
+          bandwidth: {
+            title: "Limite de consultation atteinte",
+            description:
+              "Ce document partagé est temporairement indisponible, car l’espace de l’expéditeur a atteint sa limite de consultation publique. Veuillez contacter l’expéditeur pour obtenir de l’aide.",
+          },
+          forbidden: {
+            title: "Document indisponible",
+            description:
+              "Nous n’avons pas pu charger ce document avec la session d’accès actuelle. Actualisez la page ou contactez l’expéditeur si le problème persiste.",
+          },
+          missing: {
+            title: "Document indisponible",
+            description:
+              "Ce document n’est plus disponible depuis ce lien. Veuillez contacter l’expéditeur pour obtenir de l’aide.",
+          },
+          generic: {
+            title: "Impossible de charger le document",
+            description:
+              "Nous n’avons pas pu récupérer ce document pour le moment. Veuillez réessayer ou contacter l’expéditeur si le problème persiste.",
+          },
+        },
+        retry: "Réessayer",
+        textAnnotation: (type) => `[Annotation ${type}]`,
+        showComment: "Afficher le commentaire",
+      },
+      routeError: {
+        title: "Une erreur s’est produite",
+        description:
+          "Cette page n’a pas pu s’afficher. Un rechargement suffit généralement ; si le problème persiste, demandez un nouveau lien à l’expéditeur.",
+        reload: "Recharger la page",
+      },
+      chunkRecoveryMessage:
+        "Cette page n’a pas pu finir de se charger. Vérifiez votre connexion ou vos bloqueurs de contenu, puis rechargez la page.",
+    },
+    player: {
+      loadingVideo: "Chargement de la vidéo…",
+      unableToPlayVideo: "Impossible de lire la vidéo",
+      videoPlayerFailed:
+        "Le lecteur vidéo n’a pas pu se charger. Rechargez la page pour réessayer ou téléchargez le fichier d’origine.",
+      videoInlineUnavailable: (extension) =>
+        `La lecture intégrée des fichiers .${extension} n’est pas disponible. Téléchargez le fichier pour le regarder.`,
+      videoInlineUnsupported: (extension) =>
+        `La lecture intégrée des fichiers .${extension} n’est pas prise en charge par ce navigateur.`,
+      videoCodecUnsupportedDownload:
+        "Cette vidéo ne peut pas être lue dans votre navigateur (codec non pris en charge). Téléchargez-la pour la regarder.",
+      videoCodecUnsupported:
+        "Cette vidéo ne peut pas être lue dans votre navigateur (codec non pris en charge).",
+      audioUnsupported: (extension) =>
+        `Ce navigateur ne peut pas lire les fichiers audio .${extension}. Téléchargez le fichier pour l’écouter.`,
+      videoJs: FRENCH_VIDEO_JS_LABELS,
+    },
+    messages: {
+      previewFailed:
+        "Ce fichier ne peut pas être affiché ici. Veuillez contacter la personne qui l’a partagé.",
+      previewFailedCanDownload:
+        "Ce fichier ne peut pas être affiché ici. Vous pouvez le télécharger ou contacter la personne qui l’a partagé.",
+      downloadFile: "Télécharger le fichier",
+      watermarkFailed:
+        "Ce fichier ne peut pas être affiché, car son filigrane n’a pas pu être ajouté. Veuillez contacter la personne qui l’a partagé.",
+      roomListFailed:
+        "Les fichiers de cette data room n’ont pas pu être chargés.",
+      tryAgain: "Réessayer",
+    },
+    cookieBanner: {
+      title: "Préférences de confidentialité",
+      gpcEnabled:
+        "Global Privacy Control est activé dans votre navigateur. La mesure d’audience et l’enregistrement de session sont désactivés automatiquement.",
+      optInOnly:
+        "Nous ne chargeons la mesure d’audience qu’après votre accord.",
+      manageAnytime:
+        "Vous pouvez gérer la mesure d’audience et l’enregistrement de session à tout moment dans les paramètres de confidentialité.",
+      close: "Fermer la bannière de confidentialité",
+      analytics: "Mesure d’audience",
+      analyticsDescription:
+        "Nous aide à comprendre l’utilisation du produit et à l’améliorer.",
+      toggleAnalytics: "Activer ou désactiver la mesure d’audience",
+      sessionRecording: "Enregistrement de session",
+      sessionRecordingDescription:
+        "Aide à diagnostiquer les problèmes d’ergonomie. Les zones sensibles sont masquées et exclues de l’enregistrement.",
+      toggleSessionRecording:
+        "Activer ou désactiver l’enregistrement de session",
+      customize: "Personnaliser",
+      cancel: "Annuler",
+      savePreferences: "Enregistrer les préférences",
+      reject: "Refuser",
+      accept: "Accepter",
+    },
   },
   es: {
     metadata: {
@@ -777,6 +1859,10 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       verifiedWorkspace: "Workspace verificado",
       backToDataRoom: "Volver al data room",
       poweredByDocKosha: "Con tecnología de DocKosha",
+      documentTitleFallback: "Visor de documentos",
+      logoAlt: "Logotipo de la empresa",
+      feedbackSubmitFailed:
+        "No se pudieron enviar tus comentarios. Inténtalo de nuevo.",
     },
     common: {
       emailRequired: "El correo electrónico es obligatorio.",
@@ -809,6 +1895,15 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
         "Si crees que esto es un error, contacta con el remitente para obtener ayuda.",
       close: "Cerrar",
       cancel: "Cancelar",
+      emailAddressLabel: "Correo electrónico",
+      verificationCodeLabel: "Código de verificación",
+      accessPasswordLabel: "Contraseña de acceso",
+      emailNotAllowed: "Este correo no tiene acceso a este enlace.",
+      tooManyRequests:
+        "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
+      invalidOrExpiredCode: "Este código no es válido o ha caducado.",
+      devVerificationCode: (code) =>
+        `Modo de desarrollo: tu código de verificación es ${code}.`,
     },
     document: {
       emailVerificationRequired: "Verificación de correo requerida",
@@ -860,6 +1955,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       commentActionFailed: "No se pudo completar la acción del comentario",
       commentSelectionFailed:
         "No se pudo iniciar un comentario desde esta selección. Vuelve a seleccionar el texto e inténtalo de nuevo.",
+      commentEmailLabel: "Correo de verificación para comentar",
+      commentCodeLabel: "Código de verificación para comentar",
     },
     dataRoom: {
       protectedTitle: "Data room protegido",
@@ -914,6 +2011,9 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       allDocuments: "Todos los documentos",
       untitledFolder: "Carpeta sin título",
       untitledDocument: "Documento sin título",
+      resourcePlainName: "esta sala de datos",
+      resourceActionVerb: "ver",
+      breadcrumbs: "Ruta de carpetas",
     },
     comments: {
       addComment: "Agregar comentario",
@@ -959,6 +2059,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       emailVerified: "Correo verificado.",
       agreementBetween: (workspaceName, fullName, resourcePlainName) =>
         `Este acuerdo es entre ${workspaceName} y ${fullName} en relación con ${resourcePlainName}. Al firmar aceptas mantener confidenciales los materiales compartidos.`,
+      workspaceFallback: "el workspace",
       templateUnavailable:
         "La plantilla de NDA no está disponible. Ponte en contacto con el remitente.",
       agreementPreview: "Vista previa del acuerdo",
@@ -1023,6 +2124,179 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       commentReplyLine: (replyBody) => `Respuesta: ${replyBody}`,
       commentReplyOpenDocument: "Abrir documento",
     },
+    viewer: {
+      loading: "Cargando",
+      resources: SPANISH_RESOURCES,
+      loadingResource: (category) => `Cargando ${SPANISH_NOUNS[category]}`,
+      processingResource: (category) => `Procesando ${SPANISH_NOUNS[category]}`,
+      noAccess: (category) =>
+        `No tienes acceso a ${SPANISH_RESOURCES[category].plainName}.`,
+      securePreviewUnavailable:
+        "La vista previa segura no está disponible temporalmente.",
+      refresh: "Actualizar",
+      processingTakingLonger:
+        "El procesamiento está tardando más de lo esperado.",
+      refreshToCheckStatus:
+        "Actualiza la página para comprobar el estado más reciente.",
+      restartProcessing: "Reiniciar el procesamiento",
+      previewAppearsWhenReady:
+        "La vista previa aparecerá aquí automáticamente cuando esté lista.",
+      processingFailed: "El procesamiento ha fallado.",
+      queuedForProcessing: "Este archivo está en cola para procesarse.",
+      retryProcessing: "Reintentar el procesamiento",
+      startProcessing: "Iniciar el procesamiento",
+      previewNotReady:
+        "La vista previa aún no está disponible. Descarga el archivo original para verlo.",
+      previewBeingPrepared:
+        "Se está preparando la vista previa. Descarga el archivo original para verlo ahora.",
+      previewNotSupported: (extension) =>
+        `La vista previa de archivos .${extension} no es compatible. Descarga el archivo para verlo.`,
+      downloadFile: "Descargar archivo",
+      fileSizeUnits: ["B", "KB", "MB", "GB", "TB"],
+      screenshotProtectionTitle:
+        "Protección contra capturas de pantalla activada",
+      screenshotProtectionNote:
+        "Protección limitada: las capturas de pantalla del sistema operativo (por ejemplo, con la tecla Impr Pant de Windows) no se pueden bloquear por completo en el navegador.",
+      collapseFolder: (folderName) => `Contraer ${folderName}`,
+      expandFolder: (folderName) => `Expandir ${folderName}`,
+      image: {
+        loading: "Cargando imagen",
+        alt: "Imagen del documento",
+        loadFailed:
+          "No se pudo cargar esta imagen. Actualiza la página o ponte en contacto con el remitente.",
+      },
+      pdf: {
+        pages: "Páginas",
+        outline: "Índice",
+        files: "Archivos",
+        openSidebar: "Abrir panel lateral",
+        hideSidebar: "Ocultar panel lateral",
+        showSidebar: "Mostrar panel lateral",
+        previousPage: "Página anterior",
+        currentPage: "Página actual",
+        nextPage: "Página siguiente",
+        zoomOut: "Alejar",
+        zoomLevel: "Nivel de zoom",
+        zoomIn: "Acercar",
+        pageFit: "Ajustar a la página",
+        pageWidth: "Ajustar al ancho",
+        actualSize: "Tamaño real",
+        rotateLeft: "Girar a la izquierda",
+        rotateRight: "Girar a la derecha",
+        download: "Descargar",
+        print: "Imprimir",
+        moreActions: "Más acciones",
+        documentNavigation: "Navegación del documento",
+        search: "Buscar",
+        searchPlaceholder: "Intro para buscar",
+        searchDocument: "Buscar en el documento",
+        noResults: "No se encontraron resultados",
+        matchCase: "Distinguir mayúsculas y minúsculas",
+        wholeWords: "Palabras completas",
+        previousMatch: "Coincidencia anterior",
+        nextMatch: "Coincidencia siguiente",
+        collapseSection: "Contraer sección",
+        expandSection: "Expandir sección",
+        untitledBookmark: "Sin título",
+        loadingOutline: "Cargando índice…",
+        noBookmarks: "No hay marcadores",
+        noPages: "No hay páginas",
+        page: (page) => `Página ${page}`,
+        loadingAttachments: "Cargando archivos adjuntos…",
+        noAttachments: "No hay archivos adjuntos",
+        passwordRequired:
+          "Este documento necesita una contraseña para abrirse.",
+        passwordIncorrect: "La contraseña no es correcta. Inténtalo de nuevo.",
+        passwordLabel: "Contraseña del documento",
+        submit: "Enviar",
+        loadingDocument: "Cargando documento…",
+        couldNotLoad: "No se pudo cargar el documento",
+        loadError: {
+          bandwidth: {
+            title: "Límite de visualización alcanzado",
+            description:
+              "Este documento compartido no está disponible temporalmente porque el workspace del remitente ha alcanzado su límite de visualización pública. Ponte en contacto con el remitente para obtener ayuda.",
+          },
+          forbidden: {
+            title: "Documento no disponible",
+            description:
+              "No hemos podido cargar este documento con la sesión de acceso actual. Actualiza la página o ponte en contacto con el remitente si el problema continúa.",
+          },
+          missing: {
+            title: "Documento no disponible",
+            description:
+              "Este documento ya no está disponible desde este enlace. Ponte en contacto con el remitente para obtener ayuda.",
+          },
+          generic: {
+            title: "No se pudo cargar el documento",
+            description:
+              "No hemos podido obtener este documento ahora mismo. Inténtalo de nuevo o ponte en contacto con el remitente si el problema continúa.",
+          },
+        },
+        retry: "Reintentar",
+        textAnnotation: (type) => `[Anotación ${type}]`,
+        showComment: "Mostrar comentario",
+      },
+      routeError: {
+        title: "Algo ha salido mal",
+        description:
+          "No se ha podido mostrar esta página. Recargarla suele solucionarlo; si el problema continúa, pide un enlace nuevo al remitente.",
+        reload: "Recargar página",
+      },
+      chunkRecoveryMessage:
+        "Esta página no ha terminado de cargarse. Comprueba tu conexión o los bloqueadores de contenido y vuelve a cargarla.",
+    },
+    player: {
+      loadingVideo: "Cargando vídeo…",
+      unableToPlayVideo: "No se puede reproducir el vídeo",
+      videoPlayerFailed:
+        "No se pudo cargar el reproductor de vídeo. Recarga la página para intentarlo de nuevo o descarga el archivo original.",
+      videoInlineUnavailable: (extension) =>
+        `La reproducción integrada de archivos .${extension} no está disponible. Descarga el archivo para verlo.`,
+      videoInlineUnsupported: (extension) =>
+        `Este navegador no admite la reproducción integrada de archivos .${extension}.`,
+      videoCodecUnsupportedDownload:
+        "Este vídeo no se puede reproducir en tu navegador (códec no compatible). Descárgalo para verlo.",
+      videoCodecUnsupported:
+        "Este vídeo no se puede reproducir en tu navegador (códec no compatible).",
+      audioUnsupported: (extension) =>
+        `Este navegador no puede reproducir audio .${extension}. Descarga el archivo para escucharlo.`,
+      videoJs: SPANISH_VIDEO_JS_LABELS,
+    },
+    messages: {
+      previewFailed:
+        "Este archivo no se puede mostrar aquí. Ponte en contacto con la persona que lo compartió.",
+      previewFailedCanDownload:
+        "Este archivo no se puede mostrar aquí. Puedes descargarlo o ponerte en contacto con la persona que lo compartió.",
+      downloadFile: "Descargar archivo",
+      watermarkFailed:
+        "Este archivo no se puede mostrar porque no se pudo añadir su marca de agua. Ponte en contacto con la persona que lo compartió.",
+      roomListFailed: "No se pudieron cargar los archivos de este data room.",
+      tryAgain: "Intentar de nuevo",
+    },
+    cookieBanner: {
+      title: "Preferencias de privacidad",
+      gpcEnabled:
+        "Global Privacy Control está activado en tu navegador. La analítica y la grabación de sesiones se desactivan automáticamente.",
+      optInOnly:
+        "Solo cargamos la analítica después de que des tu consentimiento.",
+      manageAnytime:
+        "Puedes gestionar la analítica y la grabación de sesiones en cualquier momento desde la configuración de privacidad.",
+      close: "Cerrar el aviso de privacidad",
+      analytics: "Analítica",
+      analyticsDescription:
+        "Nos ayuda a entender el uso y a mejorar el producto.",
+      toggleAnalytics: "Activar o desactivar la analítica del producto",
+      sessionRecording: "Grabación de sesiones",
+      sessionRecordingDescription:
+        "Ayuda a diagnosticar problemas de usabilidad. Las zonas sensibles se ocultan y se excluyen de la grabación.",
+      toggleSessionRecording: "Activar o desactivar la grabación de sesiones",
+      customize: "Personalizar",
+      cancel: "Cancelar",
+      savePreferences: "Guardar preferencias",
+      reject: "Rechazar",
+      accept: "Aceptar",
+    },
   },
   de: {
     metadata: {
@@ -1049,6 +2323,10 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       verifiedWorkspace: "Verifizierter Workspace",
       backToDataRoom: "Zurück zum Datenraum",
       poweredByDocKosha: "Bereitgestellt von DocKosha",
+      documentTitleFallback: "Dokumentenanzeige",
+      logoAlt: "Firmenlogo",
+      feedbackSubmitFailed:
+        "Dein Feedback konnte nicht gesendet werden. Bitte versuche es erneut.",
     },
     common: {
       emailRequired: "E-Mail ist erforderlich.",
@@ -1081,14 +2359,26 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
         "Wenn du glaubst, dass dies ein Fehler ist, kontaktiere den Absender, um Hilfe zu erhalten.",
       close: "Schließen",
       cancel: "Abbrechen",
+      emailAddressLabel: "E-Mail-Adresse",
+      verificationCodeLabel: "Verifizierungscode",
+      accessPasswordLabel: "Zugangspasswort",
+      emailNotAllowed:
+        "Diese E-Mail-Adresse ist für diesen Link nicht zugelassen.",
+      tooManyRequests:
+        "Zu viele Versuche. Bitte warte ein paar Minuten und versuche es dann erneut.",
+      invalidOrExpiredCode: "Dieser Code ist ungültig oder abgelaufen.",
+      devVerificationCode: (code) =>
+        `Entwicklungsmodus: Dein Verifizierungscode lautet ${code}.`,
     },
     document: {
       emailVerificationRequired: "E-Mail-Verifizierung erforderlich",
-      verifyEmailToAccess: (resourceActionVerb, resourcePlainName) =>
-        `Verifiziere deine E-Mail, um ${resourceActionVerb} ${resourcePlainName}.`,
+      // German puts the verb last ("um … zuzugreifen"), so these sentences
+      // use one verb for every kind of file.
+      verifyEmailToAccess: (_resourceActionVerb, resourcePlainName) =>
+        `Verifiziere deine E-Mail, um auf ${resourcePlainName} zuzugreifen.`,
       passwordProtectedLink: "Passwortgeschützter Link",
-      protectedDescription: (resourceActionVerb, resourcePlainName) =>
-        `Gib das Passwort ein, um ${resourceActionVerb} ${resourcePlainName}.`,
+      protectedDescription: (_resourceActionVerb, resourcePlainName) =>
+        `Gib das Passwort ein, um auf ${resourcePlainName} zuzugreifen.`,
       unlock: "Entsperren",
       enterEmailPlaceholder: "Gib deine E-Mail ein...",
       enterCodePlaceholder: "6-stelligen Code eingeben...",
@@ -1132,6 +2422,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       commentActionFailed: "Kommentaraktion konnte nicht abgeschlossen werden",
       commentSelectionFailed:
         "Von dieser Auswahl aus konnte kein Kommentar gestartet werden. Bitte wähle den Text erneut aus und versuche es noch einmal.",
+      commentEmailLabel: "E-Mail für die Kommentar-Verifizierung",
+      commentCodeLabel: "Code für die Kommentar-Verifizierung",
     },
     dataRoom: {
       protectedTitle: "Geschützter Datenraum",
@@ -1186,6 +2478,9 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       allDocuments: "Alle Dokumente",
       untitledFolder: "Ordner ohne Titel",
       untitledDocument: "Dokument ohne Titel",
+      resourcePlainName: "diesen Datenraum",
+      resourceActionVerb: "ansehen",
+      breadcrumbs: "Ordnerpfad",
     },
     comments: {
       addComment: "Kommentar hinzufügen",
@@ -1230,7 +2525,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       verificationCodePlaceholder: "Verifizierungscode",
       emailVerified: "E-Mail verifiziert.",
       agreementBetween: (workspaceName, fullName, resourcePlainName) =>
-        `Diese Vereinbarung wird zwischen ${workspaceName} und ${fullName} im Zusammenhang mit ${resourcePlainName} geschlossen. Mit deiner Unterschrift stimmst du zu, die geteilten Materialien vertraulich zu behandeln.`,
+        `Diese Vereinbarung zwischen ${workspaceName} und ${fullName} betrifft ${resourcePlainName}. Mit deiner Unterschrift stimmst du zu, die geteilten Materialien vertraulich zu behandeln.`,
+      workspaceFallback: "dem Workspace",
       templateUnavailable:
         "NDA-Vorlage ist nicht verfügbar. Bitte kontaktiere den Absender.",
       agreementPreview: "Vorschau der Vereinbarung",
@@ -1255,8 +2551,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
         resourcePlainName,
       ) =>
         workspaceName
-          ? `Bevor du ${resourceActionVerb} ${resourceQuotedName}, verifiziere bitte deine E-Mail und unterschreibe das NDA für ${workspaceName}.`
-          : `Bevor du ${resourceActionVerb} ${resourcePlainName}, verifiziere bitte deine E-Mail und unterschreibe das NDA.`,
+          ? `Bevor du auf ${resourceQuotedName} zugreifen kannst, verifiziere bitte deine E-Mail und unterschreibe das NDA für ${workspaceName}.`
+          : `Bevor du auf ${resourcePlainName} zugreifen kannst, verifiziere bitte deine E-Mail und unterschreibe das NDA.`,
     },
     emails: {
       linkOtpSubject: "Dein DocKosha-Verifizierungscode",
@@ -1297,6 +2593,179 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       commentReplyLine: (replyBody) => `Antwort: ${replyBody}`,
       commentReplyOpenDocument: "Dokument öffnen",
     },
+    viewer: {
+      loading: "Wird geladen",
+      resources: GERMAN_RESOURCES,
+      loadingResource: (category) =>
+        `${GERMAN_RESOURCES[category].label} wird geladen`,
+      processingResource: (category) =>
+        `${GERMAN_RESOURCES[category].label} wird verarbeitet`,
+      noAccess: (category) =>
+        `Du hast keinen Zugriff auf ${GERMAN_RESOURCES[category].plainName}.`,
+      securePreviewUnavailable:
+        "Die sichere Vorschau ist vorübergehend nicht verfügbar.",
+      refresh: "Aktualisieren",
+      processingTakingLonger: "Die Verarbeitung dauert länger als erwartet.",
+      refreshToCheckStatus:
+        "Aktualisiere die Seite, um den neuesten Status zu sehen.",
+      restartProcessing: "Verarbeitung neu starten",
+      previewAppearsWhenReady:
+        "Die Vorschau erscheint hier automatisch, sobald sie bereit ist.",
+      processingFailed: "Die Verarbeitung ist fehlgeschlagen.",
+      queuedForProcessing: "Diese Datei wartet auf die Verarbeitung.",
+      retryProcessing: "Verarbeitung erneut versuchen",
+      startProcessing: "Verarbeitung starten",
+      previewNotReady:
+        "Die Vorschau ist noch nicht verfügbar. Lade die Originaldatei herunter, um sie anzusehen.",
+      previewBeingPrepared:
+        "Die Vorschau wird vorbereitet. Lade die Originaldatei herunter, um sie sofort anzusehen.",
+      previewNotSupported: (extension) =>
+        `Für .${extension}-Dateien gibt es keine Vorschau. Lade die Datei herunter, um sie anzusehen.`,
+      downloadFile: "Datei herunterladen",
+      fileSizeUnits: ["B", "KB", "MB", "GB", "TB"],
+      screenshotProtectionTitle: "Screenshot-Schutz aktiviert",
+      screenshotProtectionNote:
+        "Nur eingeschränkter Schutz: Screenshots auf Systemebene (zum Beispiel mit der Druck-Taste unter Windows) lassen sich im Browser nicht vollständig verhindern.",
+      collapseFolder: (folderName) => `${folderName} einklappen`,
+      expandFolder: (folderName) => `${folderName} ausklappen`,
+      image: {
+        loading: "Bild wird geladen",
+        alt: "Bild aus dem Dokument",
+        loadFailed:
+          "Dieses Bild konnte nicht geladen werden. Lade die Seite neu oder kontaktiere den Absender.",
+      },
+      pdf: {
+        pages: "Seiten",
+        outline: "Gliederung",
+        files: "Dateien",
+        openSidebar: "Seitenleiste öffnen",
+        hideSidebar: "Seitenleiste ausblenden",
+        showSidebar: "Seitenleiste einblenden",
+        previousPage: "Vorherige Seite",
+        currentPage: "Aktuelle Seite",
+        nextPage: "Nächste Seite",
+        zoomOut: "Verkleinern",
+        zoomLevel: "Zoomstufe",
+        zoomIn: "Vergrößern",
+        pageFit: "Ganze Seite",
+        pageWidth: "Seitenbreite",
+        actualSize: "Originalgröße",
+        rotateLeft: "Nach links drehen",
+        rotateRight: "Nach rechts drehen",
+        download: "Herunterladen",
+        print: "Drucken",
+        moreActions: "Weitere Aktionen",
+        documentNavigation: "Dokumentnavigation",
+        search: "Suchen",
+        searchPlaceholder: "Eingabetaste zum Suchen",
+        searchDocument: "Dokument durchsuchen",
+        noResults: "Keine Ergebnisse gefunden",
+        matchCase: "Groß-/Kleinschreibung beachten",
+        wholeWords: "Ganze Wörter",
+        previousMatch: "Vorheriger Treffer",
+        nextMatch: "Nächster Treffer",
+        collapseSection: "Abschnitt einklappen",
+        expandSection: "Abschnitt ausklappen",
+        untitledBookmark: "Ohne Titel",
+        loadingOutline: "Gliederung wird geladen…",
+        noBookmarks: "Keine Lesezeichen vorhanden",
+        noPages: "Keine Seiten vorhanden",
+        page: (page) => `Seite ${page}`,
+        loadingAttachments: "Anhänge werden geladen…",
+        noAttachments: "Keine Anhänge vorhanden",
+        passwordRequired:
+          "Zum Öffnen dieses Dokuments ist ein Passwort erforderlich.",
+        passwordIncorrect: "Das Passwort ist falsch. Bitte versuche es erneut.",
+        passwordLabel: "Dokumentpasswort",
+        submit: "Bestätigen",
+        loadingDocument: "Dokument wird geladen…",
+        couldNotLoad: "Dokument konnte nicht geladen werden",
+        loadError: {
+          bandwidth: {
+            title: "Ansichtslimit erreicht",
+            description:
+              "Dieses geteilte Dokument ist vorübergehend nicht verfügbar, weil der Workspace des Absenders sein Limit für öffentliche Ansichten erreicht hat. Bitte kontaktiere den Absender, um Hilfe zu erhalten.",
+          },
+          forbidden: {
+            title: "Dokument nicht verfügbar",
+            description:
+              "Dieses Dokument konnte mit der aktuellen Zugriffssitzung nicht geladen werden. Bitte lade die Seite neu oder kontaktiere den Absender, wenn das Problem weiterhin besteht.",
+          },
+          missing: {
+            title: "Dokument nicht verfügbar",
+            description:
+              "Dieses Dokument ist über diesen Link nicht mehr verfügbar. Bitte kontaktiere den Absender, um Hilfe zu erhalten.",
+          },
+          generic: {
+            title: "Dokument konnte nicht geladen werden",
+            description:
+              "Dieses Dokument konnte gerade nicht abgerufen werden. Bitte versuche es erneut oder kontaktiere den Absender, wenn das Problem weiterhin besteht.",
+          },
+        },
+        retry: "Erneut versuchen",
+        textAnnotation: (type) => `[${type}-Anmerkung]`,
+        showComment: "Kommentar anzeigen",
+      },
+      routeError: {
+        title: "Etwas ist schiefgelaufen",
+        description:
+          "Diese Seite konnte nicht angezeigt werden. Meist hilft es, die Seite neu zu laden. Wenn das Problem bleibt, bitte den Absender um einen neuen Link.",
+        reload: "Seite neu laden",
+      },
+      chunkRecoveryMessage:
+        "Diese Seite konnte nicht vollständig geladen werden. Prüfe deine Verbindung oder Inhaltsblocker und lade die Seite dann neu.",
+    },
+    player: {
+      loadingVideo: "Video wird geladen…",
+      unableToPlayVideo: "Video kann nicht abgespielt werden",
+      videoPlayerFailed:
+        "Der Videoplayer konnte nicht geladen werden. Lade die Seite neu, um es erneut zu versuchen, oder lade die Originaldatei herunter.",
+      videoInlineUnavailable: (extension) =>
+        `Die eingebettete Wiedergabe von .${extension}-Dateien ist nicht verfügbar. Lade die Datei herunter, um sie anzusehen.`,
+      videoInlineUnsupported: (extension) =>
+        `Die eingebettete Wiedergabe von .${extension}-Dateien wird in diesem Browser nicht unterstützt.`,
+      videoCodecUnsupportedDownload:
+        "Dieses Video kann in deinem Browser nicht abgespielt werden (nicht unterstützter Codec). Lade es herunter, um es anzusehen.",
+      videoCodecUnsupported:
+        "Dieses Video kann in deinem Browser nicht abgespielt werden (nicht unterstützter Codec).",
+      audioUnsupported: (extension) =>
+        `Dieser Browser kann .${extension}-Audiodateien nicht abspielen. Lade die Datei herunter, um sie anzuhören.`,
+      videoJs: GERMAN_VIDEO_JS_LABELS,
+    },
+    messages: {
+      previewFailed:
+        "Diese Datei kann hier nicht angezeigt werden. Bitte kontaktiere die Person, die sie geteilt hat.",
+      previewFailedCanDownload:
+        "Diese Datei kann hier nicht angezeigt werden. Du kannst sie herunterladen oder die Person kontaktieren, die sie geteilt hat.",
+      downloadFile: "Datei herunterladen",
+      watermarkFailed:
+        "Diese Datei kann nicht angezeigt werden, weil ihr Wasserzeichen nicht hinzugefügt werden konnte. Bitte kontaktiere die Person, die sie geteilt hat.",
+      roomListFailed:
+        "Die Dateien dieses Datenraums konnten nicht geladen werden.",
+      tryAgain: "Erneut versuchen",
+    },
+    cookieBanner: {
+      title: "Datenschutzeinstellungen",
+      gpcEnabled:
+        "Global Privacy Control ist in deinem Browser aktiviert. Analyse und Sitzungsaufzeichnung sind automatisch deaktiviert.",
+      optInOnly: "Wir laden Analysedienste erst, nachdem du zugestimmt hast.",
+      manageAnytime:
+        "Du kannst Analyse und Sitzungsaufzeichnung jederzeit in den Datenschutzeinstellungen verwalten.",
+      close: "Datenschutzhinweis schließen",
+      analytics: "Analyse",
+      analyticsDescription:
+        "Hilft uns, die Nutzung zu verstehen und das Produkt zu verbessern.",
+      toggleAnalytics: "Produktanalyse ein- oder ausschalten",
+      sessionRecording: "Sitzungsaufzeichnung",
+      sessionRecordingDescription:
+        "Hilft bei der Diagnose von Bedienproblemen. Sensible Bereiche werden maskiert und nicht aufgezeichnet.",
+      toggleSessionRecording: "Sitzungsaufzeichnung ein- oder ausschalten",
+      customize: "Anpassen",
+      cancel: "Abbrechen",
+      savePreferences: "Einstellungen speichern",
+      reject: "Ablehnen",
+      accept: "Akzeptieren",
+    },
   },
 };
 
@@ -1330,4 +2799,79 @@ export const formatPublicDate = (
     getPublicLanguageTag(language),
     options,
   ).format(value);
+};
+
+/**
+ * A file size in the link's language: "1.5 KB", "1,5 Ko", "1,5 KB".
+ * Matches `formatFileSize`: "—" when the size is unknown.
+ */
+export const formatPublicFileSize = (
+  bytes: number | null | undefined,
+  language: PublicLanguage = DEFAULT_PUBLIC_LANGUAGE,
+): string => {
+  if (typeof bytes !== "number" || Number.isNaN(bytes)) return "—";
+  const units = getPublicMessages(language).viewer.fileSizeUnits;
+  if (bytes <= 0) return `0 ${units[0]}`;
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const precision = value < 10 && unitIndex > 0 ? 1 : 0;
+  const number = new Intl.NumberFormat(getPublicLanguageTag(language), {
+    minimumFractionDigits: precision,
+    maximumFractionDigits: precision,
+    useGrouping: false,
+  }).format(value);
+  return `${number} ${units[unitIndex]}`;
+};
+
+/** A ratio as a whole percentage in the link's language: "125%", "125 %". */
+export const formatPublicPercent = (
+  value: number,
+  language: PublicLanguage = DEFAULT_PUBLIC_LANGUAGE,
+): string =>
+  new Intl.NumberFormat(getPublicLanguageTag(language), {
+    style: "percent",
+    maximumFractionDigits: 0,
+  }).format(value);
+
+/**
+ * Server error text is written in English, so only English viewers see it;
+ * everyone else gets the translated fallback.
+ */
+export const pickPublicErrorMessage = (
+  language: PublicLanguage,
+  serverMessage: unknown,
+  fallback: string,
+): string =>
+  language === "en" &&
+  typeof serverMessage === "string" &&
+  serverMessage.trim().length > 0
+    ? serverMessage
+    : fallback;
+
+/**
+ * The message for a failed public request: the server's text for English
+ * links; otherwise the translation of a failure the viewer can name (an email
+ * that is not allowed, too many attempts) or the given fallback.
+ */
+export const pickPublicRequestError = (
+  language: PublicLanguage,
+  response: { status: number; body: unknown },
+  fallback: string,
+): string => {
+  const body =
+    typeof response.body === "object" && response.body !== null
+      ? (response.body as { error?: unknown; code?: unknown })
+      : {};
+  const { common } = getPublicMessages(language);
+  const translated =
+    body.code === "EMAIL_NOT_ALLOWED"
+      ? common.emailNotAllowed
+      : response.status === 429
+        ? common.tooManyRequests
+        : fallback;
+  return pickPublicErrorMessage(language, body.error, translated);
 };

@@ -23,6 +23,8 @@ import {
   saveAnalyticsConsent,
   type ConsentRegion,
 } from "@/lib/analytics/consent";
+import { getPublicMessages } from "@/modules/public-links/i18n";
+import { useDocumentPublicLanguage } from "@/modules/public-links/PublicMessagesContext";
 
 export const CookieConsentBanner: React.FC = () => {
   const gaEnabled =
@@ -54,6 +56,10 @@ export const CookieConsentBanner: React.FC = () => {
   const [replayEnabled, setReplayEnabled] = useState(false);
   const [region, setRegion] = useState<ConsentRegion>("EU_EEA_UK");
   const [gpcEnabled, setGpcEnabled] = useState(false);
+  // MainLayout renders the banner outside the viewer, so it follows the
+  // page's <html lang>: English in the app, the link's language on a public
+  // viewer.
+  const copy = getPublicMessages(useDocumentPublicLanguage()).cookieBanner;
 
   useEffect(() => {
     setMounted(true);
@@ -76,16 +82,10 @@ export const CookieConsentBanner: React.FC = () => {
   }, [analyticsStackEnabled]);
 
   const helperCopy = useMemo(() => {
-    if (gpcEnabled) {
-      return "Global Privacy Control is enabled in your browser. Analytics and session recording are disabled automatically.";
-    }
-
-    if (region === "EU_EEA_UK") {
-      return "We only load analytics after you opt in.";
-    }
-
-    return "You can manage analytics and session recording anytime from Privacy settings.";
-  }, [gpcEnabled, region]);
+    if (gpcEnabled) return copy.gpcEnabled;
+    if (region === "EU_EEA_UK") return copy.optInOnly;
+    return copy.manageAnytime;
+  }, [copy, gpcEnabled, region]);
 
   const applyConsent = (analytics: boolean, replay: boolean) => {
     const next = saveAnalyticsConsent({ analytics, replay, region });
@@ -121,7 +121,7 @@ export const CookieConsentBanner: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="text-sm leading-tight font-medium">
-                      Privacy Preferences
+                      {copy.title}
                     </h3>
                     <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                       {helperCopy}
@@ -134,7 +134,7 @@ export const CookieConsentBanner: React.FC = () => {
                   size="icon"
                   className="-mt-1 -mr-1 h-8 w-8 rounded-md text-muted-foreground hover:bg-muted/50"
                   onClick={() => applyConsent(false, false)}
-                  aria-label="Close privacy banner"
+                  aria-label={copy.close}
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </Button>
@@ -148,10 +148,10 @@ export const CookieConsentBanner: React.FC = () => {
                         htmlFor="consent-analytics"
                         className="font-medium"
                       >
-                        Analytics
+                        {copy.analytics}
                       </Label>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Helps us understand usage and improve the product.
+                        {copy.analyticsDescription}
                       </p>
                     </div>
                     <Switch
@@ -161,7 +161,7 @@ export const CookieConsentBanner: React.FC = () => {
                         setAnalyticsEnabled(checked);
                         if (!checked) setReplayEnabled(false);
                       }}
-                      aria-label="Toggle product analytics"
+                      aria-label={copy.toggleAnalytics}
                       disabled={gpcEnabled}
                     />
                   </div>
@@ -169,18 +169,17 @@ export const CookieConsentBanner: React.FC = () => {
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <Label htmlFor="consent-replay" className="font-medium">
-                        Session Recording
+                        {copy.sessionRecording}
                       </Label>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Helps diagnose UX issues. Sensitive surfaces are masked
-                        and blocked from capture.
+                        {copy.sessionRecordingDescription}
                       </p>
                     </div>
                     <Switch
                       id="consent-replay"
                       checked={replayEnabled}
                       onCheckedChange={setReplayEnabled}
-                      aria-label="Toggle session recording"
+                      aria-label={copy.toggleSessionRecording}
                       disabled={gpcEnabled || !analyticsEnabled}
                     />
                   </div>
@@ -200,7 +199,7 @@ export const CookieConsentBanner: React.FC = () => {
                       className="mr-2 h-4 w-4"
                       aria-hidden="true"
                     />
-                    Customize
+                    {copy.customize}
                   </Button>
                 )}
 
@@ -212,7 +211,7 @@ export const CookieConsentBanner: React.FC = () => {
                       onClick={() => setIsCustomizing(false)}
                       className="h-9 bg-transparent px-4"
                     >
-                      Cancel
+                      {copy.cancel}
                     </Button>
                     <Button
                       size="sm"
@@ -221,7 +220,7 @@ export const CookieConsentBanner: React.FC = () => {
                       }
                       className="h-9 rounded-md border border-primary bg-transparent px-5 text-primary hover:bg-primary/10 hover:text-primary"
                     >
-                      Save Preferences
+                      {copy.savePreferences}
                     </Button>
                   </>
                 ) : (
@@ -232,14 +231,14 @@ export const CookieConsentBanner: React.FC = () => {
                       onClick={() => applyConsent(false, false)}
                       className="h-9 bg-transparent px-4 font-normal text-muted-foreground hover:text-foreground"
                     >
-                      Reject
+                      {copy.reject}
                     </Button>
                     <Button
                       size="sm"
                       onClick={() => applyConsent(true, true)}
                       className="h-9 rounded-md border border-primary bg-transparent px-5 text-primary hover:bg-primary/10 hover:text-primary"
                     >
-                      Accept
+                      {copy.accept}
                     </Button>
                   </>
                 )}

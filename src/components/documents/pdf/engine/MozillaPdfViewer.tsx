@@ -45,6 +45,14 @@ import {
   type PageOverlayContext,
 } from "@/components/documents/pdf/geometry/pageAreas";
 import { isCurrentPdfPageEvent } from "@/components/documents/pdf/engine/pdfPageEvents";
+import {
+  createPdfViewerL10n,
+  type PdfViewerL10n,
+} from "@/components/documents/pdf/engine/pdfViewerL10n";
+import {
+  usePublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
 import { cn } from "@/lib/utils";
 import { useOptionalSidebarLayoutTransitionCoordinator } from "@/components/layouts/SidebarLayoutTransitionContext";
 import { createSidebarAwareResizeCommitter } from "@/components/layouts/sidebarLayoutTransition";
@@ -162,6 +170,7 @@ const PdfPasswordPrompt: React.FC<PasswordPromptProps> = ({
   onSubmit,
 }) => {
   const [password, setPassword] = useState("");
+  const { pdf: messages } = usePublicMessages().viewer;
 
   return (
     <form
@@ -172,9 +181,7 @@ const PdfPasswordPrompt: React.FC<PasswordPromptProps> = ({
       }}
     >
       <p className="text-sm font-medium text-foreground">
-        {incorrect
-          ? "The password is wrong. Please try again."
-          : "This document requires a password to open."}
+        {incorrect ? messages.passwordIncorrect : messages.passwordRequired}
       </p>
       <div className="mt-4 flex gap-2">
         <input
@@ -182,14 +189,14 @@ const PdfPasswordPrompt: React.FC<PasswordPromptProps> = ({
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           className="min-w-0 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-          aria-label="Document password"
+          aria-label={messages.passwordLabel}
           autoFocus
         />
         <button
           type="submit"
           className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
-          Submit
+          {messages.submit}
         </button>
       </div>
     </form>
@@ -306,6 +313,12 @@ export const MozillaPdfViewer = forwardRef<
   const onScaleChangeRef = useRef(onScaleChange);
   const onFindResultRef = useRef(onFindResult);
   const textLayersRef = useRef<Map<number, TextLayerRegistration>>(new Map());
+  const { pdf: pdfMessages } = usePublicMessages().viewer;
+  const language = usePublicLanguage();
+  // pdf.js asks for page landmarks and note labels long after the viewer is
+  // built, so its localizer reads the current language through a ref.
+  const pdfL10nSourceRef = useRef({ messages: pdfMessages, locale: language });
+  const pdfL10nRef = useRef<PdfViewerL10n | null>(null);
   const [overlayMounts, setOverlayMounts] = useState<readonly OverlayMount[]>(
     [],
   );
@@ -315,6 +328,7 @@ export const MozillaPdfViewer = forwardRef<
   } satisfies PdfEngineState);
 
   overlaysRef.current = overlays;
+  pdfL10nSourceRef.current = { messages: pdfMessages, locale: language };
   initialZoomRef.current = initialZoom;
   onDocumentLoadRef.current = onDocumentLoad;
   onPageChangeRef.current = onPageChange;
@@ -431,6 +445,7 @@ export const MozillaPdfViewer = forwardRef<
     let pdfHistory: PDFHistory | null = null;
     let findController: PDFFindController | null = null;
     let pdfViewer: PDFViewer | null = null;
+    let pdfL10n: PdfViewerL10n | null = null;
     let loadingTask: PDFDocumentLoadingTask | null = null;
     let handleFindMatchesCount:
       ((event: FindMatchesCountEvent) => void) | null = null;
@@ -610,17 +625,23 @@ export const MozillaPdfViewer = forwardRef<
           eventBus,
           linkService,
         });
+        pdfL10n = createPdfViewerL10n(() => pdfL10nSourceRef.current);
         pdfViewer = new runtime.viewer.PDFViewer({
           container,
           viewer: viewerElement,
           eventBus,
           linkService,
           findController,
+          // With its own localizer PDFViewer skips translating the container,
+          // so it is connected right below.
+          l10n: pdfL10n,
           // DocKosha renders existing annotations but does not expose PDF.js's
           // annotation editor.
           annotationEditorMode: runtime.pdfjs.AnnotationEditorType.DISABLE,
           imageResourcesPath: "/pdfjs/images/",
         });
+        void pdfL10n.translate(container);
+        pdfL10nRef.current = pdfL10n;
         linkService.setViewer(pdfViewer);
         viewerRef.current = pdfViewer;
         eventBusRef.current = eventBus;
@@ -728,6 +749,8 @@ export const MozillaPdfViewer = forwardRef<
         clearViewerDocument(pdfViewer);
       }
       if (viewerRef.current === pdfViewer) viewerRef.current = null;
+      if (pdfL10nRef.current === pdfL10n) pdfL10nRef.current = null;
+      void pdfL10n?.destroy();
       if (eventBusRef.current === eventBus) eventBusRef.current = null;
       if (historyRef.current === pdfHistory) historyRef.current = null;
       pdfHistory?.reset();
@@ -735,6 +758,11 @@ export const MozillaPdfViewer = forwardRef<
       viewerElement.replaceChildren();
     };
   }, [commands, file]);
+
+  // A language change re-labels pages that are already on screen.
+  useEffect(() => {
+    pdfL10nRef.current?.refresh();
+  }, [pdfMessages, language]);
 
   const stateForSource: PdfEngineState =
     activeSourceRef.current === file
@@ -778,7 +806,9 @@ export const MozillaPdfViewer = forwardRef<
           role="status"
           aria-live="polite"
         >
-          {loading ?? <span className="text-sm">Loading document…</span>}
+          {loading ?? (
+            <span className="text-sm">{pdfMessages.loadingDocument}</span>
+          )}
         </div>
       ) : null}
 
@@ -804,7 +834,7 @@ export const MozillaPdfViewer = forwardRef<
             renderError(stateForSource.error)
           ) : (
             <div role="alert" className="max-w-md text-center">
-              <p className="font-medium">Document could not be loaded</p>
+              <p className="font-medium">{pdfMessages.couldNotLoad}</p>
               <p className="mt-1 text-sm text-muted-foreground">
                 {stateForSource.error.message}
               </p>

@@ -6,6 +6,11 @@ import { ArrowClockwise } from "@phosphor-icons/react";
 import { PublicGateShell } from "@/components/public/PublicGateShell";
 import { Button } from "@/components/ui/button";
 import { isSentryEnabled } from "@/lib/deployment";
+import {
+  PublicMessagesProvider,
+  useLastPublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
 
 const sentryEnabled = isSentryEnabled();
 
@@ -23,6 +28,9 @@ interface PublicRouteErrorScreenProps {
 const PublicRouteErrorScreen: React.FC<PublicRouteErrorScreenProps> = ({
   error,
 }) => {
+  // The viewer that failed has unmounted; keep speaking its language.
+  const language = useLastPublicLanguage();
+
   useEffect(() => {
     if (sentryEnabled) {
       Sentry.captureException(error);
@@ -30,13 +38,22 @@ const PublicRouteErrorScreen: React.FC<PublicRouteErrorScreenProps> = ({
   }, [error]);
 
   return (
+    <PublicMessagesProvider language={language}>
+      <PublicRouteErrorContent />
+    </PublicMessagesProvider>
+  );
+};
+
+const PublicRouteErrorContent: React.FC = () => {
+  const { routeError } = usePublicMessages().viewer;
+  return (
     <PublicGateShell
-      title="Something went wrong"
-      description="This page couldn't be displayed. Reloading usually fixes it — if the problem persists, ask the sender for a fresh link."
+      title={routeError.title}
+      description={routeError.description}
     >
       <Button className="h-10 w-full" onClick={() => window.location.reload()}>
         <ArrowClockwise className="size-4" aria-hidden />
-        Reload page
+        {routeError.reload}
       </Button>
     </PublicGateShell>
   );

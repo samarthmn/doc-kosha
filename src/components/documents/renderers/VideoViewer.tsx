@@ -15,6 +15,10 @@ import {
   mediaSectionDurationMs,
 } from "@/lib/analytics/reportedDuration";
 import UnsupportedWithDownload from "@/components/documents/renderers/UnsupportedWithDownload";
+import {
+  usePublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
 import { CircleNotch, FilmStrip } from "@phosphor-icons/react";
 import "video.js/dist/video-js.css";
 import "@/styles/videojs.css";
@@ -40,6 +44,12 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   tracking,
   allowDownload = true,
 }) => {
+  const { player: playerMessages, viewer: viewerMessages } =
+    usePublicMessages();
+  // Always named, so video.js never falls back to the browser's language.
+  const playerLanguage = usePublicLanguage();
+  const videoJsLabels = playerMessages.videoJs;
+  const { unableToPlayVideo } = playerMessages;
   const [meta, setMeta] = useState<{
     duration?: number;
     w?: number;
@@ -75,7 +85,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     setCanInlinePlay(mime ? video.canPlayType(mime) !== "" : false);
   }, [inlineSupportedFormat, normalizedExt]);
 
-  const displayName = fileName || "Video";
+  const displayName = fileName || viewerMessages.resources.video.label;
   const canPlay = useMemo(
     () => inlineSupportedFormat && canInlinePlay,
     [canInlinePlay, inlineSupportedFormat],
@@ -141,6 +151,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     setLoading(true);
 
     const options: VideoPlayerOptions = {
+      language: playerLanguage,
       controls: true,
       autoplay: false,
       preload: "metadata",
@@ -166,6 +177,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       playerRef.current.dispose();
     }
 
+    // A player reads its label dictionaries when it is created.
+    videojs.addLanguage(playerLanguage, videoJsLabels);
     const player = videojs(videoRef.current, options);
     player.addClass("dk-video-player");
     playerRef.current = player;
@@ -188,8 +201,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     };
 
     const handleError = () => {
-      const mediaError = player.error();
-      setErr(mediaError?.message || "Unable to play video");
+      setErr(unableToPlayVideo);
       setLoading(false);
     };
 
@@ -203,7 +215,15 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       player.dispose();
       playerRef.current = null;
     };
-  }, [canPlay, flushBucket, normalizedExt, src]);
+  }, [
+    canPlay,
+    flushBucket,
+    normalizedExt,
+    playerLanguage,
+    src,
+    unableToPlayVideo,
+    videoJsLabels,
+  ]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -262,8 +282,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         src={src}
         message={
           allowDownload
-            ? `Inline playback for .${ext} is unavailable. Download to view.`
-            : `Inline playback for .${ext} is not supported in this browser.`
+            ? playerMessages.videoInlineUnavailable(ext)
+            : playerMessages.videoInlineUnsupported(ext)
         }
         className={className}
         tracking={tracking}
@@ -282,8 +302,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         src={src}
         message={
           allowDownload
-            ? "This video can't be played in your browser (unsupported codec). Download it to view."
-            : "This video can't be played in your browser (unsupported codec)."
+            ? playerMessages.videoCodecUnsupportedDownload
+            : playerMessages.videoCodecUnsupported
         }
         className={className}
         tracking={tracking}
@@ -342,7 +362,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
           {loading && (
             <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
               <CircleNotch aria-hidden className="h-3.5 w-3.5 animate-spin" />{" "}
-              Loading video…
+              {playerMessages.loadingVideo}
             </div>
           )}
           {err && (

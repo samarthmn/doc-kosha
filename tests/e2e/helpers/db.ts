@@ -410,6 +410,10 @@ export const insertDocumentFixture = async (args: {
   conversionClaimId?: string | null;
   folderId?: string | null;
   dataRoomId?: string | null;
+  /** Defaults to "pdf". */
+  fileType?: string;
+  /** Defaults to 64. */
+  sizeBytes?: number;
 }): Promise<DocumentRow> => {
   const { data, error } = await getServiceClient()
     .from("documents")
@@ -418,8 +422,8 @@ export const insertDocumentFixture = async (args: {
       workspace_id: args.workspaceId,
       created_by: args.createdBy,
       title: args.title,
-      file_type: "pdf",
-      size_bytes: 64,
+      file_type: args.fileType ?? "pdf",
+      size_bytes: args.sizeBytes ?? 64,
       storage_path: args.storagePath,
       converted_storage_path: args.convertedStoragePath ?? null,
       conversion_status: args.conversionClaimId ? "in_progress" : "completed",

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Shield } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 
 interface ScreenshotShieldProps {
   enabled: boolean;
@@ -28,6 +29,7 @@ const ScreenshotShield: React.FC<ScreenshotShieldProps> = ({
   className,
   children,
 }) => {
+  const { viewer: messages } = usePublicMessages();
   const [shieldActive, setShieldActive] = useState(false);
   const timeoutRef = useRef<number | null>(null);
 
@@ -95,11 +97,9 @@ const ScreenshotShield: React.FC<ScreenshotShieldProps> = ({
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-background/80 backdrop-blur-md">
           <div className="flex flex-col items-center gap-2 text-sm text-muted-foreground">
             <Shield aria-hidden className="h-5 w-5" />
-            <span>Screenshot protection enabled</span>
+            <span>{messages.screenshotProtectionTitle}</span>
             <span className="max-w-88 text-center text-xs text-muted-foreground/80">
-              Best-effort only. OS-level screenshots (for example, Windows{" "}
-              <span className="font-medium">PrintScreen</span>) can’t be fully
-              blocked in the browser.
+              {messages.screenshotProtectionNote}
             </span>
           </div>
         </div>
