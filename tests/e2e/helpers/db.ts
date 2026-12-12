@@ -11,6 +11,9 @@ type DocumentVersionRow =
 type DataRoomRow = Database["public"]["Tables"]["data_rooms"]["Row"];
 type FolderRow = Database["public"]["Tables"]["folders"]["Row"];
 type NdaSignatureRow = Database["public"]["Tables"]["nda_signatures"]["Row"];
+type LinkVisitRow = Database["public"]["Tables"]["link_visits"]["Row"];
+type LifecycleEmailJobRow =
+  Database["public"]["Tables"]["lifecycle_email_jobs"]["Row"];
 type WorkspaceStorageCurrentRow =
   Database["public"]["Tables"]["workspace_storage_current"]["Row"];
 type WorkspaceBandwidthDailyRow =
@@ -676,6 +679,46 @@ export const insertLink = async (
   if (error || !data)
     throw new Error(`Failed to insert link: ${error?.message}`);
   return data;
+};
+
+export const setLinkEmailNotify = async (
+  linkId: string,
+  enabled: boolean,
+): Promise<void> => {
+  const { error } = await getServiceClient()
+    .from("links")
+    .update({ email_notify: enabled })
+    .eq("id", linkId);
+  if (error) {
+    throw new Error(`Failed to set link email notifications: ${error.message}`);
+  }
+};
+
+// The visits the public events route recorded for a link, oldest first.
+export const getLinkVisits = async (
+  linkId: string,
+): Promise<LinkVisitRow[]> => {
+  const { data, error } = await getServiceClient()
+    .from("link_visits")
+    .select("*")
+    .eq("link_id", linkId)
+    .order("started_at", { ascending: true });
+  if (error) throw new Error(`Failed to read link visits: ${error.message}`);
+  return data ?? [];
+};
+
+// The view-alert jobs queued for a link's visits.
+export const getViewAlertJobs = async (
+  linkId: string,
+): Promise<LifecycleEmailJobRow[]> => {
+  const { data, error } = await getServiceClient()
+    .from("lifecycle_email_jobs")
+    .select("*")
+    .eq("email_key", "view-alert")
+    .like("dedupe_key", `view-alert:${linkId}:%`);
+  if (error)
+    throw new Error(`Failed to read view-alert jobs: ${error.message}`);
+  return data ?? [];
 };
 
 export const revokeLink = async (linkId: string): Promise<void> => {

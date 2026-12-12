@@ -25,20 +25,28 @@ Two details worth knowing:
 
 ## Get an email when a link is viewed
 
-This is set per link, not per account.
+This is set per link, not per account, and works for document links and data room links.
 
 1. Open the link's settings.
-2. Turn on **Email notifications** ("Notify the workspace when this link is viewed").
+2. Turn on **Email notifications** ("Emails the link's creator and the workspace's creator after each visit.").
 3. Save the link.
 
-When the link is opened, DocKosha emails the **person who created the link** and the **workspace owner**. The email names the document and links straight to that document's analytics page.
+DocKosha's server sends one email per visit, about two minutes after the viewer's last activity. It goes to the **person who created the link**, while they are still a member of the workspace, and to the **person who created the workspace**. When that is the same person, they get one email. The email says:
+
+- **who** visited: the viewer's email address when the link collects emails, otherwise "Someone"
+- **what** they opened: the file, or the data room and the files opened in it
+- **when** the visit started
+- the **reading time**
+
+It links to the file's or the data room's analytics page.
 
 Honest limits:
 
-- View notifications fire for **document** links. Data room links do not send them.
-- The workspace needs an active entitlement; without one the notification is not sent.
-- There is no digest, threshold or quiet-hours control. Every qualifying view sends a message, so turn it off on high-traffic links and read [analytics](/docs/guides/analytics) instead.
-- Delivery is best effort. A failed send is logged and does not block the viewer.
+- One email per viewer per link per hour, and at most 50 an hour and 200 a day for one link. Visits past these limits still show in [analytics](/docs/guides/analytics).
+- A visit still going after 4 hours is reported then.
+- The workspace needs an active entitlement when the email is due; without one it is not sent. Turning the switch off before then stops it too.
+- Bots, link previews and headless browsers are not visits and send nothing.
+- A failed send is retried. Sending never blocks the viewer.
 
 ## Comment emails
 

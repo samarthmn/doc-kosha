@@ -3831,6 +3831,66 @@ export type Database = {
           },
         ]
       }
+      link_visits: {
+        Row: {
+          alert_sent_at: string | null
+          files_opened: string[]
+          id: string
+          last_seen_at: string
+          link_id: string
+          reading_ms: number
+          resource_type: Database["public"]["Enums"]["resource_type"]
+          session_id: string
+          started_at: string
+          viewer_email: string | null
+          viewer_key_hash: string
+          workspace_id: string
+        }
+        Insert: {
+          alert_sent_at?: string | null
+          files_opened?: string[]
+          id?: string
+          last_seen_at?: string
+          link_id: string
+          reading_ms?: number
+          resource_type: Database["public"]["Enums"]["resource_type"]
+          session_id: string
+          started_at?: string
+          viewer_email?: string | null
+          viewer_key_hash: string
+          workspace_id: string
+        }
+        Update: {
+          alert_sent_at?: string | null
+          files_opened?: string[]
+          id?: string
+          last_seen_at?: string
+          link_id?: string
+          reading_ms?: number
+          resource_type?: Database["public"]["Enums"]["resource_type"]
+          session_id?: string
+          started_at?: string
+          viewer_email?: string | null
+          viewer_key_hash?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "link_visits_link_id_fkey"
+            columns: ["link_id"]
+            isOneToOne: false
+            referencedRelation: "links"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "link_visits_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       links: {
         Row: {
           access: Database["public"]["Enums"]["access_type"]
@@ -3984,6 +4044,54 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      login_alert_rollout: {
+        Row: {
+          enabled: boolean
+          enabled_at: string | null
+          singleton: boolean
+        }
+        Insert: {
+          enabled?: boolean
+          enabled_at?: string | null
+          singleton?: boolean
+        }
+        Update: {
+          enabled?: boolean
+          enabled_at?: string | null
+          singleton?: boolean
+        }
+        Relationships: []
+      }
+      login_session_events: {
+        Row: {
+          country_code: string | null
+          device_label: string | null
+          disabled_at: string | null
+          eligible: boolean
+          occurred_at: string
+          session_id: string
+          user_id: string
+        }
+        Insert: {
+          country_code?: string | null
+          device_label?: string | null
+          disabled_at?: string | null
+          eligible: boolean
+          occurred_at: string
+          session_id: string
+          user_id: string
+        }
+        Update: {
+          country_code?: string | null
+          device_label?: string | null
+          disabled_at?: string | null
+          eligible?: boolean
+          occurred_at?: string
+          session_id?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       nda_signatures: {
         Row: {
@@ -4161,54 +4269,6 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
-      }
-      login_alert_rollout: {
-        Row: {
-          enabled: boolean
-          enabled_at: string | null
-          singleton: boolean
-        }
-        Insert: {
-          enabled?: boolean
-          enabled_at?: string | null
-          singleton?: boolean
-        }
-        Update: {
-          enabled?: boolean
-          enabled_at?: string | null
-          singleton?: boolean
-        }
-        Relationships: []
-      }
-      login_session_events: {
-        Row: {
-          country_code: string | null
-          device_label: string | null
-          disabled_at: string | null
-          eligible: boolean
-          occurred_at: string
-          session_id: string
-          user_id: string
-        }
-        Insert: {
-          country_code?: string | null
-          device_label?: string | null
-          disabled_at?: string | null
-          eligible: boolean
-          occurred_at: string
-          session_id: string
-          user_id: string
-        }
-        Update: {
-          country_code?: string | null
-          device_label?: string | null
-          disabled_at?: string | null
-          eligible?: boolean
-          occurred_at?: string
-          session_id?: string
-          user_id?: string
-        }
-        Relationships: []
       }
       profiles: {
         Row: {
@@ -5083,6 +5143,7 @@ export type Database = {
         Args: { p_candidate_token: string }
         Returns: Json
       }
+      activate_login_session_alerts: { Args: never; Returns: undefined }
       apply_workspace_storage_delta: {
         Args: { p_delta: number; p_workspace_id: string }
         Returns: undefined
@@ -5103,7 +5164,6 @@ export type Database = {
         Returns: boolean
       }
       can_edit_workspace_documents: { Args: { ws: string }; Returns: boolean }
-      activate_login_session_alerts: { Args: never; Returns: undefined }
       claim_email_delivery: {
         Args: {
           p_claim_timeout?: string
@@ -5176,15 +5236,6 @@ export type Database = {
         }
         Returns: Json
       }
-      enrich_login_session_event: {
-        Args: {
-          p_country_code?: string
-          p_device_label: string
-          p_session_id: string
-          p_user_id: string
-        }
-        Returns: boolean
-      }
       enqueue_lifecycle_email_job: {
         Args: {
           p_dedupe_key?: string
@@ -5195,6 +5246,15 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: string
+      }
+      enrich_login_session_event: {
+        Args: {
+          p_country_code?: string
+          p_device_label: string
+          p_session_id: string
+          p_user_id: string
+        }
+        Returns: boolean
       }
       finalize_lifecycle_email_job: {
         Args: { p_job_id: string; p_reason?: string; p_status: string }
@@ -5587,6 +5647,21 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: undefined
+      }
+      record_link_visit_activity: {
+        Args: {
+          p_alert_due_at: string
+          p_at: string
+          p_document_id?: string
+          p_duration_ms: number
+          p_link_id: string
+          p_resource_type: Database["public"]["Enums"]["resource_type"]
+          p_session_id: string
+          p_viewer_email?: string
+          p_viewer_key_hash: string
+          p_workspace_id: string
+        }
+        Returns: string
       }
       record_public_analytics_event: {
         Args: {

@@ -2,6 +2,7 @@ import MainLayout from "@/components/layouts/MainLayout";
 import type { Metadata, Viewport } from "next";
 import { clientEnv } from "@/lib/env";
 import { startLocalLifecycleEmailProcessor } from "@/modules/lifecycle-email/server";
+import { lifecycleModuleHandlers } from "@/app/api/internal/lifecycle/handlers";
 
 const appUrl = clientEnv.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
 
@@ -67,7 +68,7 @@ export const metadata: Metadata = {
 };
 
 const RootLayout = ({ children }: { children: React.ReactNode }) => {
-  startLocalLifecycleEmailProcessor();
+  startLocalLifecycleEmailProcessor(lifecycleModuleHandlers);
 
   return <MainLayout>{children}</MainLayout>;
 };

@@ -61,6 +61,9 @@ const webServerEnv = {
   ...process.env,
   PLAYWRIGHT: "true",
   NEXT_PUBLIC_ENABLE_PRODUCT_GUIDES: "false",
+  // A visit's view alert waits 3 s of quiet instead of 2 minutes. The app
+  // ignores this unless the deployment is local.
+  VIEW_ALERT_QUIET_MS: "3000",
   // Keep deterministic author hashes in e2e when local env doesn't define it.
   COMMENTS_AUTHOR_SECRET:
     process.env.COMMENTS_AUTHOR_SECRET ??

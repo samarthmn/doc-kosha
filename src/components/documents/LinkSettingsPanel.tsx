@@ -1407,7 +1407,8 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                         <div>
                           <Label>Email notifications</Label>
                           <p className="text-xs text-muted-foreground">
-                            Notify the workspace when this link is viewed
+                            Emails the link&apos;s creator and the
+                            workspace&apos;s creator after each visit.
                           </p>
                         </div>
                         <Switch

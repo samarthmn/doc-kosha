@@ -3,7 +3,6 @@ import { join, resolve } from "node:path";
 import {
   buildContactFormEmail,
   buildDataRequestEmail,
-  buildDocumentViewedEmail,
   buildLinkInviteEmail,
   buildLoginSessionEmail,
   buildLinkOtpEmail,
@@ -22,6 +21,7 @@ import {
   buildSubscriptionCancelledEmail,
   buildTrialEndingSoonEmail,
   buildInactiveOwnerEmail,
+  buildViewAlertEmail,
   buildWorkspaceInviteAcceptedEmail,
 } from "../../src/server/emails/templates";
 
@@ -65,11 +65,34 @@ const previews = [
     }).html,
   },
   {
-    file: "document-viewed.html",
-    html: buildDocumentViewedEmail({
+    file: "view-alert-document.html",
+    html: buildViewAlertEmail({
+      resourceType: "document",
       documentTitle: "Q3 Investor Update",
-      analyticsUrl:
-        "https://dockosha.com/documents/demo-doc/links/demo-link/analytics",
+      viewerEmail: "jamie@example.com",
+      linkCollectsEmail: true,
+      linkName: "Investor link",
+      startedAt: new Date("2026-12-12T14:05:00.000Z"),
+      readingMs: 270_000,
+      analyticsUrl: "https://dockosha.com/documents/view/demo-doc/analytics",
+      recipientRole: "link_and_workspace_creator",
+      workspaceName: "Acme Capital",
+    }).html,
+  },
+  {
+    file: "view-alert-data-room.html",
+    html: buildViewAlertEmail({
+      resourceType: "data_room",
+      dataRoomName: "Series A Data Room",
+      filesOpened: ["Pitch deck.pdf", "Financials.xlsx", "Cap table.xlsx"],
+      viewerEmail: null,
+      linkCollectsEmail: false,
+      linkName: "Room link",
+      startedAt: new Date("2026-12-12T14:05:00.000Z"),
+      readingMs: 45_000,
+      analyticsUrl: "https://dockosha.com/data-rooms/demo-room/analytics",
+      recipientRole: "workspace_creator",
+      workspaceName: "Acme Capital",
     }).html,
   },
   {

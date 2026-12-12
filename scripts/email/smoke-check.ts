@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import {
   buildContactFormEmail,
   buildDataRequestEmail,
-  buildDocumentViewedEmail,
   buildLinkInviteEmail,
   buildLoginSessionEmail,
   buildLinkOtpEmail,
@@ -21,6 +20,7 @@ import {
   buildSubscriptionCancelledEmail,
   buildTrialEndingSoonEmail,
   buildInactiveOwnerEmail,
+  buildViewAlertEmail,
   buildWorkspaceInviteAcceptedEmail,
 } from "../../src/server/emails/templates";
 
@@ -73,13 +73,36 @@ assertIncludes(
   "Link invite text",
 );
 
-const viewed = buildDocumentViewedEmail({
+const viewed = buildViewAlertEmail({
+  resourceType: "document",
   documentTitle: "Q3 Investor Update",
-  analyticsUrl:
-    "https://dockosha.com/documents/demo-doc/links/demo-link/analytics",
+  viewerEmail: "jamie@example.com",
+  linkCollectsEmail: true,
+  linkName: "Investor link",
+  startedAt: new Date("2026-12-12T14:05:00.000Z"),
+  readingMs: 270_000,
+  analyticsUrl: "https://dockosha.com/documents/view/demo-doc/analytics",
+  recipientRole: "link_creator",
+  workspaceName: "Acme Capital",
 });
-assertIncludes(viewed.html, "Q3 Investor Update", "Viewed html");
-assertIncludes(viewed.text, "analytics", "Viewed text");
+assertIncludes(viewed.html, "Q3 Investor Update", "View alert html");
+assertIncludes(viewed.text, "4 min 30 s", "View alert text");
+
+const roomVisited = buildViewAlertEmail({
+  resourceType: "data_room",
+  dataRoomName: "Series A Data Room",
+  filesOpened: ["Pitch deck.pdf", "Financials.xlsx"],
+  viewerEmail: null,
+  linkCollectsEmail: false,
+  linkName: "Room link",
+  startedAt: new Date("2026-12-12T14:05:00.000Z"),
+  readingMs: 45_000,
+  analyticsUrl: "https://dockosha.com/data-rooms/demo-room/analytics",
+  recipientRole: "workspace_creator",
+  workspaceName: "Acme Capital",
+});
+assertIncludes(roomVisited.html, "Financials.xlsx", "Room alert html");
+assertIncludes(roomVisited.text, "Someone visited", "Room alert text");
 
 const ndaViewer = buildNdaSignedViewerEmail({
   resourceTitle: "Series A Data Room",

@@ -33,7 +33,6 @@ import {
 } from "@/server/analyticsBotFilter";
 import { clampReportedDurationMs } from "@/lib/analytics/reportedDuration";
 import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability";
-import { createViewNotificationToken } from "@/server/viewNotification";
 import {
   publicFeedbackSubmissionSchema,
   publicQAAnswerSchema,
@@ -45,6 +44,10 @@ import {
   shouldPersistViewerEmail,
 } from "@/lib/publicLinkEmailPolicy";
 import { isLinkAlcActive } from "@/server/linkAlc";
+import {
+  hashViewerKey,
+  recordVisitActivity,
+} from "@/modules/view-alerts/server/visits";
 
 type ResourceType = z.infer<typeof ResourceTypeSchema>;
 
@@ -146,6 +149,8 @@ interface AccessContext {
   workspaceId: string;
   verifiedEmail: string | null;
   collectEmailForAnalytics: boolean;
+  /** What the link shares: one file, or a data room. */
+  linkResourceType: "document" | "data_room";
   documentFileType?: string | null;
   documentStoragePath?: string | null;
 }
@@ -375,6 +380,7 @@ async function ensureDocumentAccess(
       workspaceId: doc.workspace_id,
       verifiedEmail,
       collectEmailForAnalytics,
+      linkResourceType: link.data_room_id ? "data_room" : "document",
       documentFileType: doc.file_type,
       documentStoragePath: doc.storage_path,
     },
@@ -490,6 +496,7 @@ async function ensureDataRoomAccess(
       workspaceId: dataRoom.workspace_id,
       verifiedEmail,
       collectEmailForAnalytics,
+      linkResourceType: "data_room",
     },
   } as const;
 }
@@ -526,7 +533,6 @@ type EventResult =
       success: true;
       isUniqueView: boolean;
       isRevisit: boolean;
-      notificationViewToken?: string;
     }
   | { success: true; skippedReason?: string };
 
@@ -670,21 +676,38 @@ async function handleEvent(
     throw new Error("Failed to record event");
   }
 
+  // The visit behind this event (link + session). The server emails its view
+  // alert once the visit goes quiet; a failure here never fails the event.
+  try {
+    await recordVisitActivity({
+      workspaceId: payload.workspaceId,
+      linkId: payload.linkId,
+      resourceType: payload.linkResourceType,
+      sessionId,
+      viewerKeyHash: hashViewerKey(viewerKey),
+      viewerEmail: normalizedEmail,
+      // Only document events were checked against the link; a room event's
+      // documentId is the browser's word, so it never names a file opened.
+      documentId:
+        trackerResourceType === TrackerResourceType.Document
+          ? payload.resourceId
+          : null,
+      durationMs:
+        payload.event === TrackerEvent.PageView ||
+        payload.event === TrackerEvent.SectionTime
+          ? durationMs
+          : 0,
+      at: new Date(),
+    });
+  } catch (visitError) {
+    console.error("[public-events] failed to record visit", visitError);
+  }
+
   const result = data?.[0];
-  const isUniqueView = Boolean(result?.is_unique_view);
   return {
     success: true,
-    isUniqueView,
+    isUniqueView: Boolean(result?.is_unique_view),
     isRevisit: Boolean(result?.is_revisit),
-    ...(isUniqueView && payload.event === TrackerEvent.View
-      ? {
-          notificationViewToken: createViewNotificationToken({
-            linkId: payload.linkId,
-            documentId: documentIdForRpc,
-            viewerKey,
-          }),
-        }
-      : {}),
   };
 }
 

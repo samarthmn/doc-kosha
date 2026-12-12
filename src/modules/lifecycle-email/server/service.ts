@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { sendLoginSessionAlert } from "./loginSessionAlerts";
-import { dispatchLifecycleJob } from "./dispatch";
+import { dispatchLifecycleJob, type LifecycleModuleHandlers } from "./dispatch";
 
 import { clientEnv, serverEnv } from "@/lib/env";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
@@ -62,6 +62,7 @@ const lifecycleEmailJobSchema = z.object({
     "plan-downgraded",
     "workspace-invite-accepted",
     "login-session",
+    "view-alert",
   ]),
   workspace_id: z.string().uuid().nullable(),
   user_id: z.string().uuid().nullable(),
@@ -804,8 +805,12 @@ const processInactiveOwnerJob = async (
   return sent === "sent" ? "sent" : "skipped";
 };
 
-const processLifecycleJob = (job: LifecycleEmailJobRecord) =>
+const processLifecycleJob = (
+  job: LifecycleEmailJobRecord,
+  moduleHandlers: LifecycleModuleHandlers,
+) =>
   dispatchLifecycleJob(job, {
+    ...moduleHandlers,
     loginSession: sendLoginSessionAlert,
     workspace: processWorkspaceLifecycleJob,
   });
@@ -1013,11 +1018,14 @@ const enqueueInactiveOwnerLifecycleJobs = async (args?: {
   return enqueued;
 };
 
-export const processLifecycleEmailJobs = async (args?: {
-  limit?: number;
-  includeBackfills?: boolean;
-  includeInactiveSweep?: boolean;
-}): Promise<ProcessLifecycleEmailResult> => {
+export const processLifecycleEmailJobs = async (
+  moduleHandlers: LifecycleModuleHandlers,
+  args?: {
+    limit?: number;
+    includeBackfills?: boolean;
+    includeInactiveSweep?: boolean;
+  },
+): Promise<ProcessLifecycleEmailResult> => {
   if (args?.includeBackfills !== false) {
     await settleLifecycleBackfills({
       tasks: [
@@ -1043,7 +1051,7 @@ export const processLifecycleEmailJobs = async (args?: {
 
   for (const job of jobs) {
     try {
-      const result = await processLifecycleJob(job);
+      const result = await processLifecycleJob(job, moduleHandlers);
       if (result === "deferred") {
         const admin = createSupabaseServiceClient();
         const { error } = await admin.rpc("reschedule_lifecycle_email_job", {

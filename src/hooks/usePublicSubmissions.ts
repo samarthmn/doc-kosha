@@ -28,7 +28,6 @@ export interface PublicEventResponse {
   success: boolean;
   isUniqueView?: boolean;
   isRevisit?: boolean;
-  notificationViewToken?: string;
   skippedReason?:
     "email_verification_required" | "access_confirmation_required" | string;
 }
@@ -101,9 +100,6 @@ export const usePublicSubmissions = () => {
             : {}),
           ...(typeof json.isRevisit === "boolean"
             ? { isRevisit: json.isRevisit }
-            : {}),
-          ...(typeof json.notificationViewToken === "string"
-            ? { notificationViewToken: json.notificationViewToken }
             : {}),
         };
       } catch (error) {

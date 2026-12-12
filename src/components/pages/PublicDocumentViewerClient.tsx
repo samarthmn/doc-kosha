@@ -112,18 +112,22 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
   linkId,
   dataRoomId,
 }) => {
-  // Generate or retrieve sessionId from sessionStorage for stable view tracking
+  // Generate or retrieve sessionId from sessionStorage for stable view tracking.
+  // Inside a data room the files share the room page's session, so one room
+  // visit is one visit (and one view alert).
+  const sessionStorageKey = dataRoomId
+    ? `dk-room-session-${dataRoomId}-${linkId}`
+    : `dk-session-${linkId}`;
   const sessionId = useMemo(() => {
     if (typeof window === "undefined") return crypto.randomUUID();
 
-    const key = `dk-session-${linkId}`;
-    let sid = sessionStorage.getItem(key);
+    let sid = sessionStorage.getItem(sessionStorageKey);
     if (!sid) {
       sid = crypto.randomUUID();
-      sessionStorage.setItem(key, sid);
+      sessionStorage.setItem(sessionStorageKey, sid);
     }
     return sid;
-  }, [linkId]);
+  }, [sessionStorageKey]);
   const [gatePassword, setGatePassword] = useState<string>("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSubmitting, setPasswordSubmitting] = useState<boolean>(false);
@@ -159,7 +163,6 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
     show_qas: boolean;
     curated_qas: Array<{ question: string; answer: string }>;
     show_feedback?: boolean;
-    email_notify?: boolean;
     comments_enabled?: boolean;
     nda_template_snapshot_html?: string | null;
   } | null>(null);
@@ -902,8 +905,6 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
     return () => clearInterval(interval);
   }, [checkNdaPdfReady, error]);
 
-  const shouldNotifyView = Boolean(linkMeta?.email_notify && !dataRoomId);
-
   useEffect(() => {
     if (!trackingContext || !trackView) return;
     let cancelled = false;
@@ -911,30 +912,12 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
 
     const runTracking = () => {
       if (cancelled) return;
+      // View alerts are sent by the server from the recorded visit.
       const promise = trackView();
       if (promise) {
-        promise
-          .then((result) => {
-            if (
-              !shouldNotifyView ||
-              !result?.isUniqueView ||
-              !result.notificationViewToken
-            ) {
-              return;
-            }
-            void fetch("/api/public/links/notify-view", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                linkId,
-                documentId,
-                viewToken: result.notificationViewToken,
-              }),
-            });
-          })
-          .catch((err) => {
-            console.error("[Analytics] Failed to record view", err);
-          });
+        promise.catch((err) => {
+          console.error("[Analytics] Failed to record view", err);
+        });
       }
       if (roomTrackingContext && trackRoomView) {
         const roomPromise = trackRoomView();
@@ -972,15 +955,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
         removeVisibilityListener();
       }
     };
-  }, [
-    documentId,
-    linkId,
-    roomTrackingContext,
-    shouldNotifyView,
-    trackRoomView,
-    trackView,
-    trackingContext,
-  ]);
+  }, [roomTrackingContext, trackRoomView, trackView, trackingContext]);
 
   const handleDownload = useCallback(async () => {
     const targetDocumentId = doc?.id ?? documentId;
@@ -1196,7 +1171,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
             className="w-full"
             onClick={() => {
               if (typeof window !== "undefined") {
-                sessionStorage.removeItem(`dk-session-${linkId}`);
+                sessionStorage.removeItem(sessionStorageKey);
               }
               window.location.href = buildClearSessionUrl();
             }}

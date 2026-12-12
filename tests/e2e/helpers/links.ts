@@ -195,6 +195,43 @@ export const postPublicEvent = async (args: {
   return (await res.json()) as Record<string, unknown>;
 };
 
+export const resolvePublicDataRoomLink = async (args: {
+  request: APIRequestContext;
+  linkId: string;
+  dataRoomId: string;
+  documentId?: string;
+}): Promise<number> => {
+  const res = await args.request.post("/api/public/links/resolve", {
+    data: {
+      linkId: args.linkId,
+      dataRoomId: args.dataRoomId,
+      documentId: args.documentId,
+    },
+  });
+  return res.status();
+};
+
+export const postPublicDataRoomView = async (args: {
+  request: APIRequestContext;
+  linkId: string;
+  dataRoomId: string;
+  sessionId: string;
+}): Promise<Record<string, unknown>> => {
+  const res = await args.request.post("/api/public/events", {
+    data: {
+      kind: "event",
+      linkId: args.linkId,
+      resourceId: args.dataRoomId,
+      resourceType: "data_room",
+      documentId: null,
+      event: "view",
+      sessionId: args.sessionId,
+    },
+  });
+  expect(res.status()).toBe(200);
+  return (await res.json()) as Record<string, unknown>;
+};
+
 export const postFeedback = async (args: {
   request: APIRequestContext;
   linkId: string;
