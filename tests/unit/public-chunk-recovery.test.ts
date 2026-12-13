@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import vm from "node:vm";
+
+// DK-53: when a /d or /r page chunk fails, the route's error boundary catches
+// the ChunkLoadError, so it never reaches the inline watchdog's window
+// listeners, and React has mounted, so the hydration deadline stands down.
+// The error screen must ask the watchdog for its one automatic reload.
+
+type FakeWindow = {
+  location: { pathname: string; reload: () => void };
+  sessionStorage: {
+    getItem: (key: string) => string | null;
+    setItem: (key: string, value: string) => void;
+  };
+  addEventListener: () => void;
+  setTimeout: () => number;
+  __dkPublicHydrated?: boolean;
+  __dkChunkReloadOnce?: (error: unknown) => boolean;
+};
+
+const runWatchdog = async (
+  pathname: string,
+): Promise<{
+  window: FakeWindow;
+  reloads: () => number;
+  now: { ms: number };
+}> => {
+  const { publicChunkRecoveryScript } =
+    await import("@/components/public/publicChunkRecoveryScript");
+  let reloads = 0;
+  const stored = new Map<string, string>();
+  const now = { ms: 1_000_000 };
+  const window: FakeWindow = {
+    location: {
+      pathname,
+      reload: () => {
+        reloads += 1;
+      },
+    },
+    sessionStorage: {
+      getItem: (key) => stored.get(key) ?? null,
+      setItem: (key, value) => {
+        stored.set(key, value);
+      },
+    },
+    addEventListener: () => {},
+    setTimeout: () => 0,
+  };
+  const FakeDate = { now: () => now.ms };
+  vm.runInNewContext(publicChunkRecoveryScript, {
+    window,
+    document: { readyState: "loading", body: null },
+    Date: FakeDate,
+    Number,
+    String,
+    Object,
+    JSON,
+  });
+  return { window, reloads: () => reloads, now };
+};
+
+const chunkError = () =>
+  Object.assign(new Error("Loading chunk 9112 failed."), {
+    name: "ChunkLoadError",
+  });
+
+test("after hydration, a caught chunk error reloads once per window", async () => {
+  const { window, reloads, now } = await runWatchdog("/d/doc/link");
+  window.__dkPublicHydrated = true;
+  assert.equal(typeof window.__dkChunkReloadOnce, "function");
+
+  assert.equal(window.__dkChunkReloadOnce?.(chunkError()), true);
+  assert.equal(reloads(), 1);
+
+  // The reloaded page fails again: no second reload, the error screen stays.
+  now.ms += 5_000;
+  assert.equal(window.__dkChunkReloadOnce?.(chunkError()), false);
+  assert.equal(reloads(), 1);
+
+  // Past the 30 s window it may reload again.
+  now.ms += 30_001;
+  assert.equal(window.__dkChunkReloadOnce?.(chunkError()), true);
+  assert.equal(reloads(), 2);
+});
+
+test("other errors and other routes never reload", async () => {
+  const { window, reloads } = await runWatchdog("/r/room/link");
+  assert.equal(window.__dkChunkReloadOnce?.(new Error("boom")), false);
+  assert.equal(window.__dkChunkReloadOnce?.(undefined), false);
+  assert.equal(reloads(), 0);
+
+  const owner = await runWatchdog("/documents/view/abc");
+  assert.equal(owner.window.__dkChunkReloadOnce, undefined);
+});
+
+test("the /d and /r error screen asks the watchdog to reload", async () => {
+  const { requestChunkRecoveryReload } =
+    await import("@/components/public/chunkRecoveryReload");
+  const globals = globalThis as { window?: unknown };
+  const previous = globals.window;
+  const seen: unknown[] = [];
+  try {
+    delete globals.window;
+    assert.equal(requestChunkRecoveryReload(chunkError()), false);
+    globals.window = {};
+    assert.equal(requestChunkRecoveryReload(chunkError()), false);
+    globals.window = {
+      __dkChunkReloadOnce: (error: unknown) => {
+        seen.push(error);
+        return true;
+      },
+    };
+    const error = chunkError();
+    assert.equal(requestChunkRecoveryReload(error), true);
+    assert.deepEqual(seen, [error]);
+  } finally {
+    if (previous === undefined) delete globals.window;
+    else globals.window = previous;
+  }
+
+  const screen = await readFile(
+    "src/components/public/PublicRouteErrorScreen.tsx",
+    "utf8",
+  );
+  assert.match(screen, /requestChunkRecoveryReload\(error\)/);
+  for (const route of ["src/app/d/error.tsx", "src/app/r/error.tsx"]) {
+    assert.match(await readFile(route, "utf8"), /<PublicRouteErrorScreen /);
+  }
+});

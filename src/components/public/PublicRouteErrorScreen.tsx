@@ -3,6 +3,7 @@
 import * as Sentry from "@sentry/nextjs";
 import React, { useEffect } from "react";
 import { ArrowClockwise } from "@phosphor-icons/react";
+import { requestChunkRecoveryReload } from "@/components/public/chunkRecoveryReload";
 import { PublicGateShell } from "@/components/public/PublicGateShell";
 import { Button } from "@/components/ui/button";
 import { isSentryEnabled } from "@/lib/deployment";
@@ -32,6 +33,9 @@ const PublicRouteErrorScreen: React.FC<PublicRouteErrorScreenProps> = ({
   const language = useLastPublicLanguage();
 
   useEffect(() => {
+    // A failed chunk (most often a stale deploy) gets the watchdog's one
+    // automatic reload; if that already happened, this screen stays.
+    if (requestChunkRecoveryReload(error)) return;
     if (sentryEnabled) {
       Sentry.captureException(error);
     }

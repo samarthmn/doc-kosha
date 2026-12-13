@@ -22,6 +22,12 @@ import { PUBLIC_LANGUAGE_VALUES } from "@/modules/public-links/types";
  * URLs, which resolves the stale-deploy case) and falls back to a plain
  * reload prompt when reloading did not help. It self-gates to /d and /r.
  *
+ * 3. Caught chunk errors: when React has mounted and a page chunk fails, the
+ *    route's error boundary (PublicRouteErrorScreen) catches the error, so
+ *    neither signal above sees it. The boundary calls
+ *    `window.__dkChunkReloadOnce(error)`, which takes the same one reload per
+ *    window and otherwise leaves the boundary's own reload screen in place.
+ *
  * The prompt speaks the link's language: the viewer's server HTML wraps the
  * page in `[data-dk-public-shell]` with the link's `lang`, which is there even
  * when React never mounts.
@@ -81,8 +87,7 @@ export const publicChunkRecoveryScript = `(function () {
     document.body.appendChild(overlay);
   };
 
-  var recover = function () {
-    if (window.__dkPublicHydrated) return;
+  var reloadOnce = function () {
     var lastReloadAt = 0;
     try {
       lastReloadAt = Number(window.sessionStorage.getItem(RELOAD_KEY) || 0);
@@ -91,10 +96,19 @@ export const publicChunkRecoveryScript = `(function () {
       try {
         window.sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
         window.location.reload();
-        return;
+        return true;
       } catch (storageError) {}
     }
-    showReloadPrompt();
+    return false;
+  };
+
+  var recover = function () {
+    if (window.__dkPublicHydrated) return;
+    if (!reloadOnce()) showReloadPrompt();
+  };
+
+  window.__dkChunkReloadOnce = function (error) {
+    return isChunkLoadError(error) && reloadOnce();
   };
 
   window.addEventListener("error", function (event) {
