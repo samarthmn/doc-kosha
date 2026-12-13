@@ -120,6 +120,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { formatFileSize } from "@/lib/format";
 import { fetchAllRows } from "@/lib/pagedQuery";
 import { FileListLoadError } from "@/components/documents/FileListLoadError";
+import { LinkCountsLoadError } from "@/components/documents/LinkCountsLoadError";
+import { loadDocumentLinkCounts } from "@/components/documents/documentLinkCounts";
 
 const formatRelativeDate = (s?: string | null) => {
   if (!s) return "—";
@@ -233,6 +235,10 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   const [docIdToLinkCount, setDocIdToLinkCount] = useState<
     Record<string, number>
   >({});
+  // Counts that could not load in full show an error, never empty or low
+  // counts; "Try again" bumps the attempt.
+  const [linkCountsFailed, setLinkCountsFailed] = useState<boolean>(false);
+  const [linkCountsAttempt, setLinkCountsAttempt] = useState<number>(0);
   const globalWorkspaceId = useGlobalStore((s) => s.currentWorkspaceId);
   const setGlobalWorkspaceId = useGlobalStore((s) => s.setCurrentWorkspaceId);
   const [showUpload, setShowUpload] = useState<boolean>(false);
@@ -1542,35 +1548,46 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   useEffect(() => {
     if (!enableRowLinks) {
       setDocIdToLinkCount({});
+      setLinkCountsFailed(false);
       return;
     }
     const ids = rows.filter((r) => r.kind === "doc").map((r) => r.id);
     if (ids.length === 0) {
       setDocIdToLinkCount({});
+      setLinkCountsFailed(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     (async () => {
-      const { data, error } = await supabase
-        .from("links")
-        .select("document_id")
-        .in("document_id", ids);
-      if (error || !data) {
-        if (!cancelled) setDocIdToLinkCount({});
-        return;
+      try {
+        // Chunks of ids small enough for the request URL, each read in full.
+        const counts = await loadDocumentLinkCounts(
+          ids,
+          (chunk, from, to) =>
+            supabase
+              .from("links")
+              .select("document_id")
+              .in("document_id", chunk)
+              .order("id", { ascending: true })
+              .range(from, to)
+              .abortSignal(signal),
+          { signal },
+        );
+        if (signal.aborted) return;
+        setDocIdToLinkCount(counts);
+        setLinkCountsFailed(false);
+      } catch (error) {
+        if (signal.aborted) return;
+        console.error("[documents] link counts failed to load", error);
+        setDocIdToLinkCount({});
+        setLinkCountsFailed(true);
       }
-      const counts: Record<string, number> = {};
-      for (const row of data as Array<{ document_id: string | null }>) {
-        const id = row.document_id;
-        if (!id) continue;
-        counts[id] = (counts[id] || 0) + 1;
-      }
-      if (!cancelled) setDocIdToLinkCount(counts);
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [rows, supabase, enableRowLinks]);
+  }, [rows, supabase, enableRowLinks, linkCountsAttempt]);
 
   const baseFolderId = React.useMemo(
     () => (currentFolder && currentFolder !== "root" ? currentFolder : null),
@@ -2304,6 +2321,12 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                   </nav>
                 ) : null}
 
+                {enableRowLinks && linkCountsFailed && !listLoadFailed ? (
+                  <LinkCountsLoadError
+                    onRetry={() => setLinkCountsAttempt((n) => n + 1)}
+                  />
+                ) : null}
+
                 {listLoadFailed ? (
                   <FileListLoadError onRetry={() => void refresh()} />
                 ) : showFolderEmptyState ? (
@@ -2742,7 +2765,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                         );
                                       })()}
                                     </div>
-                                    {enableRowLinks
+                                    {enableRowLinks && !linkCountsFailed
                                       ? (() => {
                                           const n =
                                             docIdToLinkCount[row.id] || 0;
@@ -3332,7 +3355,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                           onClick={stopRowClick}
                                         >
                                           <div className="relative flex items-center justify-end gap-3">
-                                            {enableRowLinks
+                                            {enableRowLinks && !linkCountsFailed
                                               ? (() => {
                                                   const n =
                                                     docIdToLinkCount[row.id] ||
