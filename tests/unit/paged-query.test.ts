@@ -548,6 +548,11 @@ const LIST_CALL_SITES: ReadonlyArray<{
     path: "src/app/api/public/links/watermark/route.ts",
     lists: { documents: 0, folders: 1 },
   },
+  // Review round 1 (G3): the merged PDF takes its files from the whole list.
+  {
+    path: "src/app/api/public/links/download-merged/route.ts",
+    lists: { documents: 1, folders: 1 },
+  },
 ];
 
 for (const site of LIST_CALL_SITES) {
@@ -673,6 +678,33 @@ for (const [path, releases] of [
     }
   });
 }
+
+test("the merged PDF answers an incomplete list with LIST_INCOMPLETE and counts MAX_MERGE_DOCS on the whole list", async () => {
+  const source = await readSource(
+    "src/app/api/public/links/download-merged/route.ts",
+  );
+  const firstWork = source.indexOf("preflightMergeInput(document");
+  assert.ok(firstWork > 0, "the merge preflights its inputs");
+  for (const list of ["roomDocuments", "alcFolders"]) {
+    const failure = source.indexOf(`if (!${list}.ok)`);
+    assert.ok(failure > 0, `the route checks ${list}`);
+    assert.match(
+      source.slice(failure, failure + 600),
+      new RegExp(
+        `return NextResponse\\.json\\(${list}\\.failure\\.body, \\{\\s*status: ${list}\\.failure\\.status,?\\s*\\}\\)`,
+      ),
+      list,
+    );
+    assert.ok(failure < firstWork, `${list} fails before any merge work`);
+  }
+  assert.doesNotMatch(source, /Unable to load documents/);
+  const wholeList = source.indexOf("roomDocuments.lists");
+  const limit = source.indexOf("documents.length > MAX_MERGE_DOCS");
+  assert.ok(
+    wholeList > 0 && limit > wholeList,
+    "the limit counts the whole list",
+  );
+});
 
 test("the owner's list shows O6 instead of a partial or empty list, and never caches a failed load", async () => {
   const source = await readSource("src/components/pages/DocumentsClient.tsx");
