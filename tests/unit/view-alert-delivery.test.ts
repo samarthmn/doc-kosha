@@ -56,6 +56,7 @@ const finishedVisit: ViewAlertVisit = {
   readingMs: 270_000,
   filesOpened: [],
   alertSentAt: null,
+  visitNumber: 1,
 };
 
 const teammateLink: ViewAlertLink = {
@@ -71,6 +72,9 @@ const teammateLink: ViewAlertLink = {
 
 type SentEmail = { toEmail: string; subject: string; text: string };
 type Claim = Parameters<ViewAlertDeliveryDependencies["claim"]>[0];
+type VisitClaim = Parameters<
+  ViewAlertDeliveryDependencies["claimVisitAlert"]
+>[0];
 
 const fixture = (
   overrides: Partial<ViewAlertDeliveryDependencies> = {},
@@ -78,6 +82,9 @@ const fixture = (
 ) => {
   const sent: SentEmail[] = [];
   const claims: Claim[] = [];
+  const visitClaims: VisitClaim[] = [];
+  // The order of the visit claim and the per-recipient email claims.
+  const steps: string[] = [];
   const marked: Array<{ visitId: string; at: Date }> = [];
   const countSince: Date[] = [];
   const deps: ViewAlertDeliveryDependencies = {
@@ -99,8 +106,14 @@ const fixture = (
       documentTitle: "Q3 Investor Update",
       analyticsUrl: "http://localhost:3000/documents/view/doc/analytics",
     }),
+    claimVisitAlert: async (args) => {
+      visitClaims.push(args);
+      steps.push("visit");
+      return "claimed";
+    },
     claim: async (args) => {
       claims.push(args);
+      steps.push(`email:${args.userId}`);
       return { claimed: true, id: `delivery-${claims.length}`, token: "lease" };
     },
     send: async (args) => {
@@ -116,7 +129,7 @@ const fixture = (
     },
     ...overrides,
   };
-  return { deps, sent, claims, marked, countSince };
+  return { deps, sent, claims, visitClaims, steps, marked, countSince };
 };
 
 test("a finished visit emails the link's creator and the workspace's creator once each", async () => {
@@ -299,4 +312,71 @@ test("a retry skips recipients already emailed and waits for one still being sen
   });
   await assert.rejects(deliverViewAlert(VISIT_ID, busy.deps));
   assert.equal(busy.marked.length, 0);
+});
+
+// Review round 1 (G5): the database decides last, one claim at a time per
+// link, whether the visit's alert may go out.
+test("the visit's alert is claimed once, after the recipients are known and before any email", async () => {
+  const { deliverViewAlert } = await delivery;
+  const { deps, visitClaims, steps } = fixture();
+
+  assert.equal(await deliverViewAlert(VISIT_ID, deps), "sent");
+  assert.deepEqual(visitClaims, [
+    { visitId: VISIT_ID, at: NOW, lastSeenAt: finishedVisit.lastSeenAt },
+  ]);
+  assert.deepEqual(steps, [
+    "visit",
+    `email:${TEAMMATE_ID}`,
+    `email:${OWNER_ID}`,
+  ]);
+});
+
+test("an alert the database holds back (viewer or link limit) sends nothing", async () => {
+  const { deliverViewAlert } = await delivery;
+  for (const outcome of [
+    "viewer_limit",
+    "link_hour_limit",
+    "link_day_limit",
+    "missing",
+  ] as const) {
+    const { deps, sent, claims, marked } = fixture({
+      claimVisitAlert: async () => outcome,
+    });
+    assert.equal(await deliverViewAlert(VISIT_ID, deps), "skipped", outcome);
+    assert.equal(claims.length, 0, outcome);
+    assert.equal(sent.length, 0, outcome);
+    assert.equal(marked.length, 0, outcome);
+  }
+});
+
+test("a visit seen again before the claim waits for the next quiet period", async () => {
+  const { deliverViewAlert } = await delivery;
+  const { deps, sent, claims, marked } = fixture({
+    claimVisitAlert: async () => "active",
+  });
+
+  assert.equal(await deliverViewAlert(VISIT_ID, deps), "deferred");
+  assert.equal(claims.length, 0);
+  assert.equal(sent.length, 0);
+  assert.equal(marked.length, 0);
+});
+
+// Review round 1 (F2, ruling R24): a later visit in the same tab has its own
+// delivery keys, so the first visit's emails do not stand in for it.
+test("a repeat visit in the same session emails under its own delivery keys", async () => {
+  const { deliverViewAlert } = await delivery;
+  const { deps, sent, claims } = fixture(
+    {},
+    { visit: { ...finishedVisit, visitNumber: 2 } },
+  );
+
+  assert.equal(await deliverViewAlert(VISIT_ID, deps), "sent");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(
+    claims.map((claim) => claim.dedupeKey),
+    [
+      `view-alert:${LINK_ID}:${SESSION_ID}:2:${TEAMMATE_ID}`,
+      `view-alert:${LINK_ID}:${SESSION_ID}:2:${OWNER_ID}`,
+    ],
+  );
 });

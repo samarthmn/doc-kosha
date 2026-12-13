@@ -28,6 +28,8 @@ export type ViewAlertVisit = {
   /** Document ids, in the order opened. */
   filesOpened: string[];
   alertSentAt: Date | null;
+  /** 1 for a session's first visit; 2 and up for returns after an alert. */
+  visitNumber: number;
 };
 
 export type ViewAlertLink = {
@@ -59,6 +61,18 @@ type Claim =
   | { claimed: true; id: string; token: string }
   | { claimed: false; reason: "sent" | "in_progress" };
 
+const visitAlertClaimSchema = z.enum([
+  "claimed",
+  "active",
+  "viewer_limit",
+  "link_hour_limit",
+  "link_day_limit",
+  "missing",
+]);
+
+/** What the database decided when asked to take a visit's alert. */
+type VisitAlertClaim = z.infer<typeof visitAlertClaimSchema>;
+
 export type ViewAlertDeliveryDependencies = {
   now: () => Date;
   quietMs: number;
@@ -81,6 +95,16 @@ export type ViewAlertDeliveryDependencies = {
     link: ViewAlertLink,
     visit: ViewAlertVisit,
   ) => Promise<ViewAlertSubject | null>;
+  /**
+   * Takes the visit's alert for sending, in the database: one claim at a time
+   * per link, rechecking the viewer and link limits there. "claimed" also
+   * when this visit already holds the claim (a retry).
+   */
+  claimVisitAlert: (args: {
+    visitId: string;
+    at: Date;
+    lastSeenAt: Date;
+  }) => Promise<VisitAlertClaim>;
   claim: (args: {
     template: string;
     toEmail: string;
@@ -101,9 +125,11 @@ export type ViewAlertDeliveryDependencies = {
 
 /**
  * Handles one queued 'view-alert' job: waits while the visit is active, then
- * sends one email per recipient for the visit and marks it alerted. Throws
- * when a recipient could not be emailed, so the queue retries; recipients
- * already emailed are skipped on retry by their delivery dedupe key.
+ * claims the visit's alert in the database (which rechecks the limits, one
+ * claim at a time per link), sends one email per recipient for the visit and
+ * marks it alerted. Throws when a recipient could not be emailed, so the
+ * queue retries; recipients already emailed are skipped on retry by their
+ * delivery dedupe key.
  */
 export async function deliverViewAlert(
   visitId: string,
@@ -166,6 +192,20 @@ export async function deliverViewAlert(
   const subject = await deps.loadSubject(link, visit);
   if (!subject) return "skipped";
 
+  // The checks above read the limits without a lock; the claim decides.
+  const visitClaim = await deps.claimVisitAlert({
+    visitId: visit.id,
+    at: now,
+    lastSeenAt: visit.lastSeenAt,
+  });
+  if (visitClaim === "active") return "deferred";
+  if (visitClaim !== "claimed") return "skipped";
+
+  // A session's later visits (returns after an alert) have their own keys.
+  const visitKey =
+    visit.visitNumber > 1
+      ? `${visit.sessionId}:${visit.visitNumber}`
+      : visit.sessionId;
   let undelivered = 0;
   for (const recipient of recipients) {
     const claim = await deps.claim({
@@ -173,7 +213,7 @@ export async function deliverViewAlert(
       toEmail: recipient.email,
       userId: recipient.userId,
       workspaceId: link.workspaceId,
-      dedupeKey: `view-alert:${link.id}:${visit.sessionId}:${recipient.userId}`,
+      dedupeKey: `view-alert:${link.id}:${visitKey}:${recipient.userId}`,
     });
     if (!claim.claimed) {
       // "sent": an earlier attempt already emailed this person.
@@ -238,6 +278,7 @@ const visitRowSchema = z.object({
   reading_ms: z.number(),
   files_opened: z.array(z.string().uuid()),
   alert_sent_at: z.string().nullable(),
+  visit_number: z.number().int().min(1),
 });
 
 const isUserNotFound = (error: { status?: number; code?: string }): boolean =>
@@ -255,7 +296,7 @@ function createViewAlertDeliveryDependencies(): ViewAlertDeliveryDependencies {
       const { data, error } = await admin
         .from("link_visits")
         .select(
-          "id, workspace_id, link_id, resource_type, session_id, viewer_key_hash, viewer_email, started_at, last_seen_at, reading_ms, files_opened, alert_sent_at",
+          "id, workspace_id, link_id, resource_type, session_id, viewer_key_hash, viewer_email, started_at, last_seen_at, reading_ms, files_opened, alert_sent_at, visit_number",
         )
         .eq("id", visitId)
         .maybeSingle();
@@ -275,6 +316,7 @@ function createViewAlertDeliveryDependencies(): ViewAlertDeliveryDependencies {
         readingMs: row.reading_ms,
         filesOpened: row.files_opened,
         alertSentAt: row.alert_sent_at ? new Date(row.alert_sent_at) : null,
+        visitNumber: row.visit_number,
       };
     },
 
@@ -406,6 +448,16 @@ function createViewAlertDeliveryDependencies(): ViewAlertDeliveryDependencies {
         documentTitle: document.title || "Document",
         analyticsUrl: `${appUrl}/documents/view/${link.documentId}/analytics`,
       };
+    },
+
+    async claimVisitAlert({ visitId, at, lastSeenAt }) {
+      const { data, error } = await admin.rpc("claim_link_visit_alert", {
+        p_visit_id: visitId,
+        p_at: at.toISOString(),
+        p_last_seen_at: lastSeenAt.toISOString(),
+      });
+      if (error) throw error;
+      return visitAlertClaimSchema.parse(data);
     },
 
     claim: (args) => claimEmailDelivery(args),

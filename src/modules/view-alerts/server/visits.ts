@@ -90,8 +90,10 @@ export const getOrCreateVisitViewerId = async (context: {
 /**
  * Records one non-bot event of a visit (a link plus the event's session id).
  * The first event of a visit on a link with email notifications on queues the
- * visit's alert, due one quiet period later. An event without a usable
- * session id is not part of any visit and is ignored.
+ * visit's alert, due one quiet period later. Once that alert has gone out (or
+ * was held and the visit went quiet), the session's next event starts a new
+ * visit with its own alert. An event without a usable session id is not part
+ * of any visit and is ignored.
  */
 export async function recordVisitActivity(input: {
   workspaceId: string;

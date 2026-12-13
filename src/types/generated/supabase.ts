@@ -3836,6 +3836,7 @@ export type Database = {
       }
       link_visits: {
         Row: {
+          alert_claimed_at: string | null
           alert_sent_at: string | null
           files_opened: string[]
           id: string
@@ -3847,9 +3848,11 @@ export type Database = {
           started_at: string
           viewer_email: string | null
           viewer_key_hash: string
+          visit_number: number
           workspace_id: string
         }
         Insert: {
+          alert_claimed_at?: string | null
           alert_sent_at?: string | null
           files_opened?: string[]
           id?: string
@@ -3861,9 +3864,11 @@ export type Database = {
           started_at?: string
           viewer_email?: string | null
           viewer_key_hash: string
+          visit_number?: number
           workspace_id: string
         }
         Update: {
+          alert_claimed_at?: string | null
           alert_sent_at?: string | null
           files_opened?: string[]
           id?: string
@@ -3875,6 +3880,7 @@ export type Database = {
           started_at?: string
           viewer_email?: string | null
           viewer_key_hash?: string
+          visit_number?: number
           workspace_id?: string
         }
         Relationships: [
@@ -5207,6 +5213,10 @@ export type Database = {
           isOneToOne: false
           isSetofReturn: true
         }
+      }
+      claim_link_visit_alert: {
+        Args: { p_at: string; p_last_seen_at: string; p_visit_id: string }
+        Returns: string
       }
       delete_data_room_cascade: {
         Args: { p_data_room_id: string; p_workspace_id: string }
