@@ -581,8 +581,11 @@ test.describe("Public viewers in French, Spanish and German @core", () => {
         ).toBeVisible();
         await review(page, "pdf-files");
 
+        // The zoom button is named "<zoom level> <percent>" (DK-48).
         await page
-          .getByRole("button", { name: pdfCopy.zoomLevel, exact: true })
+          .getByRole("button", {
+            name: new RegExp(`^${escapeRegExp(pdfCopy.zoomLevel)} `),
+          })
           .click();
         await expect(
           page.getByRole("menuitem", { name: pdfCopy.pageFit, exact: true }),
