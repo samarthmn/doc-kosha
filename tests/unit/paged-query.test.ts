@@ -553,6 +553,12 @@ const LIST_CALL_SITES: ReadonlyArray<{
     path: "src/app/api/public/links/download-merged/route.ts",
     lists: { documents: 1, folders: 1 },
   },
+  // Review round 2 (R28): a folder move checks for a cycle and a taken name
+  // on the scope's whole folder list.
+  {
+    path: "src/app/api/folders/move/route.ts",
+    lists: { documents: 0, folders: 1 },
+  },
 ];
 
 for (const site of LIST_CALL_SITES) {
