@@ -57,6 +57,7 @@ import { applyWatermarkToPdf } from "@/server/watermarkService";
 import { isWatermarkEligibleDocument } from "@/server/watermarkPolicy";
 import { processDocumentProcessingJob } from "@/server/documentProcessingQueue";
 import { resolvePublicDirectAsset } from "@/server/publicDirectAsset";
+import { mayReleaseDirectAsset } from "@/server/publicDirectAssetSelection";
 import {
   createOperationDeadline,
   remainingOperationTimeMs,
@@ -834,6 +835,29 @@ const handleFileRequest = async (
         status: 404,
         headers: { "Content-Type": "application/json" },
       });
+    }
+    // A link with downloads off releases only what the viewer shows itself
+    // (ruling R17): never an Office or other download-only original, whether
+    // it was asked for or reached because the converted copy is missing.
+    if (
+      !mayReleaseDirectAsset(directAsset, {
+        canDownload: linkSettings.can_download === true,
+      })
+    ) {
+      return new Response(
+        JSON.stringify({
+          error: "Downloads disabled",
+          code: "DOWNLOADS_DISABLED",
+        }),
+        {
+          status: 403,
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Content-Type": "application/json",
+            "X-DocKosha-Error-Code": "DOWNLOADS_DISABLED",
+          },
+        },
+      );
     }
 
     // Create short-lived signed URL for direct R2 delivery (no proxy bytes)
