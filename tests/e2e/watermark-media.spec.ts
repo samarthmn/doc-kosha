@@ -411,11 +411,17 @@ test.describe("On-screen watermarks for images and video @core", () => {
       failureLinks[language] = {
         image: await markedLink(`Failing image ${language}`, {
           document_id: image.id,
+          // No email in the mark: an email mark turns on the email gate, and
+          // these tests must reach the failure message, not the gate.
+          dynamic_watermark_email: false,
           email_verification: false,
           public_language_override: language,
         }),
         video: await markedLink(`Failing video ${language}`, {
           document_id: video.id,
+          // No email in the mark: an email mark turns on the email gate, and
+          // these tests must reach the failure message, not the gate.
+          dynamic_watermark_email: false,
           email_verification: false,
           public_language_override: language,
         }),
@@ -695,7 +701,8 @@ test.describe("On-screen watermarks for images and video @core", () => {
           const changes = (await probe()).fullscreenChanges;
           return {
             sawVideo: changes.includes("VIDEO"),
-            last: changes.at(-1) ?? "none",
+            // `at(-1)` is null after leaving fullscreen; `??` would hide it.
+            last: changes.length > 0 ? changes.at(-1) : "none",
           };
         })
         .toEqual({ sawVideo: true, last: null });
