@@ -102,6 +102,8 @@ Full detail, including cookies, retention and session-replay exclusions, lives i
 
 Analytics are stored as daily rollups and pruned to the most recent **365 days** by a scheduled job. That is also why custom date ranges cannot reach further back than a year. If you self-host, see the [self-hosting reference](/docs/self-hosting).
 
+The prune does not cover the visit records behind [view alerts](/docs/guides/notifications). They are kept until their link is deleted; see [privacy and analytics boundaries](/docs/how-it-works/privacy-and-analytics).
+
 ## Related
 
 - [Create and share links](/docs/guides/create-and-share-links) — the settings that decide what analytics can see

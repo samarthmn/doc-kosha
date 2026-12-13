@@ -26,14 +26,17 @@ An IP address _can_ appear in one place: the dynamic watermark, when a workspace
 
 - A viewer's **email address is captured only when the link already requires it** — email verification, an allow list, or an NDA gate.
 - Even then, it is **persisted to analytics only when the link has `collect_email_for_analytics` enabled**. Otherwise the viewer is keyed by an anonymous, per-link identifier.
-- Viewer cookies are `httpOnly` and scoped per link: `dk_acc_*` (access), `dk_ev_*` (verified email), `dk_anon_user_*` (anonymous viewer key). Page scripts cannot read them.
+- Viewer cookies are `httpOnly` and scoped per link: `dk_acc_*` (access), `dk_ev_*` (verified email), `dk_anon_user_*` (anonymous viewer key), `dk_visit_viewer_<linkId>` (visit viewer). Page scripts cannot read them.
+- `dk_visit_viewer_<linkId>` holds a signed viewer id for that one link (not an email or IP address), so a data room's page and its files count as the same viewer. It is used only to group one viewer's visits to the link for the view-alert limit of one email per viewer per link per hour, not for analytics. It lasts a year and is renewed with each recorded event. When the link keeps the viewer's verified email for analytics, the email does this job and the cookie is not set.
 - DocKosha does not use `localStorage` for viewer tracking. `sessionStorage` is used only for short-lived de-duplication of repeated events.
 
 ### Storage and retention
 
-Analytics tables are written **only** by the service role — the row-level policies restrict every insert, update, and delete to it — and are readable by workspace members under Row Level Security, with a few internal tables restricted to the service role even for reads. A scheduled database job prunes viewer analytics at **365 days**.
+Analytics tables are written **only** by the service role — the row-level policies restrict every insert, update, and delete to it — and are readable by workspace members under Row Level Security, with a few internal tables restricted to the service role even for reads. A scheduled database job prunes viewer analytics at **365 days**: it deletes the daily analytics rollups and viewer state (the `analytics_v2_*` tables) older than that, and nothing else.
 
-Configurable retention windows and expanded CSV exports (workspace-wide, data-room scoped, anonymous-only) are roadmap items and have not shipped. What exists today is the baseline viewer-insights CSV export and the 365-day prune.
+For view alerts, the server also keeps a server-only record of each visit to a link (`link_visits`), whether or not the link's email notifications are on: the link, the browser session, a hash of the viewer key (the verified email when the link keeps it, otherwise the visit viewer id above), when the visit started and was last active, the reading time, the files opened, and when its alert went out. When the link collects emails for analytics, the record also holds the viewer's verified email address. The 365-day prune does not cover these records. They have no time limit: they are kept for as long as their link exists and are deleted with it, when the link is deleted or when the document, folder, data room or workspace it belongs to is. Revoking a link keeps them.
+
+Configurable retention windows and expanded CSV exports (workspace-wide, data-room scoped, anonymous-only) are roadmap items and have not shipped. What exists today is the baseline viewer-insights CSV export and the 365-day prune of the analytics tables.
 
 ### No third-party tags on the viewer
 

@@ -156,7 +156,8 @@ Four core events, recorded server-side for entitled workspaces:
 
 Viewer-submitted `feedback` is recorded only while the link allows feedback.
 Country is derived server-side on the `view` event and kept only as aggregated
-counts. Viewer analytics are pruned at 365 days.
+counts. Viewer analytics are pruned at 365 days. The visit records behind view
+alerts are not: they are kept until their link is deleted.
 
 Collection and presentation are separate questions. Viewer analytics,
 page-level events, country aggregates, media sections, and the shipped export
