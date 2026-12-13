@@ -1768,7 +1768,6 @@ const PublicDataRoomViewerContent: React.FC<
                               href={folderHref}
                               prefetch
                               className="group flex min-h-16 items-center gap-3 rounded-lg border border-border/60 bg-background/25 p-3 transition-colors hover:border-primary/30 hover:bg-primary/[0.025] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid motion-reduce:transition-none"
-                              aria-label={`${messages.dataRoom.open} ${folder.name || messages.dataRoom.untitledFolder}`}
                             >
                               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-primary/20 bg-primary/8 text-primary">
                                 <Folder className="h-4 w-4" aria-hidden />
@@ -1795,7 +1794,6 @@ const PublicDataRoomViewerContent: React.FC<
                             href={`/r/${room.id}/${linkId}/${doc.id}`}
                             prefetch
                             className="group flex min-h-16 items-center gap-3 rounded-lg border border-border/60 bg-background/25 p-3 transition-colors hover:border-primary/30 hover:bg-primary/[0.025] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid motion-reduce:transition-none"
-                            aria-label={`${messages.dataRoom.open} ${doc.title || messages.dataRoom.untitledDocument}`}
                           >
                             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border/70 bg-card/60 text-muted-foreground">
                               <FileText className="h-4 w-4" aria-hidden />
@@ -1873,7 +1871,6 @@ const PublicDataRoomViewerContent: React.FC<
                                       href={folderHref}
                                       prefetch
                                       className="flex w-full min-w-0 items-start gap-2 rounded-sm text-left transition hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid motion-reduce:transition-none"
-                                      aria-label={`${messages.dataRoom.open} ${folder.name || messages.dataRoom.untitledFolder}`}
                                     >
                                       <Folder
                                         className="h-4 w-4 shrink-0 text-muted-foreground"

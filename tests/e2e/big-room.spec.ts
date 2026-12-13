@@ -477,12 +477,10 @@ test.describe("Big data rooms load in full or show an error @core", () => {
       expect(body.folders).toHaveLength(BIG_ROOM_FOLDER_COUNT);
       expect(body.documents).toHaveLength(BIG_ROOM_FILE_COUNT);
       await expect(alert).toBeHidden({ timeout: LIST_TIMEOUT_MS });
+      // On a phone the folder row is named by the name and counts it shows.
       await expect(
         page
-          .getByRole("link", {
-            name: `${viewerCopy.dataRoom.open} ${room.folderS.name}`,
-            exact: true,
-          })
+          .getByRole("link", { name: room.folderS.name })
           .filter({ visible: true })
           .first(),
       ).toBeVisible({ timeout: LIST_TIMEOUT_MS });

@@ -431,11 +431,10 @@ test.describe("The core promise on desktop, phone and WebKit @promise-flow", () 
         tabKey: tabKeyFor(browserName),
         label: "room link",
       });
-      // Only the list for this screen size is shown, so one link matches.
-      const fileLink = page.getByRole("link", {
-        name: `${copy.dataRoom.open} ${ROOM_FILE_TITLE}`,
-        exact: true,
-      });
+      // Only the list for this screen size is shown, so one link matches: the
+      // "View <file>" button on a desktop, and on a phone the row, named by
+      // the file name and size it shows.
+      const fileLink = page.getByRole("link", { name: ROOM_FILE_TITLE });
       await expect(fileLink).toBeVisible({ timeout: 45_000 });
       // The room page sends one event when it opens and none after it, so the
       // file must open within the 30 s quiet period (this scan takes a few

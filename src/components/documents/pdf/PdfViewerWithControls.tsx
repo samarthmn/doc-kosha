@@ -494,7 +494,7 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
                 variant="ghost"
                 size="sm"
                 className={cn("h-8 gap-1 px-2 text-xs", WIDE_ONLY)}
-                aria-label={messages.zoomLevel}
+                aria-label={`${messages.zoomLevel} ${formatPublicPercent(scale, language)}`}
               >
                 <span>{formatPublicPercent(scale, language)}</span>
                 <CaretDown aria-hidden className="h-3 w-3" />
