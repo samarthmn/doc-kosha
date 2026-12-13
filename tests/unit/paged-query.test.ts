@@ -534,6 +534,20 @@ const LIST_CALL_SITES: ReadonlyArray<{
     path: "src/app/api/data-rooms/download-zip/route.ts",
     lists: { documents: 1, folders: 1 },
   },
+  // Review round 1 (G2): the single-file routes judge folder rules on the
+  // room's whole folder tree too.
+  {
+    path: "src/app/api/public/links/download/route.ts",
+    lists: { documents: 0, folders: 1 },
+  },
+  {
+    path: "src/app/api/public/links/signed-url/route.ts",
+    lists: { documents: 0, folders: 1 },
+  },
+  {
+    path: "src/app/api/public/links/watermark/route.ts",
+    lists: { documents: 0, folders: 1 },
+  },
 ];
 
 for (const site of LIST_CALL_SITES) {
@@ -628,6 +642,35 @@ for (const path of [
     );
     assert.ok(failure < source.indexOf("prepareZipEntries("));
     assert.ok(failure < source.indexOf("createStreamingZip("));
+  });
+}
+
+for (const [path, releases] of [
+  [
+    "src/app/api/public/links/download/route.ts",
+    ["await resolvePublicDirectAsset(", "await presignGetObject("],
+  ],
+  [
+    "src/app/api/public/links/signed-url/route.ts",
+    ["await resolvePublicDirectAsset(", "await presignGetObject("],
+  ],
+  [
+    "src/app/api/public/links/watermark/route.ts",
+    ["await presignGetObject(", "buildWatermarkPayload("],
+  ],
+] as const) {
+  test(`${path} answers an incomplete folder list with LIST_INCOMPLETE before it releases anything`, async () => {
+    const source = await readSource(path);
+    const failure = source.indexOf("if (!alcFolders.ok)");
+    assert.ok(failure > 0, "the route checks the folder list");
+    assert.match(
+      source.slice(failure, failure + 600),
+      /return NextResponse\.json\(alcFolders\.failure\.body, \{\s*status: alcFolders\.failure\.status,?\s*\}\)/,
+    );
+    for (const release of releases) {
+      assert.ok(source.indexOf(release) > 0, release);
+      assert.ok(failure < source.indexOf(release), release);
+    }
   });
 }
 

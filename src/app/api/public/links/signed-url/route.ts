@@ -29,6 +29,7 @@ import {
 } from "@/server/workspaceUsage";
 import { isWatermarkEligibleDocument } from "@/server/watermarkPolicy";
 import { resolvePublicDirectAsset } from "@/server/publicDirectAsset";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 import { createOperationDeadline } from "@/server/operationDeadline";
 import {
   engineFailureSchema,
@@ -289,28 +290,34 @@ export async function POST(req: NextRequest) {
             );
           }
 
-          const { data: folders, error: foldersError } = await supabase
-            .from("folders")
-            .select("id, parent_folder_id")
-            .eq("data_room_id", dataRoomId as string);
+          // Folder rules are judged on the room's whole folder tree; a
+          // partial tree would refuse files in folders past the first page.
+          const alcFolders = await loadWholeLists(
+            fetchAllRows((from, to) =>
+              supabase
+                .from("folders")
+                .select("id, parent_folder_id")
+                .eq("data_room_id", dataRoomId as string)
+                .order("id", { ascending: true })
+                .range(from, to),
+            ),
+            "This room's files couldn't load.",
+          );
 
-          if (foldersError) {
-            console.error("[Signed URL] Failed to load folders for ALC", {
+          if (!alcFolders.ok) {
+            console.error("[Signed URL] Folders for ALC did not load in full", {
               linkId,
               dataRoomId,
-              error: foldersError,
+              reason: alcFolders.error.reason,
+              cause: alcFolders.error.cause,
             });
-            return NextResponse.json(
-              { error: "Access denied", code: "ALC_NOT_ALLOWED" },
-              { status: 403 },
-            );
+            return NextResponse.json(alcFolders.failure.body, {
+              status: alcFolders.failure.status,
+            });
           }
 
           const { allowedDocumentIds } = filterDataRoomContentByAlc({
-            folders: (folders ?? []) as Array<{
-              id: string;
-              parent_folder_id: string | null;
-            }>,
+            folders: alcFolders.lists,
             documents: [{ id: documentId, folder_id: docFolderId }],
             roomAllowed: alcSeeds.roomAllowed,
             allowedFolderSeedIds: alcSeeds.allowedFolderSeedIds,
