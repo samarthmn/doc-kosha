@@ -19,6 +19,7 @@ import { getPublicMessages } from "../../src/modules/public-links/i18n";
 import type { Database } from "../../src/types/generated/supabase";
 import { expectNoA11yViolations } from "./helpers/a11y";
 import { seedDeniedAnalyticsConsentCookie } from "./helpers/cookies";
+import { keepSecureCookiesOnHttp } from "./helpers/httpCookies";
 import {
   getAuthUserIdByEmail,
   insertDataRoom,
@@ -175,10 +176,13 @@ const expectPdfReady = async (page: Page): Promise<void> => {
 
 const newViewerPage = async (
   browser: Browser,
+  options: { browserName: string; baseURL: string | undefined },
 ): Promise<{ context: BrowserContext; page: Page }> => {
   // A fresh context on the project's device: no owner session, no cookies.
   const context = await browser.newContext();
   await seedDeniedAnalyticsConsentCookie(context);
+  // WebKit drops the app's `Secure` cookies on the http test server (DK-56).
+  await keepSecureCookiesOnHttp(context, options);
   return { context, page: await context.newPage() };
 };
 
@@ -355,6 +359,7 @@ test.describe("The core promise on desktop, phone and WebKit @promise-flow", () 
   test("a document link: the viewer gets in by keyboard and reads, the owner sees the view and its time, and the alert arrives", async ({
     browser,
     browserName,
+    baseURL,
   }) => {
     // The alert arrives up to about 90 s after the tab closes.
     test.setTimeout(360_000);
@@ -363,7 +368,7 @@ test.describe("The core promise on desktop, phone and WebKit @promise-flow", () 
     });
     const viewerEmail = documentViewer.email;
 
-    const viewer = await newViewerPage(browser);
+    const viewer = await newViewerPage(browser, { browserName, baseURL });
     try {
       const { page } = viewer;
       await page.goto(`/d/${termsDocument.id}/${link.id}`, {
@@ -412,6 +417,7 @@ test.describe("The core promise on desktop, phone and WebKit @promise-flow", () 
   test("a room link: the viewer gets in by keyboard and reads a file, the owner sees the view and its time, and the alert arrives", async ({
     browser,
     browserName,
+    baseURL,
   }) => {
     // The alert arrives up to about 90 s after the tab closes.
     test.setTimeout(360_000);
@@ -420,7 +426,7 @@ test.describe("The core promise on desktop, phone and WebKit @promise-flow", () 
     });
     const viewerEmail = roomViewer.email;
 
-    const viewer = await newViewerPage(browser);
+    const viewer = await newViewerPage(browser, { browserName, baseURL });
     try {
       const { page } = viewer;
       await page.goto(`/r/${roomId}/${link.id}`, {
