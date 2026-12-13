@@ -195,6 +195,11 @@ const authorize = async (
 const FEEDBACK_COLUMNS =
   "id, created_at, submission, viewer_email, link_id, resource_type, resource_id";
 
+// The computed field public.feedback_data_room_id(feedback): the room a row
+// belongs to, also after its link was deleted. The generated types list it
+// only as a function, so the filter takes its name as a plain string.
+const FEEDBACK_ROOM_FIELD: string = "feedback_data_room_id";
+
 // Newest first; the id breaks ties between rows saved at the same moment.
 const keysetFilter = (after: FeedbackCursor): string =>
   `created_at.lt."${after.createdAt}",and(created_at.eq."${after.createdAt}",id.lt.${after.id})`;
@@ -207,7 +212,7 @@ const fetchFeedbackPage = async (
 ): Promise<FeedbackRow[]> => {
   // A document lists all of its feedback, whichever link it came through. A
   // room lists the feedback that came through its links (on its files or on
-  // the room itself).
+  // the room itself), also after the link was deleted ("Deleted link").
   const base =
     resource.kind === "document"
       ? supabase
@@ -217,8 +222,8 @@ const fetchFeedbackPage = async (
           .eq("resource_id", resource.id)
       : supabase
           .from("feedback")
-          .select(`${FEEDBACK_COLUMNS}, links!inner(name, data_room_id)`)
-          .eq("links.data_room_id", resource.id);
+          .select(`${FEEDBACK_COLUMNS}, links(name)`)
+          .eq(FEEDBACK_ROOM_FIELD, resource.id);
   const ordered = base
     .order("created_at", { ascending: false })
     .order("id", { ascending: false });

@@ -5269,6 +5269,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      feedback_data_room_id: {
+        Args: { f: Database["public"]["Tables"]["feedback"]["Row"] }
+        Returns: string
+      }
       finalize_lifecycle_email_job: {
         Args: { p_job_id: string; p_reason?: string; p_status: string }
         Returns: undefined

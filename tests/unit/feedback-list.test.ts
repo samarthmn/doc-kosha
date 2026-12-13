@@ -239,6 +239,25 @@ test("the next page starts after the cursor; a forged cursor is refused", async 
   }
 });
 
+// Review round 1 (F5): a room's feedback is matched by the room it belongs
+// to (public.feedback_data_room_id), not by an inner join on its links, so
+// feedback whose link was deleted (link_id set to null) stays listed.
+const assertRoomFeedbackQuery = (queries: QueryLog[]) => {
+  const feedbackQueries = queries.filter((query) => query.table === "feedback");
+  assert.ok(feedbackQueries.length > 0);
+  for (const feedbackQuery of feedbackQueries) {
+    assert.deepEqual(
+      feedbackQuery.filters.filter(([op]) => op === "eq"),
+      [["eq", "feedback_data_room_id", ROOM_ID]],
+    );
+    const select = String(
+      feedbackQuery.filters.find(([op]) => op === "select")?.[1],
+    );
+    assert.match(select, /, links\(name\)$/);
+    assert.doesNotMatch(select, /!inner/);
+  }
+};
+
 test("a room lists feedback from its links, naming each file", async () => {
   const { handleFeedbackListRequest } = await list;
   const { deps, queries } = sessionClient({
@@ -251,6 +270,7 @@ test("a room lists feedback from its links, naming each file", async () => {
           resource_id: ROOM_ID,
           links: { name: "Room link" },
         }),
+        row(3, { resource_id: ROOM_FILE_ID, link_id: null, links: null }),
       ],
     ],
     roomFiles: [{ id: ROOM_FILE_ID, title: "Cap table.xlsx" }],
@@ -269,19 +289,51 @@ test("a room lists feedback from its links, naming each file", async () => {
     [
       ["Room link", "Cap table.xlsx"],
       ["Room link", null],
+      ["Deleted link", "Cap table.xlsx"],
     ],
   );
-  const feedbackQuery = queries.find((query) => query.table === "feedback");
-  assert.ok(
-    feedbackQuery?.filters.some(
-      ([op, column, value]) =>
-        op === "eq" && column === "links.data_room_id" && value === ROOM_ID,
-    ),
+  assertRoomFeedbackQuery(queries);
+});
+
+test("a room's export keeps feedback whose link was deleted", async () => {
+  const { handleFeedbackExportRequest } = await list;
+  const { deps, queries } = sessionClient({
+    owner: true,
+    room: { id: ROOM_ID, workspace_id: WORKSPACE_ID, name: "Series A Room" },
+    feedbackPages: [
+      [
+        row(1, { resource_id: ROOM_FILE_ID, links: { name: "Room link" } }),
+        row(2, { resource_id: ROOM_FILE_ID, link_id: null, links: null }),
+        row(3, {
+          resource_type: "data_room",
+          resource_id: ROOM_ID,
+          link_id: null,
+          links: null,
+        }),
+      ],
+    ],
+    roomFiles: [{ id: ROOM_FILE_ID, title: "Cap table.xlsx" }],
+  });
+
+  const response = await handleFeedbackExportRequest(
+    new Request(exportUrl({ resourceType: "data_room", resourceId: ROOM_ID })),
+    deps,
   );
-  assert.match(
-    String(feedbackQuery?.filters.find(([op]) => op === "select")?.[1]),
-    /links!inner\(/,
+  assert.equal(response.status, 200);
+  const csv = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    Buffer.from(await response.arrayBuffer()),
   );
+  assert.equal(
+    csv,
+    [
+      '\uFEFF"created_at","sender_email","link_name","file_name","message"',
+      '"2026-12-13T10:58:00.123456+00:00","","Room link","Cap table.xlsx","Feedback 1"',
+      '"2026-12-13T10:57:00.123456+00:00","","Deleted link","Cap table.xlsx","Feedback 2"',
+      '"2026-12-13T10:56:00.123456+00:00","","Deleted link","","Feedback 3"',
+      "",
+    ].join("\n"),
+  );
+  assertRoomFeedbackQuery(queries);
 });
 
 test("the list needs a signed-in member who can see the resource", async () => {
