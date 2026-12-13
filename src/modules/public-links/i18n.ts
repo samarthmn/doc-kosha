@@ -1378,7 +1378,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
     },
     header: {
       sharedViaDocKosha: "Partagé via DocKosha",
-      feedback: "Retour",
+      feedback: "Avis",
       giveFeedback: "Donner un retour",
       feedbackPlaceholder: "Partagez votre avis...",
       submitFeedback: "Envoyer le retour",
@@ -1598,7 +1598,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
         "Le modèle d’accord de confidentialité est indisponible. Veuillez contacter l’expéditeur.",
       agreementPreview: "Aperçu de l’accord",
       reviewBeforeSigning: "Relire avant de signer",
-      drawSignature: "Signer",
+      drawSignature: "Dessiner la signature",
       typeSignature: "Saisir la signature",
       selected: "Sélectionné",
       drawSignatureHelp:
@@ -2492,7 +2492,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       loadingThread: "Thread wird geladen...",
       unableToLoadThread: "Thread konnte nicht geladen werden",
       closeComments: "Kommentare schließen",
-      resolve: "Lösen",
+      resolve: "Als gelöst markieren",
       reopen: "Erneut öffnen",
       resolved: "Gelöst",
       viewThread: "Thread anzeigen",
