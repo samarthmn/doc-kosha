@@ -213,7 +213,8 @@ test("the events route records visits only inside handleEvent, after the bot fil
     1,
     "visits are recorded in one place only",
   );
-  assert.match(handler, /viewerKeyHash: hashViewerKey\(viewerKey\)/);
+  // Review round 1 (G1, F3): the visit's viewer key is scoped to the link.
+  assert.match(handler, /viewerKeyHash: hashViewerKey\(visitViewerKey\)/);
 
   // The bot filter answers before handleEvent runs (Phase 13's contract), so
   // a bot or a headless browser without the local allowance never reaches

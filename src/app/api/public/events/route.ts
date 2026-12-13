@@ -43,6 +43,7 @@ import {
 } from "@/lib/publicLinkEmailPolicy";
 import { isLinkAlcActive } from "@/server/linkAlc";
 import {
+  getOrCreateVisitViewerId,
   hashViewerKey,
   recordVisitActivity,
 } from "@/modules/view-alerts/server/visits";
@@ -581,12 +582,19 @@ async function handleEvent(
   // The visit behind this event (link + session). The server emails its view
   // alert once the visit goes quiet; a failure here never fails the event.
   try {
+    // The visit's viewer, used only for the one-alert-per-viewer-per-hour
+    // limit: the verified email when the link collects it, otherwise an id
+    // scoped to the link, so a room's page and its files share it. The
+    // analytics viewer ids above stay as they are.
+    const visitViewerKey =
+      normalizedEmail ||
+      (await getOrCreateVisitViewerId({ linkId: payload.linkId, sessionId }));
     await recordVisitActivity({
       workspaceId: payload.workspaceId,
       linkId: payload.linkId,
       resourceType: payload.linkResourceType,
       sessionId,
-      viewerKeyHash: hashViewerKey(viewerKey),
+      viewerKeyHash: hashViewerKey(visitViewerKey),
       viewerEmail: normalizedEmail,
       // Only document events were checked against the link; a room event's
       // documentId is the browser's word, so it never names a file opened.
