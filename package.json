@@ -17,6 +17,7 @@
     "dev:backend:watch": "concurrently -n logs,stripe -c gray,yellow \"pnpm dev:backend:logs\" \"pnpm stripe:webhook\"",
     "dev:backend:reset": "sh scripts/reset-local-stack.sh",
     "dev:backend:down": "concurrently -n supabase,r2 -c blue,cyan \"pnpm supabase:down\" \"pnpm r2:down\"",
+    "seed:local": "tsx scripts/seed-local.ts",
     "dev:staging": "node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs && env-cmd -f .env.staging next dev",
     "dev:staging:turbopack": "node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs && env-cmd -f .env.staging next dev --turbopack",
     "dev:production": "node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs && env-cmd -f .env.production next dev",
@@ -126,6 +127,7 @@
     "zustand": "^5.0.8"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "^9.39.2",
     "@next/env": "16.3.0",
     "@next/eslint-plugin-next": "16.3.0",

@@ -25,6 +25,33 @@ pnpm install
 pnpm dev:backend:up
 ```
 
+## Local seed
+
+`pnpm seed:local` fills the local stack with a fixed set of people and
+workspaces for trying the app by hand:
+
+- the workspaces Seed Free, Seed Essential, Seed Plus and Seed Max, on the
+  plans `free`, `essential`, `plus` and `max`, written straight to
+  `workspace_subscriptions` as the test helpers do (no Stripe);
+- their owner `owner@seed.test`, and the teammate `teammate@seed.test`, a
+  member of the three paid workspaces (a Free workspace holds its owner only);
+- the outside viewers `ana@alpha.test`, `ben@alpha.test` and `cleo@beta.test`,
+  who belong to no workspace.
+
+Every row has a fixed id, so a second run creates nothing. Each run prints how
+many users, workspaces, subscriptions and members it created, updated and left
+unchanged; a seeded name, plan or access level changed by hand is put back.
+Sign in as the owner or the teammate at `http://localhost:3000/auth/sign-in`;
+the code arrives in Mailpit. The app opens a person's first workspace: Seed
+Free for the owner, Seed Essential for the teammate.
+
+The seed reads its target from `NEXT_PUBLIC_SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` when they are set in the shell, and otherwise from
+`supabase status`; it loads no `.env*` file. It refuses a Supabase whose host
+is not `localhost` or `127.0.0.1` unless `DOCKOSHA_SEED_ALLOW_REMOTE=1` is set,
+which only the owner does. It writes database rows only, no files, and
+`pnpm dev:backend:reset` removes them with everything else.
+
 ## Commands
 
 ```bash
@@ -180,6 +207,31 @@ external conversion services, or real credentials. The private sample suite is
 the sole exception to the default suite's fixture rule and requires authorized
 private provider access. Generated fixtures and screenshots belong under the
 repository `tmp/` directory and must be removed after the run.
+
+### Projects, the core flow and accessibility
+
+Playwright has three projects. `chromium` (Desktop Chrome) runs every test.
+`phone` (Pixel 7, also Chromium) and `webkit` (Desktop Safari) run only the
+tests tagged `@promise-flow`, in `tests/e2e/promise-core-flow.spec.ts`: for a
+document link and a room link, an outside viewer passes the email gate by
+keyboard alone and reads, the owner sees the view and its reading time in
+analytics, and the view alert reaches Mailpit. The viewers are the seed's
+outside viewers, but the test makes its own workspace and does not need the
+seed. `@promise-flow` is not `@core`, so `pnpm e2e:core` stays on desktop
+Chrome, while `pnpm e2e` runs all three projects. To run only the core flow,
+use `pnpm exec playwright test --grep @promise-flow`, adding
+`--project webkit` for one project.
+
+The core flow checks the gate and the viewer with axe, through the dev
+dependency `@axe-core/playwright` (MPL-2.0, used only by tests), with the
+WCAG 2.1 A and AA rules. `expectNoA11yViolations(page, label)` in
+`tests/e2e/helpers/a11y.ts` runs the check and fails with each rule id and
+the element it found.
+
+WebKit needs its browser and its system libraries:
+`pnpm exec playwright install --with-deps webkit` (the system packages need
+`sudo`). Without the libraries WebKit does not start, and the `webkit` project
+fails while the other two still run.
 
 ## Database tests
 

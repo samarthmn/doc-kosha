@@ -149,10 +149,23 @@ export default defineConfig({
     actionTimeout: 30_000,
     navigationTimeout: 45_000,
   },
+  // Desktop Chrome runs every test. The phone and WebKit run only the
+  // core-flow tests, tagged @promise-flow (not @core, which `pnpm e2e:core`
+  // selects on desktop Chrome).
   projects: [
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "phone",
+      use: { ...devices["Pixel 7"] },
+      grep: /@promise-flow/,
+    },
+    {
+      name: "webkit",
+      use: { ...devices["Desktop Safari"] },
+      grep: /@promise-flow/,
     },
   ],
   webServer: webServers,
