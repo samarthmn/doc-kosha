@@ -190,8 +190,11 @@ SMTP, and HTTPS. This is an operator guide, not a one-command production install
    a persistent local processor starts only in the local application environment.
    Schedule authenticated calls to `/api/internal/lifecycle/process` with
    `Authorization: Bearer <LIFECYCLE_PROCESSOR_SECRET>` using your own scheduler
-   before relying on lifecycle email. Set a dedicated server-only processor
-   secret; do not expose it in browser configuration.
+   before relying on lifecycle email. View alerts (a link's Email notifications)
+   and feedback emails also go out only through this queue, so an install that
+   does not schedule these calls sends no view alerts and no feedback emails.
+   Set a dedicated server-only processor secret; do not expose it in browser
+   configuration.
 
 ## Upgrades, backups, and troubleshooting
 

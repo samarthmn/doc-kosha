@@ -47,6 +47,7 @@ Honest limits:
 - The workspace needs an active entitlement when the email is due; without one it is not sent. Turning the switch off before then stops it too.
 - Bots, link previews and headless browsers are not visits and send nothing.
 - A failed send is retried. Sending never blocks the viewer.
+- Self-hosting note: view emails go out only through the lifecycle queue, so a self-hosted install must call `/api/internal/lifecycle/process` on a schedule or it sends none. See the [self-hosting guide](/docs/self-hosting/self-hosting).
 
 ## Feedback emails
 
@@ -66,6 +67,7 @@ Honest limits:
 - At most 5 feedback emails per link in any hour. Messages past the limit still show in the feedback list.
 - The workspace needs an active entitlement when the email is due; without one it is not sent. Turning **Allow feedback** off before then stops it too.
 - A failed send is retried. Sending never blocks the viewer.
+- Self-hosting note: feedback emails also go out only through the lifecycle queue, so without the scheduled call to `/api/internal/lifecycle/process` none are sent; the messages still show in the feedback list.
 
 ## Comment emails
 
