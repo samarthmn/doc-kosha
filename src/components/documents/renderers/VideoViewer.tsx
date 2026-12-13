@@ -15,6 +15,7 @@ import {
   mediaSectionDurationMs,
 } from "@/lib/analytics/reportedDuration";
 import UnsupportedWithDownload from "@/components/documents/renderers/UnsupportedWithDownload";
+import type { PreviewFallback } from "@/lib/previewFailure";
 import {
   usePublicLanguage,
   usePublicMessages,
@@ -45,8 +46,19 @@ interface VideoViewerProps {
   allowDownload?: boolean;
   /** A watermark link: the video plays only under its on-screen mark. */
   watermark?: OnScreenWatermarkTarget | null;
+  /** Public links: V1 or V2 when the video can't play (DK-17). */
+  previewFallback?: PreviewFallback | null;
 }
 const INLINE_PLAYABLE_VIDEO_EXTS = new Set(["mp4", "webm"]);
+
+const browserCanPlayInline = (ext: string): boolean => {
+  if (!INLINE_PLAYABLE_VIDEO_EXTS.has(ext)) return false;
+  if (typeof document === "undefined") return false;
+  const mime = ext === "mp4" ? "video/mp4" : ext === "webm" ? "video/webm" : "";
+  return mime
+    ? document.createElement("video").canPlayType(mime) !== ""
+    : false;
+};
 
 type VideoPlayerInstance = ReturnType<typeof videojs>;
 type VideoPlayerOptions = Parameters<typeof videojs>[1];
@@ -59,6 +71,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   tracking,
   allowDownload = true,
   watermark = null,
+  previewFallback = null,
 }) => {
   const { player: playerMessages, viewer: viewerMessages } =
     usePublicMessages();
@@ -79,7 +92,11 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerRef = useRef<VideoPlayerInstance | null>(null);
   const normalizedExt = ext.toLowerCase();
-  const [canInlinePlay, setCanInlinePlay] = useState(false);
+  // Checked on the first render (this player only mounts in the browser), so
+  // a playable video never flashes the fallback first.
+  const [canInlinePlay, setCanInlinePlay] = useState(() =>
+    browserCanPlayInline(normalizedExt),
+  );
   const inlineSupportedFormat = INLINE_PLAYABLE_VIDEO_EXTS.has(normalizedExt);
   // Formats that cannot play here keep their download fallback (no mark is
   // needed for a file that is not shown).
@@ -96,23 +113,8 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const [player, setPlayer] = useState<VideoPlayerInstance | null>(null);
 
   useEffect(() => {
-    if (!inlineSupportedFormat) {
-      setCanInlinePlay(false);
-      return;
-    }
-    if (typeof document === "undefined") {
-      setCanInlinePlay(false);
-      return;
-    }
-    const video = document.createElement("video");
-    const mime =
-      normalizedExt === "mp4"
-        ? "video/mp4"
-        : normalizedExt === "webm"
-          ? "video/webm"
-          : "";
-    setCanInlinePlay(mime ? video.canPlayType(mime) !== "" : false);
-  }, [inlineSupportedFormat, normalizedExt]);
+    setCanInlinePlay(browserCanPlayInline(normalizedExt));
+  }, [normalizedExt]);
 
   const displayName = fileName || viewerMessages.resources.video.label;
   const canPlay = useMemo(
@@ -352,6 +354,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         className={className}
         tracking={tracking}
         allowDownload={allowDownload}
+        previewFallback={previewFallback}
       />
     );
   }
@@ -376,6 +379,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         className={className}
         tracking={tracking}
         allowDownload={allowDownload}
+        previewFallback={previewFallback}
       />
     );
   }

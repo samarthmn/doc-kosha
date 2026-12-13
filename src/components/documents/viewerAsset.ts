@@ -22,6 +22,8 @@ type ViewerAssetVariant = "original" | "converted" | "unavailable";
 type ConvertedAssetFailureRecovery = "repair" | "refresh" | "none";
 
 export type PublicFileFailure = {
+  /** The pdf.js error name, such as `InvalidPDFException`. */
+  name?: string;
   status?: number;
   code?: string;
   retryable?: boolean;

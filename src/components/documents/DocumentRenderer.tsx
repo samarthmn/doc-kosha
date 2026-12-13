@@ -10,6 +10,7 @@ import { useRenderController } from "@/components/documents/RenderControllerCont
 import type { PublicViewerTrackingHandlers } from "@/hooks/usePublicViewerTracking";
 import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 import type { OnScreenWatermarkTarget } from "@/components/documents/watermark/useWatermarkGate";
+import type { PreviewFallback } from "@/lib/previewFailure";
 import {
   isAudioExtension,
   isImageExtension,
@@ -57,6 +58,11 @@ interface DocumentRendererProps {
   tracking?: PublicViewerTrackingHandlers;
   /** Set on public watermark links: images and video show the mark on screen. */
   watermark?: OnScreenWatermarkTarget | null;
+  /**
+   * Public links (DK-17): every fallback shows V1 or V2 from
+   * `previewFallbackFor`. Unset in the owner's viewer.
+   */
+  previewFallback?: PreviewFallback | null;
 }
 
 const scaleFromZoom = (zoom: number) => Math.max(0.25, Math.min(zoom / 100, 3));
@@ -69,6 +75,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
   allowDownload = true,
   tracking,
   watermark = null,
+  previewFallback = null,
 }) => {
   const { viewer: viewerMessages, player: playerMessages } =
     usePublicMessages();
@@ -98,6 +105,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
         message={viewerMessages.previewBeingPrepared}
         className={className}
         allowDownload={allowDownload}
+        previewFallback={previewFallback}
         tracking={tracking}
       />
     );
@@ -124,6 +132,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
             message={playerMessages.videoPlayerFailed}
             className={className}
             allowDownload={allowDownload}
+            previewFallback={previewFallback}
             tracking={tracking}
           />
         }
@@ -136,6 +145,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
           tracking={tracking}
           allowDownload={allowDownload}
           watermark={watermark}
+          previewFallback={previewFallback}
         />
       </MediaRendererBoundary>
     );
@@ -149,6 +159,8 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
         fileName={fileName}
         className={className}
         tracking={tracking}
+        allowDownload={allowDownload}
+        previewFallback={previewFallback}
       />
     );
   }
@@ -159,6 +171,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
       message={viewerMessages.previewNotSupported(ext)}
       className={className}
       allowDownload={allowDownload}
+      previewFallback={previewFallback}
       tracking={tracking}
     />
   );

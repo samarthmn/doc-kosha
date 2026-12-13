@@ -33,7 +33,7 @@ const DataRoomDocumentViewerLayout: React.FC<
   const { data: doc, error: docError } = await supabase
     .from("documents")
     .select(
-      "id,title,file_type,size_bytes,num_pages,storage_path,converted_storage_path,conversion_status,workspace_id,data_room_id",
+      "id,title,file_type,size_bytes,num_pages,storage_path,converted_storage_path,conversion_status,conversion_fallback_reason,workspace_id,data_room_id",
     )
     .eq("id", p.documentId)
     .eq("data_room_id", p.dataRoomId)
@@ -60,6 +60,7 @@ const DataRoomDocumentViewerLayout: React.FC<
     storage_path: doc.storage_path || "",
     converted_storage_path: doc.converted_storage_path,
     conversion_status: doc.conversion_status,
+    conversion_fallback_reason: doc.conversion_fallback_reason,
     workspace_id: doc.workspace_id,
     data_room_id: doc.data_room_id,
   };

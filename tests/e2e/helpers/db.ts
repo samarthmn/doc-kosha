@@ -610,6 +610,32 @@ export const setDocumentConversionState = async (args: {
   }
 };
 
+/**
+ * Marks a document's preview as failed with the engine error code the
+ * processing runner would store, without running the engine.
+ */
+export const setDocumentConversionFailure = async (args: {
+  documentId: string;
+  workspaceId: string;
+  failureCode: string;
+}): Promise<void> => {
+  const { data, error } = await getServiceClient()
+    .from("documents")
+    .update({
+      conversion_status: "failed",
+      conversion_claim_id: null,
+      conversion_fallback_reason: args.failureCode,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", args.documentId)
+    .eq("workspace_id", args.workspaceId)
+    .select("id")
+    .maybeSingle();
+  if (error || !data) {
+    throw new Error(`Failed to mark the preview failed: ${error?.message}`);
+  }
+};
+
 export const waitForPreviousVersion = async (documentId: string) => {
   const deadline = Date.now() + 60_000;
   const svc = getServiceClient();

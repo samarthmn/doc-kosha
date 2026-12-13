@@ -109,6 +109,11 @@ import {
   type SortDirection,
 } from "@/hooks/useDocumentsTableRows";
 import { usePlanLimits } from "@/hooks/usePlanLimits";
+import { PreviewFailedMark } from "@/components/documents/ConversionFailureNotice";
+import {
+  describeFailedPreview,
+  type ConversionFailureDescription,
+} from "@/lib/conversionFailure";
 import { useRecentlyAddedRows } from "@/hooks/useRecentlyAddedRows";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -493,7 +498,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
     }
   }, [resolvedWorkspaceId, globalWorkspaceId, setGlobalWorkspaceId]);
 
-  const { plan, limits, usage, refetchUsage } =
+  const { plan, planId, limits, usage, refetchUsage } =
     usePlanLimits(resolvedWorkspaceId);
   const maxStorageBytes = limits.maxStorageBytes;
   const storageUsedBytes = usage?.storageUsedBytes ?? 0;
@@ -1362,6 +1367,22 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
       return r.title.toLowerCase().includes(q);
     });
   }, [rows, searchQuery]);
+  // O7 (DK-17): each failed preview's mark, reason and next step.
+  const workspaceIsFree = planId === "free";
+  const previewFailureByDocId = useMemo(() => {
+    const failures = new Map<string, ConversionFailureDescription>();
+    for (const row of rows) {
+      if (row.kind !== "doc") continue;
+      const failure = describeFailedPreview({
+        conversionStatus: row.conversionStatus,
+        code: row.conversionFailureCode,
+        fileExtension: row.fileType,
+        workspaceIsFree,
+      });
+      if (failure) failures.set(row.id, failure);
+    }
+    return failures;
+  }, [rows, workspaceIsFree]);
   const totalCount = filteredRows.length;
   const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
   const currentPage = Math.min(Math.max(1, pageIndex), pageCount);
@@ -2542,6 +2563,11 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                     role="button"
                                     tabIndex={0}
                                     aria-label={`Open ${row.title || "document"}`}
+                                    aria-describedby={
+                                      previewFailureByDocId.has(row.id)
+                                        ? `d_mobile_preview_failed_${row.id}`
+                                        : undefined
+                                    }
                                     draggable={canEditWorkspace}
                                     onClick={() =>
                                       handleDocumentAction(
@@ -2603,6 +2629,16 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                               {formatFileSize(row.sizeBytes)}
                                             </span>
                                           </div>
+                                          {(() => {
+                                            const failure =
+                                              previewFailureByDocId.get(row.id);
+                                            return failure ? (
+                                              <PreviewFailedMark
+                                                id={`d_mobile_preview_failed_${row.id}`}
+                                                failure={failure}
+                                              />
+                                            ) : null;
+                                          })()}
                                         </div>
                                       </div>
                                       {(() => {
@@ -3190,6 +3226,11 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                         role="button"
                                         tabIndex={0}
                                         aria-label={`Open ${row.title || "document"}`}
+                                        aria-describedby={
+                                          previewFailureByDocId.has(row.id)
+                                            ? `d_preview_failed_${row.id}`
+                                            : undefined
+                                        }
                                         draggable={canEditWorkspace}
                                         onClick={() =>
                                           handleDocumentAction(
@@ -3241,22 +3282,37 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                               className="h-4 w-4 text-muted-foreground"
                                               aria-hidden
                                             />
-                                            <button
-                                              type="button"
-                                              className="min-w-0 text-left text-sm font-medium wrap-break-word whitespace-normal text-foreground hover:transform-none hover:text-foreground"
-                                              title={
-                                                row.title || "Untitled document"
-                                              }
-                                              onClick={(event) => {
-                                                stopRowClick(event);
-                                                handleDocumentAction(
-                                                  row.id,
-                                                  row.resourcePath,
-                                                );
-                                              }}
-                                            >
-                                              {row.title}
-                                            </button>
+                                            <div className="min-w-0">
+                                              <button
+                                                type="button"
+                                                className="min-w-0 text-left text-sm font-medium wrap-break-word whitespace-normal text-foreground hover:transform-none hover:text-foreground"
+                                                title={
+                                                  row.title ||
+                                                  "Untitled document"
+                                                }
+                                                onClick={(event) => {
+                                                  stopRowClick(event);
+                                                  handleDocumentAction(
+                                                    row.id,
+                                                    row.resourcePath,
+                                                  );
+                                                }}
+                                              >
+                                                {row.title}
+                                              </button>
+                                              {(() => {
+                                                const failure =
+                                                  previewFailureByDocId.get(
+                                                    row.id,
+                                                  );
+                                                return failure ? (
+                                                  <PreviewFailedMark
+                                                    id={`d_preview_failed_${row.id}`}
+                                                    failure={failure}
+                                                  />
+                                                ) : null;
+                                              })()}
+                                            </div>
                                             {pendingOps.has(`doc:${row.id}`) ? (
                                               <SpinnerGap
                                                 className="size-3.5 animate-spin text-muted-foreground"
