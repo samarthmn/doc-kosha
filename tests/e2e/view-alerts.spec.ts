@@ -10,6 +10,7 @@ import {
   type Response,
 } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
+import { DATA_ROOM_STORAGE_BUCKET_NAME } from "../../src/lib/constants";
 import { seedDeniedAnalyticsConsentCookie } from "./helpers/cookies";
 import {
   findRawIpViolations,
@@ -37,6 +38,7 @@ import {
 } from "./helpers/mailpit";
 import { provisionCoreWorkspace } from "./helpers/provision";
 import { uniqueName } from "./helpers/random";
+import { putTestObject } from "./helpers/storage";
 
 // DK-11: the server sends view alerts. Playwright's app server runs with
 // VIEW_ALERT_QUIET_MS=3000, so a visit is over 3 s after its last event. A
@@ -173,15 +175,24 @@ test.describe("View alerts sent by the server @core", () => {
     });
     roomId = room.id;
     roomName = room.name;
-    // Room files that reuse the uploaded PDF's stored bytes.
+    // Room files are read from the data-room bucket, so each one gets its own
+    // copy of the alert PDF there.
     roomFiles = [];
     for (const title of ROOM_FILE_TITLES) {
+      const roomStoragePath = `${workspaceId}/view-alerts/${randomUUID()}-${title}`;
+      await putTestObject(
+        {
+          logicalBucket: DATA_ROOM_STORAGE_BUCKET_NAME,
+          path: roomStoragePath,
+        },
+        await createAlertPdf(),
+      );
       roomFiles.push(
         await insertDocumentFixture({
           workspaceId,
           createdBy: alertDocument.created_by,
           title,
-          storagePath: alertDocument.storage_path,
+          storagePath: roomStoragePath,
           dataRoomId: roomId,
         }),
       );
