@@ -12,15 +12,20 @@ type WorkspacePublicSettingsRow = Tables<"workspace_public_settings">;
 
 const getWorkspacePublicSettingsRow = async (
   workspaceId: string,
+  options: { live?: boolean } = {},
 ): Promise<WorkspacePublicSettingsRow | null> => {
   const admin = createSupabaseServiceClient();
-  const { data, error } = await admin
+  const query = admin
     .from("workspace_public_settings")
     .select(
       "workspace_id,default_public_language,updated_by,created_at,updated_at",
     )
-    .eq("workspace_id", workspaceId)
-    .maybeSingle();
+    .eq("workspace_id", workspaceId);
+  // Next replays an identical GET fetch within one request unless the request
+  // carries a signal, so a re-read in the same request needs its own signal.
+  const { data, error } = await (
+    options.live ? query.abortSignal(new AbortController().signal) : query
+  ).maybeSingle();
 
   if (error && error.code !== "PGRST116") {
     throw new Error(error.message);
@@ -50,7 +55,9 @@ export const ensureWorkspacePublicSettings = async (
     .single();
 
   if (error?.code === "23505") {
-    const collided = await getWorkspacePublicSettingsRow(workspaceId);
+    const collided = await getWorkspacePublicSettingsRow(workspaceId, {
+      live: true,
+    });
     if (collided) return collided;
   }
 
@@ -63,11 +70,14 @@ export const ensureWorkspacePublicSettings = async (
   return data as WorkspacePublicSettingsRow;
 };
 
+// Read only: a workspace without a settings row uses the default language,
+// which is what a new row would hold. Public views never write the row, so a
+// page and its metadata can look it up at the same time.
 const getWorkspaceDefaultPublicLanguage = async (
   workspaceId: string,
 ): Promise<PublicLanguage> => {
-  const settings = await ensureWorkspacePublicSettings(workspaceId);
-  return normalizePublicLanguage(settings.default_public_language);
+  const settings = await getWorkspacePublicSettingsRow(workspaceId);
+  return normalizePublicLanguage(settings?.default_public_language);
 };
 
 export const updateWorkspaceDefaultPublicLanguage = async (params: {
