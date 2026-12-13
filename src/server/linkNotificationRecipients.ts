@@ -2,13 +2,13 @@
 export type LinkNotificationRecipientRole =
   "link_creator" | "workspace_creator" | "link_and_workspace_creator";
 
-export type LinkNotificationRecipient = {
+type LinkNotificationRecipient = {
   userId: string;
   email: string;
   role: LinkNotificationRecipientRole;
 };
 
-export type LinkNotificationRecipientLookups = {
+type LinkNotificationRecipientLookups = {
   isWorkspaceMember: (workspaceId: string, userId: string) => Promise<boolean>;
   loadUserEmail: (userId: string) => Promise<string | null>;
 };

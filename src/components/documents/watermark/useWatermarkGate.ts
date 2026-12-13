@@ -46,7 +46,7 @@ export type WatermarkGateRuntime = {
   clearTimeout: (handle: unknown) => void;
 };
 
-export type WatermarkGate = {
+type WatermarkGate = {
   state: WatermarkGateState;
   lines: string[];
   /** The overlay reports here whether the mark is on screen. */
@@ -78,7 +78,7 @@ export const initialWatermarkGate = (
 });
 
 /** The lines of an `{ apply: true, lines }` answer, or null for any other answer. */
-export const watermarkLinesFromAnswer = (body: unknown): string[] | null => {
+const watermarkLinesFromAnswer = (body: unknown): string[] | null => {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const { apply, lines } = body as { apply?: unknown; lines?: unknown };
   if (apply !== true || !Array.isArray(lines)) return null;

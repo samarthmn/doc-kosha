@@ -22,7 +22,7 @@ type FeedbackReceivedEmailBase = {
   workspaceName: string;
 };
 
-export type FeedbackReceivedEmailProps =
+type FeedbackReceivedEmailProps =
   | (FeedbackReceivedEmailBase & {
       resourceType: "document";
       documentTitle: string;

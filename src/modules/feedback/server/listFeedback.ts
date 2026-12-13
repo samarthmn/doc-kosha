@@ -8,16 +8,16 @@ import { readFeedbackMessage } from "../feedbackMessage";
 import type { FeedbackListItem, FeedbackListPage } from "../types";
 
 /** Feedback cards per page in analytics. */
-export const FEEDBACK_PAGE_SIZE = 25;
+const FEEDBACK_PAGE_SIZE = 25;
 /** The export refuses (413) rather than cut a file short past these. */
 export const FEEDBACK_EXPORT_MAX_ROWS = 5_000;
-export const FEEDBACK_EXPORT_MAX_BYTES = 4 * 1024 * 1024;
+const FEEDBACK_EXPORT_MAX_BYTES = 4 * 1024 * 1024;
 // The database returns at most 1,000 rows per request.
 const EXPORT_PAGE_SIZE = 1_000;
 // Room file titles are looked up this many ids at a time.
 const FILE_LOOKUP_CHUNK = 100;
 
-export type FeedbackRequestDeps = {
+type FeedbackRequestDeps = {
   createSupabaseServerClient: () => Promise<SupabaseClient<Database>>;
 };
 

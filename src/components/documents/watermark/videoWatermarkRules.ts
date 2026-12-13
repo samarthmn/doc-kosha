@@ -12,7 +12,7 @@ type EventSource = Pick<
   "addEventListener" | "removeEventListener"
 >;
 
-export type FullscreenDocumentLike = EventSource & {
+type FullscreenDocumentLike = EventSource & {
   readonly fullscreenEnabled?: boolean;
   readonly webkitFullscreenEnabled?: boolean;
   readonly fullscreenElement?: unknown;
@@ -23,7 +23,7 @@ export type FullscreenDocumentLike = EventSource & {
   exitPictureInPicture?: () => Promise<void> | void;
 };
 
-export type GuardedVideoLike = EventSource & {
+type GuardedVideoLike = EventSource & {
   pause: () => void;
   readonly webkitDisplayingFullscreen?: boolean;
   readonly webkitPresentationMode?: string;

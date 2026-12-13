@@ -10,7 +10,7 @@ import { styles } from "../styles";
 import type { EmailContent } from "../types";
 
 /** Why this person gets the alert; the email says so in words. */
-export type ViewAlertRecipientRole =
+type ViewAlertRecipientRole =
   "link_creator" | "workspace_creator" | "link_and_workspace_creator";
 
 type ViewAlertEmailBase = {

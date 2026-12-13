@@ -9,7 +9,7 @@ import {
   FEEDBACK_VIEWER_HOUR_LIMIT,
 } from "../feedbackPolicy";
 
-export type SubmitPublicFeedbackInput = {
+type SubmitPublicFeedbackInput = {
   workspaceId: string;
   linkId: string;
   resourceType: Database["public"]["Enums"]["resource_type"];

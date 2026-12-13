@@ -14,7 +14,7 @@ export const TRANSLATED_LANGUAGES: readonly TranslatedLanguage[] = [
 /** One piece of text a visitor or a screen reader meets on the page. */
 export type CollectedText = { source: string; text: string };
 
-export type EnglishFinding = {
+type EnglishFinding = {
   /** Where the text was found, e.g. `<button aria-label>`. */
   source: string;
   /** The English dictionary value or list word that was found. */
@@ -28,7 +28,7 @@ export type EnglishFinding = {
  * "Video" in German) is not counted for that language, so the list only
  * catches text that did not come from the dictionary.
  */
-export const ENGLISH_WORDS: readonly string[] = [
+const ENGLISH_WORDS: readonly string[] = [
   // Words that make up English sentences.
   "the",
   "and",

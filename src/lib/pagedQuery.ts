@@ -29,9 +29,9 @@ export class IncompleteListError extends Error {
   }
 }
 
-export type ListPage<T> = { data: T[] | null; error: unknown };
+type ListPage<T> = { data: T[] | null; error: unknown };
 
-export type FetchAllRowsOptions = {
+type FetchAllRowsOptions = {
   pageSize?: number;
   maxRows?: number;
   signal?: AbortSignal;
@@ -102,7 +102,7 @@ export const fetchAllRows = async <T>(
 /** The code every route answers an incomplete list with. */
 export const LIST_INCOMPLETE_CODE = "LIST_INCOMPLETE" as const;
 
-export type IncompleteListFailure = {
+type IncompleteListFailure = {
   status: 500 | 503;
   body: { error: string; code: typeof LIST_INCOMPLETE_CODE };
 };
@@ -123,7 +123,7 @@ export const incompleteListFailure = (
   };
 };
 
-export type WholeListsResult<T> =
+type WholeListsResult<T> =
   | { ok: true; lists: T }
   | {
       ok: false;

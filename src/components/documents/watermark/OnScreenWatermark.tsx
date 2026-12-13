@@ -20,7 +20,7 @@ import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext"
  */
 
 export const ON_SCREEN_WATERMARK_MAX_STAMPS = 240;
-export const ON_SCREEN_WATERMARK_ROTATION_DEG = -30;
+const ON_SCREEN_WATERMARK_ROTATION_DEG = -30;
 
 const MIN_FONT_SIZE_PX = 11;
 const MAX_FONT_SIZE_PX = 24;
@@ -29,9 +29,9 @@ const LINE_HEIGHT = 1.3;
 const CHARACTER_WIDTH_EM = 0.62;
 const MAX_MEASURED_CHARACTERS = 48;
 
-export type OnScreenWatermarkStamp = { key: string; x: number; y: number };
+type OnScreenWatermarkStamp = { key: string; x: number; y: number };
 
-export type OnScreenWatermarkLayout = {
+type OnScreenWatermarkLayout = {
   lines: string[];
   fontSizePx: number;
   lineHeightPx: number;
@@ -133,7 +133,7 @@ export type OnScreenWatermarkMeasurement = {
   stampCount: number;
 };
 
-export type OnScreenWatermarkJudgement = "waiting" | "not_drawn" | "drawn";
+type OnScreenWatermarkJudgement = "waiting" | "not_drawn" | "drawn";
 
 /**
  * `drawn` only when the overlay has a size, is visible and shows stamps.

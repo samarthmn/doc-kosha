@@ -12,7 +12,7 @@ type ByteSource = ArrayBuffer | Uint8Array;
  * (as today), images and video show it on screen over the file, and audio and
  * everything else have no mark. Pure, so the viewer can use it too.
  */
-export type FileWatermarkMode = "burned_in" | "on_screen" | "none";
+type FileWatermarkMode = "burned_in" | "on_screen" | "none";
 
 // The types the file and download routes burn the mark into: PDFs and every
 // format converted to PDF first (see `isWatermarkEligibleDocument`).

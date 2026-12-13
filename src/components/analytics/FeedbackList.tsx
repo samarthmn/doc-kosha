@@ -30,7 +30,7 @@ const formatReceived = (iso: string): string => {
   return Number.isNaN(date.getTime()) ? iso : receivedFormat.format(date);
 };
 
-export type FeedbackListViewProps = {
+type FeedbackListViewProps = {
   status: "loading" | "error" | "ready";
   items: FeedbackListItem[];
   /** The workspace owner exports; everyone else only reads. */
@@ -72,7 +72,7 @@ const FeedbackCard: React.FC<{ item: FeedbackListItem }> = ({ item }) => (
 );
 
 /** The feedback section of document and room analytics, without data loading. */
-export const FeedbackListView: React.FC<FeedbackListViewProps> = ({
+const FeedbackListView: React.FC<FeedbackListViewProps> = ({
   status,
   items,
   canExport,
@@ -207,7 +207,7 @@ const filenameFromDisposition = (header: string | null): string | null => {
   return name ? name : null;
 };
 
-export type FeedbackListProps = {
+type FeedbackListProps = {
   resourceType: FeedbackResourceType;
   resourceId: string;
   workspaceId: string;

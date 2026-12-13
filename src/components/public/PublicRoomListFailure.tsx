@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { SurfaceCard } from "@/components/ui/surface-card";
 import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 
-export type PublicRoomListFailureProps = {
+type PublicRoomListFailureProps = {
   onRetry: () => void;
 };
 

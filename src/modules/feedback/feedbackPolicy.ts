@@ -6,7 +6,7 @@ export const FEEDBACK_HOUR_MS = 60 * 60 * 1000;
 
 export const FEEDBACK_EMAIL_TEMPLATE = "feedback-received";
 
-export type FeedbackEmailDecision =
+type FeedbackEmailDecision =
   "send" | { skip: "feedback_off" | "link_hour_limit" };
 
 /**

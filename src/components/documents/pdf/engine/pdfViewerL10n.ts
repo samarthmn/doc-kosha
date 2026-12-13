@@ -2,8 +2,7 @@ import type { PublicMessages } from "@/modules/public-links/i18n";
 
 type PdfMessages = PublicMessages["viewer"]["pdf"];
 
-export type PdfL10nResult =
-  { text: string } | { attributes: Record<string, string> };
+type PdfL10nResult = { text: string } | { attributes: Record<string, string> };
 
 const toLabel = (value: unknown): string =>
   typeof value === "string" || typeof value === "number" ? String(value) : "";
@@ -46,7 +45,7 @@ export const resolvePdfL10nMessage = (
 };
 
 /** What the localizer reads each time it translates. */
-export type PdfL10nSource = () => { messages: PdfMessages; locale: string };
+type PdfL10nSource = () => { messages: PdfMessages; locale: string };
 
 /**
  * pdf.js's localization interface (`IL10n`), answered from the public
