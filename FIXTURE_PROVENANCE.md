@@ -56,6 +56,13 @@ and `tests/fixtures/document-processing-provider.mjs` is a source-code test
 double. Review of those helpers is distinct from clearance of pre-existing
 binary fixtures. Generated temporary files stay outside the public export.
 
+`tests/fixtures/sprint-2-engine/` holds five cleared Office files for the
+local-engine test (DK-47). They are copied byte for byte from doc-yantra's
+squad-made probe set (`tests/fixtures/office-probes/`, made by
+`tests/failure-list/make-probe-files.py`). Each file's kind, SHA-256, origin,
+generator and licence are recorded in that folder's `manifest.json`, and
+`tests/unit/public-fixtures.test.ts` checks them.
+
 The seven browser specs and ten engine unit files that directly reference these
 samples are omitted by the same public policy. Independent tests remain public.
 Preserve private originals and their assertions for internal review; do not
