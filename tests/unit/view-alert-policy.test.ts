@@ -255,9 +255,12 @@ test("the browser no longer asks for alerts: no view token, no client call, no r
   }
 });
 
-test("Playwright's app server shortens the quiet period to 3 s", () => {
+// Review round 2 (R26): 30 s, so a browser visit stays open while the viewer
+// reads; the viewer reports reading time every 10 s
+// (DWELL_REPORT_INTERVAL_MS), and nothing is sent in between.
+test("Playwright's app server shortens the quiet period to 30 s", () => {
   assert.match(
     readSource("playwright.config.ts"),
-    /VIEW_ALERT_QUIET_MS: "3000"/,
+    /VIEW_ALERT_QUIET_MS: "30000"/,
   );
 });

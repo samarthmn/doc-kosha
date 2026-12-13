@@ -20,7 +20,9 @@ import {
   insertDocumentFixture,
   insertLink,
   setLinkEmailNotify,
+  viewAlertJobKey,
   waitForDocumentByTitle,
+  waitForFinishedViewAlertJobs,
   type DocumentRow,
   type LinkRow,
 } from "./helpers/db";
@@ -41,12 +43,17 @@ import { uniqueName } from "./helpers/random";
 import { putTestObject } from "./helpers/storage";
 
 // DK-11: the server sends view alerts. Playwright's app server runs with
-// VIEW_ALERT_QUIET_MS=3000, so a visit is over 3 s after its last event. A
-// queued alert that finds its visit still active tries again 60 s later, so
-// an alert can take a little over a minute to arrive.
+// VIEW_ALERT_QUIET_MS=30000: a visit's alert job is due 30 s after the
+// visit's first event, and the alert goes out once the visit has had no event
+// for 30 s. A job that finds the visit still active tries again 60 s later,
+// so an alert arrives between 30 s and about 90 s after the visit's last
+// event, plus the local processor's 1 s poll. Once a visit's alert is taken,
+// the session's next event starts the session's next visit, with its own job.
 const ALERT_TIMEOUT_MS = 150_000;
-// Long enough for a queued alert to have gone out, had there been one.
-const NO_ALERT_WAIT_MS = 10_000;
+// Longer than the 30 s quiet period plus the 1 s processor poll, with margin:
+// an alert job queued by any event of a closed page is due, and has been
+// tried, by then.
+const NO_ALERT_WAIT_MS = 40_000;
 
 // The browser-triggered route this replaced, spelled in parts so that a
 // search of the repository for it finds no caller.
@@ -241,14 +248,6 @@ test.describe("View alerts sent by the server @core", () => {
   const alertsFor = async (link: LinkRow): Promise<MailpitMessage[]> =>
     await findMailpitMessages({ to: ownerEmail, contentIncludes: link.name });
 
-  const viewAlertJobStatus = async (
-    link: LinkRow,
-    sessionId: string,
-  ): Promise<string | null> =>
-    (await getViewAlertJobs(link.id)).find(
-      (job) => job.dedupe_key === `view-alert:${link.id}:${sessionId}`,
-    )?.status ?? null;
-
   test("the browser-triggered alert route is gone", async ({ request }) => {
     const response = await request.post(RETIRED_ALERT_ROUTE, {
       data: {
@@ -281,7 +280,8 @@ test.describe("View alerts sent by the server @core", () => {
       expect((await view).status()).toBe(200);
       await expectPdfReady(page);
     } finally {
-      // Closing the browser ends the visit.
+      // Closing the browser ends the visit: while the page is open, its
+      // reading reports (every 10 s) keep the visit going.
       await context.close();
     }
 
@@ -299,8 +299,14 @@ test.describe("View alerts sent by the server @core", () => {
     });
     expect(retiredRouteCalls).toBe(0);
 
-    await settle(NO_ALERT_WAIT_MS);
+    // The visit's only job has finished, so no other alert is on its way.
+    expect(Object.values(await waitForFinishedViewAlertJobs(link.id))).toEqual([
+      "sent",
+    ]);
     expect(await alertsFor(link)).toHaveLength(1);
+    // The alert went out only after 30 s without an event, so after the page
+    // had closed: a last reading report sent as it closed joined this visit
+    // and could not start a second one.
     const visits = await getLinkVisits(link.id);
     expect(visits).toHaveLength(1);
     expect(visits[0].alert_sent_at).not.toBeNull();
@@ -314,6 +320,7 @@ test.describe("View alerts sent by the server @core", () => {
     test.setTimeout(240_000);
     const link = await createRoomLink("Room alert");
     const context = await browser.newContext();
+    const sessionId = randomUUID();
     try {
       const request = context.request;
       expect(
@@ -336,7 +343,6 @@ test.describe("View alerts sent by the server @core", () => {
 
       // The events of one room visit, as the room page and the two files it
       // opens send them, in quick succession.
-      const sessionId = randomUUID();
       await postPublicDataRoomView({
         request,
         linkId: link.id,
@@ -378,7 +384,10 @@ test.describe("View alerts sent by the server @core", () => {
     });
     expect(alert.content).toContain("Reading time: 40 s");
 
-    await settle(NO_ALERT_WAIT_MS);
+    // The visit's only job has finished, so no other alert is on its way.
+    expect(await waitForFinishedViewAlertJobs(link.id)).toEqual({
+      [viewAlertJobKey(link.id, sessionId)]: "sent",
+    });
     expect(await alertsFor(link)).toHaveLength(1);
   });
 
@@ -388,6 +397,7 @@ test.describe("View alerts sent by the server @core", () => {
     test.setTimeout(360_000);
     const link = await createDocumentLink("Second visit");
     const context = await browser.newContext();
+    const firstSessionId = randomUUID();
     const secondSessionId = randomUUID();
     try {
       const request = context.request;
@@ -398,12 +408,13 @@ test.describe("View alerts sent by the server @core", () => {
           documentId: alertDocument.id,
         }),
       ).toBe(200);
+      // One event, so the alert goes out when its job is first due, 30 s on.
       await postPublicEvent({
         request,
         linkId: link.id,
         documentId: alertDocument.id,
         event: "view",
-        sessionId: randomUUID(),
+        sessionId: firstSessionId,
       });
       await waitForMailpitMessages({
         to: ownerEmail,
@@ -412,6 +423,8 @@ test.describe("View alerts sent by the server @core", () => {
       });
 
       // The same browser (so the same viewer) comes back in a new session.
+      // Its visit's job is due 30 s later and finishes held by the limit of
+      // one alert per viewer per link per hour.
       await postPublicEvent({
         request,
         linkId: link.id,
@@ -419,11 +432,14 @@ test.describe("View alerts sent by the server @core", () => {
         event: "view",
         sessionId: secondSessionId,
       });
-      await expect
-        .poll(() => viewAlertJobStatus(link, secondSessionId), {
-          timeout: ALERT_TIMEOUT_MS,
-        })
-        .toBe("skipped");
+      expect(
+        await waitForFinishedViewAlertJobs(link.id, {
+          timeoutMs: ALERT_TIMEOUT_MS,
+        }),
+      ).toEqual({
+        [viewAlertJobKey(link.id, firstSessionId)]: "sent",
+        [viewAlertJobKey(link.id, secondSessionId)]: "skipped",
+      });
     } finally {
       await context.close();
     }
@@ -461,14 +477,15 @@ test.describe("View alerts sent by the server @core", () => {
     } finally {
       await context.close();
     }
-    // The alert is queued; the toggle is checked again when it would be sent.
+    // The alert is queued, due 30 s after the event; the toggle is checked
+    // again when it would be sent.
     await setLinkEmailNotify(link.id, false);
 
-    await expect
-      .poll(() => viewAlertJobStatus(link, sessionId), {
-        timeout: ALERT_TIMEOUT_MS,
-      })
-      .toBe("skipped");
+    expect(
+      await waitForFinishedViewAlertJobs(link.id, {
+        timeoutMs: ALERT_TIMEOUT_MS,
+      }),
+    ).toEqual({ [viewAlertJobKey(link.id, sessionId)]: "skipped" });
     expect(await alertsFor(link)).toEqual([]);
   });
 
@@ -503,8 +520,11 @@ test.describe("View alerts sent by the server @core", () => {
         (await getLinkVisits(link.id)).map((visit) => visit.files_opened),
       )
       .toEqual([[firstFile.id]]);
+    // Notifications were off when the visit started, so no alert job was
+    // queued. A job is queued only when a visit starts, and without a job a
+    // visit never ends, so no job can appear later and no alert can go out:
+    // there is nothing to wait for.
     expect(await getViewAlertJobs(link.id)).toEqual([]);
-    await settle(NO_ALERT_WAIT_MS);
     expect(await alertsFor(link)).toEqual([]);
   });
 
@@ -532,6 +552,10 @@ test.describe("View alerts sent by the server @core", () => {
       await context.close();
     }
 
+    // Every event the page sent, a last reading report sent as it closed
+    // included, has landed well within this wait. Had the filter let one
+    // through, its visit and its alert job would show below, and the job
+    // would already have been tried.
     await settle(NO_ALERT_WAIT_MS);
     expect(await getLinkVisits(link.id)).toEqual([]);
     expect(await getViewAlertJobs(link.id)).toEqual([]);

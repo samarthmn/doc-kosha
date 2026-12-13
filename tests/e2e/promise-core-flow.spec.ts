@@ -24,10 +24,12 @@ import {
   insertDataRoom,
   insertDocumentFixture,
   insertLink,
+  waitForFinishedViewAlertJobs,
   type DocumentRow,
   type LinkRow,
 } from "./helpers/db";
 import {
+  findMailpitMessages,
   getNewestMailpitMessageId,
   waitForMailpitMessages,
   waitForOtpCode,
@@ -48,8 +50,13 @@ type LinkInsert = Database["public"]["Tables"]["links"]["Insert"];
 
 const copy = getPublicMessages("en");
 const OTP_SUBJECT = "Verification Code";
-// The app server ends a visit after 3 s of quiet; an alert whose visit was
-// still going tries again 60 s later (see view-alerts.spec.ts).
+// The app server ends a visit after 30 s without an event. While the tab is
+// open the viewer reports reading time every 10 s, so the visit lasts until
+// the tab closes and the alert carries that reading time. The alert's job is
+// due 30 s after the visit's first event and, while the visit is still
+// active, tries again 60 s later, so the alert arrives between 30 s and about
+// 90 s after the tab closes, plus the processor's 1 s poll (see
+// view-alerts.spec.ts).
 const ALERT_TIMEOUT_MS = 150_000;
 // Enough Tab presses to cross the gate from either end.
 const MAX_TAB_PRESSES = 30;
@@ -245,13 +252,26 @@ const waitForAlert = async (
   ownerEmail: string,
   link: LinkRow,
 ): Promise<MailpitMessage> => {
-  const alerts = await waitForMailpitMessages({
+  const [alert] = await waitForMailpitMessages({
     to: ownerEmail,
     contentIncludes: link.name,
     timeoutMs: ALERT_TIMEOUT_MS,
   });
-  expect(alerts).toHaveLength(1);
-  return alerts[0];
+  return alert;
+};
+
+// The visit's only alert job has finished, so no other alert is on its way,
+// and exactly one alert arrived.
+const expectOneAlert = async (
+  ownerEmail: string,
+  link: LinkRow,
+): Promise<void> => {
+  expect(Object.values(await waitForFinishedViewAlertJobs(link.id))).toEqual([
+    "sent",
+  ]);
+  expect(
+    await findMailpitMessages({ to: ownerEmail, contentIncludes: link.name }),
+  ).toHaveLength(1);
 };
 
 test.describe("The core promise on desktop, phone and WebKit @promise-flow", () => {
@@ -336,7 +356,8 @@ test.describe("The core promise on desktop, phone and WebKit @promise-flow", () 
     browser,
     browserName,
   }) => {
-    test.setTimeout(300_000);
+    // The alert arrives up to about 90 s after the tab closes.
+    test.setTimeout(360_000);
     const link = await createGatedLink("Promise document link", {
       document_id: termsDocument.id,
     });
@@ -357,9 +378,12 @@ test.describe("The core promise on desktop, phone and WebKit @promise-flow", () 
       await expectPdfReady(page);
       await expectNoA11yViolations(page, "the document viewer");
 
+      // The first report comes 10 s after the viewer opens, well inside the
+      // 30 s quiet period, so it is part of the visit and its alert.
       await expectCountedReport(await readingReport);
     } finally {
-      // Closing the tab ends the visit, which lets the alert go out.
+      // Closing the tab ends the visit: the alert goes out once 30 s pass
+      // without an event.
       await viewer.context.close();
     }
 
@@ -382,13 +406,15 @@ test.describe("The core promise on desktop, phone and WebKit @promise-flow", () 
     expect(alert.content).toContain(`File: ${DOCUMENT_TITLE}`);
     expect(alert.content).toContain(`Link: ${link.name}`);
     expect(alert.content).toMatch(NON_ZERO_READING_TIME);
+    await expectOneAlert(ownerEmail, link);
   });
 
   test("a room link: the viewer gets in by keyboard and reads a file, the owner sees the view and its time, and the alert arrives", async ({
     browser,
     browserName,
   }) => {
-    test.setTimeout(300_000);
+    // The alert arrives up to about 90 s after the tab closes.
+    test.setTimeout(360_000);
     const link = await createGatedLink("Promise room link", {
       data_room_id: roomId,
     });
@@ -411,6 +437,9 @@ test.describe("The core promise on desktop, phone and WebKit @promise-flow", () 
         exact: true,
       });
       await expect(fileLink).toBeVisible({ timeout: 45_000 });
+      // The room page sends one event when it opens and none after it, so the
+      // file must open within the 30 s quiet period (this scan takes a few
+      // seconds) or the room visit's alert goes out before the file is in it.
       await expectNoA11yViolations(page, "the room");
 
       const readingReport = waitForReadingReport(page, roomFile.id);
@@ -450,5 +479,6 @@ test.describe("The core promise on desktop, phone and WebKit @promise-flow", () 
     expect(alert.content).toContain("Files opened:");
     expect(alert.content).toContain(`- ${ROOM_FILE_TITLE}`);
     expect(alert.content).toMatch(NON_ZERO_READING_TIME);
+    await expectOneAlert(ownerEmail, link);
   });
 });

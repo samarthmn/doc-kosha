@@ -752,6 +752,53 @@ export const getViewAlertJobs = async (
   return data ?? [];
 };
 
+// The dedupe key of the view-alert job for one visit of a session. A
+// session's first visit has the plain key; each later visit (the session's
+// next event after an alert starts one) adds its visit number.
+export const viewAlertJobKey = (
+  linkId: string,
+  sessionId: string,
+  visitNumber = 1,
+): string =>
+  visitNumber > 1
+    ? `view-alert:${linkId}:${sessionId}:${visitNumber}`
+    : `view-alert:${linkId}:${sessionId}`;
+
+// A view-alert job ends "sent" or "skipped"; the queue tries a "failed" one
+// again.
+const FINISHED_VIEW_ALERT_JOB_STATUSES: ReadonlySet<string> = new Set([
+  "sent",
+  "skipped",
+]);
+
+// Waits until the link has view-alert jobs and every one of them has
+// finished, then returns each job's status by dedupe key. From then on no
+// alert for the link is on its way, so a check for "no other alert" cannot
+// pass just by looking too early.
+export const waitForFinishedViewAlertJobs = async (
+  linkId: string,
+  options: { timeoutMs?: number } = {},
+): Promise<Record<string, string>> => {
+  const deadline = Date.now() + (options.timeoutMs ?? 150_000);
+  let statuses: Record<string, string> = {};
+  while (Date.now() <= deadline) {
+    const jobs = await getViewAlertJobs(linkId);
+    statuses = Object.fromEntries(
+      jobs.map((job) => [job.dedupe_key, job.status]),
+    );
+    if (
+      jobs.length > 0 &&
+      jobs.every((job) => FINISHED_VIEW_ALERT_JOB_STATUSES.has(job.status))
+    ) {
+      return statuses;
+    }
+    await sleep(500);
+  }
+  throw new Error(
+    `Timed out waiting for the view-alert jobs of link ${linkId} to finish: ${JSON.stringify(statuses)}`,
+  );
+};
+
 export const revokeLink = async (linkId: string): Promise<void> => {
   const { error } = await getServiceClient()
     .from("links")
