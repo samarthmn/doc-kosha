@@ -64,7 +64,7 @@ const redactWith = async (
   );
 };
 
-test("a report with each document-data warning code is accepted, not rejected as invalid output", async () => {
+test("a report with each document-data warning code is accepted and reports nothing to telemetry", async () => {
   for (const code of DOCUMENT_DATA_CODES) {
     const reports: Parameters<typeof redactWith>[1] = [];
     const result = await redactWith(
@@ -75,14 +75,23 @@ test("a report with each document-data warning code is accepted, not rejected as
     if (!result.ok) continue;
     // Informational: the studio's gate is for over_redaction only.
     assert.deepEqual(result.warningCodes, [], code);
-    assert.equal(reports.length, 1, code);
-    assert.equal(reports[0].count, 1, code);
-    assert.deepEqual(reports[0].codes, ["other"], code);
-    assert.deepEqual(reports[0].kindCounts, { unknown: 1 }, code);
+    assert.equal(reports.length, 0, code);
   }
 });
 
-test("all eight codes together, with an over-redaction warning, keep the over-redaction gate", async () => {
+test("all eight codes alone report nothing", async () => {
+  const reports: Parameters<typeof redactWith>[1] = [];
+  const result = await redactWith(
+    DOCUMENT_DATA_CODES.map((code) => ({ code, kind: "document", page: 0 })),
+    reports,
+  );
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.warningCodes, []);
+  assert.equal(reports.length, 0);
+});
+
+test("all eight codes with an over-redaction warning keep the gate and report only over_redaction", async () => {
   const reports: Parameters<typeof redactWith>[1] = [];
   const result = await redactWith(
     [
@@ -98,9 +107,34 @@ test("all eight codes together, with an over-redaction warning, keep the over-re
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.deepEqual(result.warningCodes, ["over_redaction"]);
-  assert.equal(reports[0].count, 9);
-  assert.equal(reports[0].otherCount, 8);
-  assert.deepEqual(reports[0].kindCounts, { text: 1, unknown: 8 });
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].count, 1);
+  assert.deepEqual(reports[0].codes, ["over_redaction"]);
+  assert.equal(reports[0].otherCount, 0);
+  assert.deepEqual(reports[0].kindCounts, { text: 1 });
+});
+
+test("all eight codes with an unknown code report only other", async () => {
+  const reports: Parameters<typeof redactWith>[1] = [];
+  const result = await redactWith(
+    [
+      { code: "brand_new_warning", kind: "document", page: 0 },
+      ...DOCUMENT_DATA_CODES.map((code) => ({
+        code,
+        kind: "document",
+        page: 0,
+      })),
+    ],
+    reports,
+  );
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.warningCodes, []);
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].count, 1);
+  assert.deepEqual(reports[0].codes, ["other"]);
+  assert.equal(reports[0].otherCount, 1);
+  assert.deepEqual(reports[0].kindCounts, { unknown: 1 });
 });
 
 test("the client allowlist still gates only over_redaction", () => {
