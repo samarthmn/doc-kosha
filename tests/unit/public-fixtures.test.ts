@@ -135,3 +135,37 @@ test("provenance parser rejects a mutated asset hash", async () => {
     sha256(await readFile(join(root, "public/assets/blog-placeholder.png"))),
   );
 });
+
+test("sprint 2 engine test files match their recorded provenance and hashes", async () => {
+  const folder = join(root, "tests/fixtures/sprint-2-engine");
+  const manifest = JSON.parse(
+    await readFile(join(folder, "manifest.json"), "utf8"),
+  ) as {
+    files: Array<{
+      kind: string;
+      file: string;
+      sha256: string;
+      origin: string;
+      generator: string;
+      licence: string;
+    }>;
+  };
+  assert.deepEqual(manifest.files.map((entry) => entry.kind).sort(), [
+    "chart",
+    "gif-picture",
+    "shapes",
+    "smartart",
+    "tiff-picture",
+  ]);
+  for (const entry of manifest.files) {
+    assert.match(entry.sha256, /^[0-9a-f]{64}$/u, `${entry.file} hash`);
+    assert.match(entry.origin, /^copied from doc-yantra tests\/fixtures\//u);
+    assert.match(entry.generator, /make-probe-files\.py$/u);
+    assert.match(entry.licence, /^AGPL-3\.0-or-later/u);
+    assert.equal(
+      sha256(await readFile(join(folder, entry.file))),
+      entry.sha256,
+      `${entry.file} drifted from its recorded hash`,
+    );
+  }
+});
