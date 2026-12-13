@@ -23,7 +23,7 @@ export const previewFallbackFor = (input: {
     : "contact_sender";
 
 /** What pdf.js and the public file route said about a file that didn't load. */
-export type PreviewLoadFailure = {
+type PreviewLoadFailure = {
   /** The pdf.js error name, such as `InvalidPDFException` for unreadable bytes. */
   name?: string;
   status?: number;
