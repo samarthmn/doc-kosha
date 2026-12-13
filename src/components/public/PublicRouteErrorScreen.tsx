@@ -1,9 +1,12 @@
 "use client";
 
 import * as Sentry from "@sentry/nextjs";
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowClockwise } from "@phosphor-icons/react";
-import { requestChunkRecoveryReload } from "@/components/public/chunkRecoveryReload";
+import {
+  isChunkRecoveryReloadDue,
+  requestChunkRecoveryReload,
+} from "@/components/public/chunkRecoveryReload";
 import { PublicGateShell } from "@/components/public/PublicGateShell";
 import { Button } from "@/components/ui/button";
 import { isSentryEnabled } from "@/lib/deployment";
@@ -32,14 +35,26 @@ const PublicRouteErrorScreen: React.FC<PublicRouteErrorScreenProps> = ({
   // The viewer that failed has unmounted; keep speaking its language.
   const language = useLastPublicLanguage();
 
+  // A failed chunk (most often a stale deploy) gets the watchdog's one
+  // automatic reload. While it is due, show nothing rather than a reload
+  // prompt that would flash just before the page reloads by itself.
+  const [reloading, setReloading] = useState(() =>
+    isChunkRecoveryReloadDue(error),
+  );
+
   useEffect(() => {
-    // A failed chunk (most often a stale deploy) gets the watchdog's one
-    // automatic reload; if that already happened, this screen stays.
-    if (requestChunkRecoveryReload(error)) return;
+    if (reloading) {
+      if (requestChunkRecoveryReload(error)) return;
+      // The reload could not start (storage blocked): show the screen.
+      setReloading(false);
+      return;
+    }
     if (sentryEnabled) {
       Sentry.captureException(error);
     }
-  }, [error]);
+  }, [error, reloading]);
+
+  if (reloading) return null;
 
   return (
     <PublicMessagesProvider language={language}>

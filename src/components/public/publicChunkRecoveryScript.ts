@@ -27,6 +27,9 @@ import { PUBLIC_LANGUAGE_VALUES } from "@/modules/public-links/types";
  *    neither signal above sees it. The boundary calls
  *    `window.__dkChunkReloadOnce(error)`, which takes the same one reload per
  *    window and otherwise leaves the boundary's own reload screen in place.
+ *    The boundary first asks `window.__dkChunkReloadPending(error)` and shows
+ *    nothing while that reload is due, so the prompt appears only once the
+ *    reload has been used.
  *
  * The prompt speaks the link's language: the viewer's server HTML wraps the
  * page in `[data-dk-public-shell]` with the link's `lang`, which is there even
@@ -87,18 +90,21 @@ export const publicChunkRecoveryScript = `(function () {
     document.body.appendChild(overlay);
   };
 
-  var reloadOnce = function () {
+  var reloadDue = function () {
     var lastReloadAt = 0;
     try {
       lastReloadAt = Number(window.sessionStorage.getItem(RELOAD_KEY) || 0);
     } catch (storageError) {}
-    if (Date.now() - lastReloadAt > RELOAD_WINDOW_MS) {
-      try {
-        window.sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
-        window.location.reload();
-        return true;
-      } catch (storageError) {}
-    }
+    return Date.now() - lastReloadAt > RELOAD_WINDOW_MS;
+  };
+
+  var reloadOnce = function () {
+    if (!reloadDue()) return false;
+    try {
+      window.sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+      window.location.reload();
+      return true;
+    } catch (storageError) {}
     return false;
   };
 
@@ -109,6 +115,11 @@ export const publicChunkRecoveryScript = `(function () {
 
   window.__dkChunkReloadOnce = function (error) {
     return isChunkLoadError(error) && reloadOnce();
+  };
+  // Asks without reloading, so the error screen can stay blank instead of
+  // flashing its reload prompt just before the automatic reload.
+  window.__dkChunkReloadPending = function (error) {
+    return isChunkLoadError(error) && reloadDue();
   };
 
   window.addEventListener("error", function (event) {

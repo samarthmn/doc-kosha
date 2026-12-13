@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 // DK-53: when a /d or /r page chunk fails, the route's error boundary catches
 // the ChunkLoadError, so it never reaches the inline watchdog's window
@@ -18,6 +20,7 @@ type FakeWindow = {
   setTimeout: () => number;
   __dkPublicHydrated?: boolean;
   __dkChunkReloadOnce?: (error: unknown) => boolean;
+  __dkChunkReloadPending?: (error: unknown) => boolean;
 };
 
 const runWatchdog = async (
@@ -127,5 +130,51 @@ test("the /d and /r error screen asks the watchdog to reload", async () => {
   assert.match(screen, /requestChunkRecoveryReload\(error\)/);
   for (const route of ["src/app/d/error.tsx", "src/app/r/error.tsx"]) {
     assert.match(await readFile(route, "utf8"), /<PublicRouteErrorScreen /);
+  }
+});
+
+// DK-55: the error screen must not flash "Reload page" while the automatic
+// reload is about to run. It asks first, without using the reload.
+
+test("the watchdog says whether a reload is still due, without using it", async () => {
+  const { window, reloads, now } = await runWatchdog("/d/doc/link");
+  assert.equal(typeof window.__dkChunkReloadPending, "function");
+  assert.equal(window.__dkChunkReloadPending?.(new Error("boom")), false);
+  assert.equal(window.__dkChunkReloadPending?.(chunkError()), true);
+  assert.equal(window.__dkChunkReloadPending?.(chunkError()), true);
+  assert.equal(reloads(), 0, "asking never reloads");
+
+  assert.equal(window.__dkChunkReloadOnce?.(chunkError()), true);
+  now.ms += 5_000;
+  assert.equal(window.__dkChunkReloadPending?.(chunkError()), false);
+  now.ms += 30_001;
+  assert.equal(window.__dkChunkReloadPending?.(chunkError()), true);
+});
+
+test("the error screen shows Reload page only when no automatic reload is due", async () => {
+  const { PublicRouteErrorScreen } =
+    await import("@/components/public/PublicRouteErrorScreen");
+  const globals = globalThis as { window?: unknown };
+  const previous = globals.window;
+  const render = (pending: boolean | undefined, error: Error): string => {
+    globals.window =
+      pending === undefined
+        ? {}
+        : {
+            __dkChunkReloadPending: () => pending,
+            __dkChunkReloadOnce: () => pending,
+          };
+    return renderToStaticMarkup(
+      React.createElement(PublicRouteErrorScreen, { error }),
+    );
+  };
+  try {
+    assert.doesNotMatch(render(true, chunkError()), /Reload page/);
+    assert.match(render(false, chunkError()), /Reload page/);
+    assert.match(render(undefined, chunkError()), /Reload page/);
+    assert.match(render(undefined, new Error("boom")), /Reload page/);
+  } finally {
+    if (previous === undefined) delete globals.window;
+    else globals.window = previous;
   }
 });
