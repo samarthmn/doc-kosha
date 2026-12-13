@@ -390,7 +390,8 @@ test.describe.serial("PDF migration verification @engine", () => {
         waitUntil: "domcontentloaded",
       });
       await expectPdfReady(mobilePage);
-      await mobilePage.getByRole("button", { name: "Zoom level" }).click();
+      // Below 640 px the zoom levels live in the "More actions" menu.
+      await mobilePage.getByRole("button", { name: "More actions" }).click();
       await mobilePage.getByRole("menuitem", { name: "Page fit" }).click();
       await expect(
         mobilePage.locator('[data-dk-text-layer="0"]'),
