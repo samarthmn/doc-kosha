@@ -1,5 +1,6 @@
 import type { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { normalizeEmail } from "@/lib/email";
+import { fetchAllRows, IncompleteListError } from "@/lib/pagedQuery";
 import {
   fetchLinkAlcViewerGroupSeeds,
   hasLinkAlcGroupRules,
@@ -171,6 +172,9 @@ export const fetchLinkAlcViewerSeeds = async (
       viewerEmail: email,
     });
 
+  // A viewer's folder and file grants are read page by page: one response
+  // carries at most 1,000 rows, and a grant past them must still count. A
+  // failed page throws, so callers deny.
   const emailSeedsPromise = Promise.all([
     supabase
       .from("link_alc_allowed_emails" as never)
@@ -178,33 +182,48 @@ export const fetchLinkAlcViewerSeeds = async (
       .eq("link_id", params.linkId)
       .eq("email", email)
       .limit(1),
-    supabase
-      .from("link_alc_allowed_folders_emails" as never)
-      .select("folder_id")
-      .eq("link_id", params.linkId)
-      .eq("email", email),
-    supabase
-      .from("link_alc_allowed_documents_emails" as never)
-      .select("document_id")
-      .eq("link_id", params.linkId)
-      .eq("email", email),
-  ]);
+    fetchAllRows<{ folder_id?: string | null }>((from, to) =>
+      supabase
+        .from("link_alc_allowed_folders_emails" as never)
+        .select("folder_id")
+        .eq("link_id", params.linkId)
+        .eq("email", email)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllRows<{ document_id?: string | null }>((from, to) =>
+      supabase
+        .from("link_alc_allowed_documents_emails" as never)
+        .select("document_id")
+        .eq("link_id", params.linkId)
+        .eq("email", email)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+  ]).catch((error: unknown) => {
+    console.error("[link-alc] failed to load viewer seeds", {
+      linkId: params.linkId,
+      workspaceId: params.workspaceId,
+      error,
+    });
+    // The query's own error, as before paging.
+    throw error instanceof IncompleteListError &&
+      error.reason === "page_error" &&
+      error.cause !== undefined
+      ? error.cause
+      : error;
+  });
 
-  const [groupSeeds, [roomEmailRes, folderEmailRes, docEmailRes]] =
+  const [groupSeeds, [roomEmailRes, folderEmailRows, docEmailRows]] =
     await Promise.all([groupSeedsPromise, emailSeedsPromise]);
 
-  const anyError =
-    roomEmailRes.error || folderEmailRes.error || docEmailRes.error;
-
-  if (anyError) {
+  if (roomEmailRes.error) {
     console.error("[link-alc] failed to load viewer seeds", {
       linkId: params.linkId,
       workspaceId: params.workspaceId,
       roomEmailError: roomEmailRes.error,
-      folderEmailError: folderEmailRes.error,
-      docEmailError: docEmailRes.error,
     });
-    throw roomEmailRes.error || folderEmailRes.error || docEmailRes.error;
+    throw roomEmailRes.error;
   }
 
   const roomAllowed =
@@ -213,9 +232,7 @@ export const fetchLinkAlcViewerSeeds = async (
   const allowedFolderSeedIds = new Set(
     uniqueStrings(
       [
-        ...(
-          (folderEmailRes.data ?? []) as Array<{ folder_id?: string | null }>
-        ).map((row) => row.folder_id),
+        ...folderEmailRows.map((row) => row.folder_id),
         ...groupSeeds.folderIds,
       ].map((value) => value ?? ""),
     ),
@@ -224,9 +241,7 @@ export const fetchLinkAlcViewerSeeds = async (
   const allowedDocumentSeedIds = new Set(
     uniqueStrings(
       [
-        ...(
-          (docEmailRes.data ?? []) as Array<{ document_id?: string | null }>
-        ).map((row) => row.document_id),
+        ...docEmailRows.map((row) => row.document_id),
         ...groupSeeds.documentIds,
       ].map((value) => value ?? ""),
     ),
