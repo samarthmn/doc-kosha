@@ -559,3 +559,27 @@ test("the chunk recovery prompt carries every language's copy", async () => {
   }
   assert.match(publicChunkRecoveryScript, /data-dk-public-shell/);
 });
+
+test("French and Spanish viewer texts say data room, never another word for it", () => {
+  // Owner's decision 3 (Sprint 2): one word for "data room" in every language.
+  const source = readFileSync(
+    path.join(process.cwd(), "src/modules/public-links/i18n.ts"),
+    "utf8",
+  );
+  for (const other of [/espaces? sécurisés?/i, /salas? de datos/i]) {
+    assert.doesNotMatch(source, other);
+  }
+  const fr = getPublicMessages("fr");
+  const es = getPublicMessages("es");
+  assert.equal(fr.common.loadingDataRoom, "Chargement de votre data room...");
+  assert.equal(
+    fr.dataRoom.verifyEmailDescription,
+    "Vérifiez votre adresse mail pour accéder à cette data room.",
+  );
+  assert.equal(
+    fr.dataRoom.browseSharedContent,
+    "Parcourez les dossiers et documents partagés dans cette data room.",
+  );
+  assert.equal(fr.dataRoom.resourcePlainName, "cette data room");
+  assert.equal(es.dataRoom.resourcePlainName, "este data room");
+});

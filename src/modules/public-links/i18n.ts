@@ -1420,7 +1420,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       checking: "Vérification en cours...",
       continue: "Continuer",
       change: "Changer",
-      loadingDataRoom: "Chargement de votre espace sécurisé...",
+      loadingDataRoom: "Chargement de votre data room...",
       didntGetCode: "Vous n’avez pas reçu le code ?",
       contactLinkOwner:
         "Si vous pensez qu'il s'agit d'une erreur, contactez la personne qui vous a partagé ce lien.",
@@ -1498,7 +1498,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       unlock: "Déverrouiller la data room",
       emailVerificationRequired: "Vérification de l’adresse mail requise",
       verifyEmailDescription:
-        "Vérifiez votre adresse mail pour accéder à cet espace sécurisé.",
+        "Vérifiez votre adresse mail pour accéder à cette data room.",
       dataRoomResolveError: (code) => {
         switch (code) {
           case "NOT_FOUND":
@@ -1515,7 +1515,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
           case "ALC_NOT_ALLOWED":
             return "Vous n’avez pas l’autorisation d’accéder à cette data room.";
           case "NDA_SIGN_REQUIRED":
-            return "Vous devez signer l’accord de confidentialité avant de consulter cet espace sécurisé.";
+            return "Vous devez signer l’accord de confidentialité avant de consulter cette data room.";
           case "BANDWIDTH_LIMIT_REACHED":
             return "Ce lien a atteint sa limite de consultation. Veuillez contacter l’expéditeur pour obtenir l’accès.";
           default:
@@ -1524,7 +1524,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       },
       browseFolders: "Parcourir les dossiers",
       browseSharedContent:
-        "Parcourez les dossiers et documents partagés dans cet espace sécurisé.",
+        "Parcourez les dossiers et documents partagés dans cette data room.",
       viewingFolderContents: "Affichage du contenu de ce dossier.",
       downloadEntireDataRoomZip: "Télécharger toute la data room (.zip)",
       downloadThisFolderZip: "Télécharger ce dossier (.zip)",
@@ -1545,7 +1545,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       allDocuments: "Tous les documents",
       untitledFolder: "Dossier sans titre",
       untitledDocument: "Document sans titre",
-      resourcePlainName: "cet espace sécurisé",
+      resourcePlainName: "cette data room",
       resourceActionVerb: "voir",
       breadcrumbs: "Fil d’Ariane des dossiers",
     },
@@ -2011,7 +2011,7 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       allDocuments: "Todos los documentos",
       untitledFolder: "Carpeta sin título",
       untitledDocument: "Documento sin título",
-      resourcePlainName: "esta sala de datos",
+      resourcePlainName: "este data room",
       resourceActionVerb: "ver",
       breadcrumbs: "Ruta de carpetas",
     },
