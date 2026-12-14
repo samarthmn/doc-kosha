@@ -280,6 +280,7 @@ const PublicDataRoomViewerContent: React.FC<
       signatureDataUrl: resolvedNdaSignature,
       showSignaturePlaceholder: !resolvedNdaSignature,
       bodyHtmlOverride: ndaTemplateBody,
+      language: publicLanguage,
     });
     return previewHtml;
   }, [
@@ -291,6 +292,7 @@ const PublicDataRoomViewerContent: React.FC<
     ndaOtp.email,
     resolvedNdaSignature,
     ndaTemplateBody,
+    publicLanguage,
   ]);
   const ndaTemplateMissing =
     ndaStep === "sign" && ndaEmailVerified && !ndaTemplateBody;

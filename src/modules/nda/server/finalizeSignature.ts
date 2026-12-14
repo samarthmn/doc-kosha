@@ -191,6 +191,7 @@ export const finalizeNdaSignature = async (
       signedDateTime: payload.signedAt,
       signatureDataUrl: payload.signatureDataUrl,
       bodyHtml: payload.templateHtml,
+      language: payload.locale,
     });
 
     if (usesDocumentHandshake) {

@@ -313,6 +313,7 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
       signatureDataUrl: resolvedNdaSignature,
       showSignaturePlaceholder: !resolvedNdaSignature,
       bodyHtmlOverride: ndaTemplateBody,
+      language: publicLanguage,
     });
     return previewHtml;
   }, [
@@ -324,6 +325,7 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
     ndaOtp.email,
     resolvedNdaSignature,
     ndaTemplateBody,
+    publicLanguage,
   ]);
   const ndaTemplateMissing =
     ndaStep === "sign" && ndaEmailVerified && !ndaTemplateBody;
