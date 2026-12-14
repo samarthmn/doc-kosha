@@ -17,10 +17,28 @@ test("the agreement title may break a long word, so the German title fits a phon
     bodyHtmlOverride: "<p>x</p>",
     language: "de",
   });
-  const h1Rule = /\.nda-document h1 \{([^}]*)\}/.exec(previewHtml)?.[1] ?? "";
-  assert.match(h1Rule, /overflow-wrap: anywhere;/);
-  assert.match(h1Rule, /hyphens: auto;/);
+  const h1Rules = [...previewHtml.matchAll(/\.nda-document h1 \{([^}]*)\}/g)]
+    .map((match) => match[1])
+    .join("");
+  assert.match(h1Rules, /overflow-wrap: anywhere;/);
+  assert.match(h1Rules, /hyphens: auto;/);
   assert.ok(previewHtml.includes("<h1>Vertraulichkeitsvereinbarung</h1>"));
+});
+
+test("English agreement styles are exactly as before: no title wrapping or hyphens", () => {
+  for (const language of [undefined, "en"] as const) {
+    const { previewHtml, fullHtml } = generateNdaTemplate({
+      workspaceName: "Acme",
+      documentTitle: "Proposal.pdf",
+      effectiveDate: "2026-12-13T12:00:00.000Z",
+      bodyHtmlOverride: "<p>x</p>",
+      language,
+    });
+    for (const html of [previewHtml, fullHtml]) {
+      assert.doesNotMatch(html, /overflow-wrap|hyphens/);
+      assert.equal(html.match(/\.nda-document h1 \{/g)?.length, 1);
+    }
+  }
 });
 
 test("the comment header wraps, so 'Als gelöst markieren' never squeezes the author's name", () => {

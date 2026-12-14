@@ -20,9 +20,6 @@ const baseStyles = `
     margin-bottom: 32px;
     font-size: 28px;
     letter-spacing: 0.04em;
-    /* One-word titles such as the German one must fit a phone. */
-    overflow-wrap: anywhere;
-    hyphens: auto;
   }
 
   .nda-document h2 {
@@ -125,6 +122,17 @@ const baseStyles = `
   .nda-blank--filled {
     padding: 0 4px;
     font-weight: 500;
+  }
+`;
+
+/**
+ * Translated titles may be one long word (German), so they may break to fit
+ * a phone. English keeps its styles exactly as they were.
+ */
+const translatedTitleStyles = `
+  .nda-document h1 {
+    overflow-wrap: anywhere;
+    hyphens: auto;
   }
 `;
 
@@ -281,8 +289,10 @@ export const generateNdaTemplate = (
     </div>
   `;
 
-  const previewHtml = `<style>${baseStyles}</style>${content}`;
-  const fullHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${label(text.title)}</title><style>${baseStyles}</style></head><body>${content}</body></html>`;
+  const styles =
+    language === "en" ? baseStyles : `${baseStyles}${translatedTitleStyles}`;
+  const previewHtml = `<style>${styles}</style>${content}`;
+  const fullHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${label(text.title)}</title><style>${styles}</style></head><body>${content}</body></html>`;
 
   return {
     fullHtml,
