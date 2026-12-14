@@ -51,7 +51,12 @@ const recoveryCopy = Object.fromEntries(
 export const publicChunkRecoveryScript = `(function () {
   if (!/^\\/(d|r)\\//.test(window.location.pathname)) return;
   var COPY = ${JSON.stringify(recoveryCopy)};
-  var RELOAD_KEY = "dk-chunk-recovery:" + window.location.pathname;
+  // Keyed on the path the reload happens at, read when it is taken: after
+  // navigating inside a room, the reload loads the file's path, so that is
+  // the path whose one reload has been used (DK-59).
+  var reloadKey = function () {
+    return "dk-chunk-recovery:" + window.location.pathname;
+  };
   var RELOAD_WINDOW_MS = 30000;
   var HYDRATION_GRACE_MS = 8000;
 
@@ -93,7 +98,7 @@ export const publicChunkRecoveryScript = `(function () {
   var reloadDue = function () {
     var lastReloadAt = 0;
     try {
-      lastReloadAt = Number(window.sessionStorage.getItem(RELOAD_KEY) || 0);
+      lastReloadAt = Number(window.sessionStorage.getItem(reloadKey()) || 0);
     } catch (storageError) {}
     return Date.now() - lastReloadAt > RELOAD_WINDOW_MS;
   };
@@ -101,7 +106,7 @@ export const publicChunkRecoveryScript = `(function () {
   var reloadOnce = function () {
     if (!reloadDue()) return false;
     try {
-      window.sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+      window.sessionStorage.setItem(reloadKey(), String(Date.now()));
       window.location.reload();
       return true;
     } catch (storageError) {}

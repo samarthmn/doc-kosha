@@ -25,16 +25,19 @@ type FakeWindow = {
 
 const runWatchdog = async (
   pathname: string,
+  // A reload keeps the tab's sessionStorage and the clock; pass them on.
+  shared: { stored?: Map<string, string>; now?: { ms: number } } = {},
 ): Promise<{
   window: FakeWindow;
   reloads: () => number;
   now: { ms: number };
+  stored: Map<string, string>;
 }> => {
   const { publicChunkRecoveryScript } =
     await import("@/components/public/publicChunkRecoveryScript");
   let reloads = 0;
-  const stored = new Map<string, string>();
-  const now = { ms: 1_000_000 };
+  const stored = shared.stored ?? new Map<string, string>();
+  const now = shared.now ?? { ms: 1_000_000 };
   const window: FakeWindow = {
     location: {
       pathname,
@@ -61,7 +64,7 @@ const runWatchdog = async (
     Object,
     JSON,
   });
-  return { window, reloads: () => reloads, now };
+  return { window, reloads: () => reloads, now, stored };
 };
 
 const chunkError = () =>
@@ -177,4 +180,28 @@ test("the error screen shows Reload page only when no automatic reload is due", 
     if (previous === undefined) delete globals.window;
     else globals.window = previous;
   }
+});
+
+test("after navigating inside a room, a caught chunk error still reloads only once (DK-59)", async () => {
+  // The page first loads at the room, then the viewer opens a file in it.
+  const room = await runWatchdog("/r/room/link");
+  room.window.__dkPublicHydrated = true;
+  room.window.location.pathname = "/r/room/link/file/abc";
+
+  // The file's chunk fails: the one automatic reload.
+  assert.equal(room.window.__dkChunkReloadOnce?.(chunkError()), true);
+  assert.equal(room.reloads(), 1);
+
+  // The reload loads the file's path in the same tab, and the chunk fails
+  // again: no second reload, and the error screen's prompt may show.
+  room.now.ms += 250;
+  const file = await runWatchdog("/r/room/link/file/abc", room);
+  file.window.__dkPublicHydrated = true;
+  assert.equal(file.window.__dkChunkReloadPending?.(chunkError()), false);
+  assert.equal(file.window.__dkChunkReloadOnce?.(chunkError()), false);
+  assert.equal(file.reloads(), 0);
+  assert.deepEqual(
+    [...room.stored.keys()],
+    ["dk-chunk-recovery:/r/room/link/file/abc"],
+  );
 });
