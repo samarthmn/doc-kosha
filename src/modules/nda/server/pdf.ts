@@ -642,23 +642,26 @@ const drawMetaBox = (
     context.pageWidth - context.leftMargin - context.rightMargin - 40;
   const rows: RichTextRun[][] = [
     [
-      { text: `${text.disclosingParty}: `, style: { bold: true } },
+      { text: `${text.disclosingParty}${text.colon} `, style: { bold: true } },
       { text: input.workspaceName, style: {} },
     ],
     [
-      { text: `${text.receivingParty}: `, style: { bold: true } },
+      { text: `${text.receivingParty}${text.colon} `, style: { bold: true } },
       { text: input.receivingPartyName, style: {} },
     ],
     [
-      { text: `${text.receivingPartyEmail}: `, style: { bold: true } },
+      {
+        text: `${text.receivingPartyEmail}${text.colon} `,
+        style: { bold: true },
+      },
       { text: input.receivingPartyEmail, style: {} },
     ],
     [
-      { text: `${text.coveredDocument}: `, style: { bold: true } },
+      { text: `${text.coveredDocument}${text.colon} `, style: { bold: true } },
       { text: input.documentTitle, style: {} },
     ],
     [
-      { text: `${text.effectiveDate}: `, style: { bold: true } },
+      { text: `${text.effectiveDate}${text.colon} `, style: { bold: true } },
       { text: input.effectiveDateFormatted, style: {} },
     ],
   ];
@@ -877,15 +880,15 @@ const drawSignatureSection = async (
 
   const details: RichTextRun[][] = [
     [
-      { text: `${text.name}: `, style: { bold: true } },
+      { text: `${text.name}${text.colon} `, style: { bold: true } },
       { text: input.receivingPartyName, style: {} },
     ],
     [
-      { text: `${text.email}: `, style: { bold: true } },
+      { text: `${text.email}${text.colon} `, style: { bold: true } },
       { text: input.receivingPartyEmail, style: {} },
     ],
     [
-      { text: `${text.dateSigned}: `, style: { bold: true } },
+      { text: `${text.dateSigned}${text.colon} `, style: { bold: true } },
       { text: input.signedDateTimeFormatted, style: {} },
     ],
   ];

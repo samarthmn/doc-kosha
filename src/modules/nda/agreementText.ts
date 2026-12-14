@@ -10,6 +10,12 @@ import {
  * The owner's own template body is never translated.
  */
 export type NdaAgreementText = {
+  /**
+   * What follows a label before its value: ":" in English, Spanish and
+   * German, " :" with a no-break space in French, as the rest of the French
+   * viewer writes it.
+   */
+  colon: string;
   title: string;
   disclosingParty: string;
   receivingParty: string;
@@ -27,6 +33,7 @@ export type NdaAgreementText = {
 
 const AGREEMENT_TEXT: Record<PublicLanguage, NdaAgreementText> = {
   en: {
+    colon: ":",
     title: "Non-Disclosure Agreement",
     disclosingParty: "Disclosing Party",
     receivingParty: "Receiving Party",
@@ -42,6 +49,7 @@ const AGREEMENT_TEXT: Record<PublicLanguage, NdaAgreementText> = {
     signatureAlt: "Receiving party signature",
   },
   fr: {
+    colon: "\u00a0:",
     title: "Accord de confidentialité",
     disclosingParty: "Partie divulgatrice",
     receivingParty: "Partie destinataire",
@@ -57,6 +65,7 @@ const AGREEMENT_TEXT: Record<PublicLanguage, NdaAgreementText> = {
     signatureAlt: "Signature de la partie destinataire",
   },
   es: {
+    colon: ":",
     title: "Acuerdo de confidencialidad",
     disclosingParty: "Parte divulgadora",
     receivingParty: "Parte receptora",
@@ -68,10 +77,11 @@ const AGREEMENT_TEXT: Record<PublicLanguage, NdaAgreementText> = {
     email: "Correo electrónico",
     dateSigned: "Fecha de firma",
     signedElectronicallyOn: "Firmado electrónicamente el",
-    signHere: "Firme aquí",
+    signHere: "Firma aquí",
     signatureAlt: "Firma de la parte receptora",
   },
   de: {
+    colon: ":",
     title: "Vertraulichkeitsvereinbarung",
     disclosingParty: "Offenlegende Partei",
     receivingParty: "Empfangende Partei",

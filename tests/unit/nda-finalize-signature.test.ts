@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { finalizeNdaSignature } from "@/modules/nda/server/finalizeSignature";
+import { ndaPdfText } from "./helpers/ndaPdfText";
 
 const ONE_PIXEL_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -333,4 +334,27 @@ test("a settled NDA upload exception exact-cleans its readable candidate", async
   assert.equal(harness.getCandidate()?.phase, "cleaned");
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.code, "FINALIZE_FAILED");
+});
+
+test("the signed PDF is written in the link's language (DK-57)", async () => {
+  const pdfs: Record<string, string> = {};
+  for (const locale of ["en", "fr"] as const) {
+    const harness = createHarness();
+    const deps = {
+      ...harness.deps,
+      uploadPdf: async (args: { pdfBytes: Uint8Array }) => {
+        pdfs[locale] = await ndaPdfText(args.pdfBytes);
+        return harness.deps.uploadPdf();
+      },
+    };
+    const result = await finalizeNdaSignature(deps, { ...payload, locale });
+    assert.equal(result.ok, true);
+  }
+  assert.ok(pdfs.fr?.includes("Accord de confidentialité"), pdfs.fr);
+  assert.ok(pdfs.fr?.includes("Partie divulgatrice : Acme"), pdfs.fr);
+  assert.ok(pdfs.fr?.includes("11 juillet 2026"), pdfs.fr);
+  assert.ok(!pdfs.fr?.includes("Non-Disclosure Agreement"));
+  assert.ok(pdfs.fr?.includes("Keep this confidential."));
+  assert.ok(pdfs.en?.includes("Non-Disclosure Agreement"), pdfs.en);
+  assert.ok(pdfs.en?.includes("Disclosing Party: Acme"), pdfs.en);
 });

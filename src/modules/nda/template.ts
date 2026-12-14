@@ -20,6 +20,9 @@ const baseStyles = `
     margin-bottom: 32px;
     font-size: 28px;
     letter-spacing: 0.04em;
+    /* One-word titles such as the German one must fit a phone. */
+    overflow-wrap: anywhere;
+    hyphens: auto;
   }
 
   .nda-document h2 {
@@ -258,19 +261,19 @@ export const generateNdaTemplate = (
     <div class="nda-document">
       <h1>${label(text.title)}</h1>
       <div class="nda-meta">
-        <p><strong>${label(text.disclosingParty)}:</strong> ${safeWorkspaceName}</p>
-        <p><strong>${label(text.receivingParty)}:</strong> ${receivingPartyNameLine}</p>
-        <p><strong>${label(text.receivingPartyEmail)}:</strong> ${receivingPartyEmailLine}</p>
-        <p><strong>${label(text.coveredDocument)}:</strong> ${safeDocumentTitle}</p>
-        <p><strong>${label(text.effectiveDate)}:</strong> ${effectiveDateFormatted}</p>
+        <p><strong>${label(text.disclosingParty)}${text.colon}</strong> ${safeWorkspaceName}</p>
+        <p><strong>${label(text.receivingParty)}${text.colon}</strong> ${receivingPartyNameLine}</p>
+        <p><strong>${label(text.receivingPartyEmail)}${text.colon}</strong> ${receivingPartyEmailLine}</p>
+        <p><strong>${label(text.coveredDocument)}${text.colon}</strong> ${safeDocumentTitle}</p>
+        <p><strong>${label(text.effectiveDate)}${text.colon}</strong> ${effectiveDateFormatted}</p>
       </div>
       ${bodyHtml}
       <div class="nda-signature-block">
         <div class="nda-signature-header">${label(text.acknowledgement)}</div>
         <div class="nda-signature-details">
-          <p><strong>${label(text.name)}:</strong> ${receivingPartyNameLine}</p>
-          <p><strong>${label(text.email)}:</strong> ${receivingPartyEmailLine}</p>
-          <p><strong>${label(text.dateSigned)}:</strong> ${signedDateTimeFormatted}</p>
+          <p><strong>${label(text.name)}${text.colon}</strong> ${receivingPartyNameLine}</p>
+          <p><strong>${label(text.email)}${text.colon}</strong> ${receivingPartyEmailLine}</p>
+          <p><strong>${label(text.dateSigned)}${text.colon}</strong> ${signedDateTimeFormatted}</p>
         </div>
         ${signatureContent}
       </div>

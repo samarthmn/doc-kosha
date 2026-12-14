@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
-import { inflateSync } from "node:zlib";
-
-import { PDFDocument, PDFName, PDFRawStream, PDFArray } from "pdf-lib";
-
 import { generateSignedNdaPdf } from "@/modules/nda/server/pdf";
 import { generateNdaTemplate } from "@/modules/nda/template";
+import { ndaPdfText as pdfText } from "./helpers/ndaPdfText";
 
 // DK-57: on fr, es and de links the agreement's own labels and date follow
 // the link's language, in the preview and in the signed PDF alike. The
@@ -53,7 +52,7 @@ const EXPECTED = {
       "Firmado electrónicamente el",
     ],
     date: "13 de diciembre de 2026",
-    signHere: "Firme aquí",
+    signHere: "Firma aquí",
   },
   de: {
     labels: [
@@ -88,29 +87,6 @@ const decodeHtml = (html: string): string =>
     .replace(/&#039;/g, "'")
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&");
-
-/** The text drawn on every page, from pdf-lib's hex-encoded WinAnsi runs. */
-const pdfText = async (bytes: Uint8Array): Promise<string> => {
-  const document = await PDFDocument.load(bytes);
-  const parts: string[] = [];
-  for (const page of document.getPages()) {
-    const contents = page.node.get(PDFName.of("Contents"));
-    const refs = contents instanceof PDFArray ? contents.asArray() : [contents];
-    for (const ref of refs) {
-      const stream = document.context.lookup(ref);
-      if (!(stream instanceof PDFRawStream)) continue;
-      const raw = Buffer.from(stream.contents);
-      const filter = stream.dict.get(PDFName.of("Filter"));
-      const data = filter ? inflateSync(raw) : raw;
-      for (const match of data
-        .toString("latin1")
-        .matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)) {
-        parts.push(Buffer.from(match[1] ?? "", "hex").toString("latin1"));
-      }
-    }
-  }
-  return parts.join(" ").replace(/\s+/g, " ");
-};
 
 const signedPdf = (language?: "en" | "fr" | "es" | "de") =>
   generateSignedNdaPdf({
@@ -170,4 +146,36 @@ test("an English signed PDF keeps the English labels and date", async () => {
   const text = await pdfText(await signedPdf());
   for (const label of ENGLISH_LABELS) assert.ok(text.includes(label), label);
   assert.ok(text.includes("December 13, 2026"));
+});
+
+test("French puts a no-break space before the colon, as the French viewer does", async () => {
+  const html = decodeHtml(preview("fr").previewHtml);
+  assert.ok(html.includes("Partie divulgatrice\u00a0:</strong>"));
+  assert.ok(html.includes("Date de signature\u00a0:</strong>"));
+  assert.ok(!html.includes("Partie divulgatrice:"));
+  const text = await pdfText(await signedPdf("fr"));
+  assert.ok(text.includes("Partie divulgatrice : Acme"), text);
+  assert.ok(!text.includes("Partie divulgatrice:"));
+  // English, Spanish and German keep the colon right after the label.
+  for (const [lang, label] of [
+    ["en", "Disclosing Party:</strong>"],
+    ["es", "Parte divulgadora:</strong>"],
+    ["de", "Offenlegende Partei:</strong>"],
+  ] as const) {
+    assert.ok(decodeHtml(preview(lang).previewHtml).includes(label), label);
+  }
+});
+
+test("both viewers give the NDA preview the link's language", () => {
+  // The preview must be in the language the sign route uses for the PDF.
+  for (const file of [
+    "src/components/pages/PublicDocumentViewerClient.tsx",
+    "src/components/pages/PublicDataRoomViewerClient.tsx",
+  ]) {
+    const source = readFileSync(path.join(process.cwd(), file), "utf8");
+    const call = source.slice(source.indexOf("generateNdaTemplate({"));
+    const args = call.slice(0, call.indexOf("});"));
+    assert.match(args, /language: publicLanguage,/, file);
+    assert.match(source, /const publicLanguage = usePublicLanguage\(\);/, file);
+  }
 });

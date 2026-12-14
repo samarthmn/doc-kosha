@@ -128,8 +128,10 @@ export const CommentThreadCard: React.FC<CommentThreadCardProps> = (props) => {
         aria-hidden="true"
       />
 
-      <div className="flex items-start justify-between gap-3 border-b border-border/60 p-4">
-        <div className="min-w-0 space-y-3">
+      {/* Wraps on a narrow screen, so a long resolve label (German) moves to
+          its own line instead of squeezing the author's name. */}
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/60 p-4">
+        <div className="min-w-0 flex-1 basis-40 space-y-3">
           {normalizedQuote ? (
             <div className="rounded-r border-l-2 border-l-primary/55 bg-muted/30 py-1.5 pr-3 pl-3">
               <p className="line-clamp-3 text-sm text-pretty text-muted-foreground italic">
@@ -170,7 +172,7 @@ export const CommentThreadCard: React.FC<CommentThreadCardProps> = (props) => {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           {props.canToggleResolve ? (
             <Button
               type="button"
