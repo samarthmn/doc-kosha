@@ -9,10 +9,11 @@ import type { BrowserContext, Route } from "@playwright/test";
  * viewer who passes the email gate is sent straight back to it.
  *
  * The app is not changed. Instead, for WebKit on an http server only, the
- * viewer's `/api/public/links/*` calls go to the real server through
- * `route.fetch()`, and every cookie the server sets is copied into the browser
- * without `Secure` before the page gets the response. The gate, the code and
- * every check still run against the real server.
+ * viewer's `/api/public/links/*` calls (except the ones that can redirect)
+ * go to the real server through `route.fetch()`, and every cookie the server
+ * sets is copied into the browser without `Secure` before the page gets the
+ * response. The gate, the code and every check still run against the real
+ * server.
  */
 
 type InsecureCookie = {
@@ -103,11 +104,26 @@ export const shouldKeepSecureCookiesOnHttp = (
   return new URL(baseURL).protocol === "http:";
 };
 
-const isViewerApiCall = (url: URL, origin: string): boolean =>
+/**
+ * The public link routes that can answer with a redirect. `route.fulfill()`
+ * cannot pass a redirect on, so these go straight to the server, untouched.
+ * `file` sends the viewer to the signed storage URL (307) and `download` to
+ * the signed download URL (303); the browser follows the redirect itself, so
+ * the file bytes and any range requests never pass through the test.
+ * Their cookies only refresh the access and email cookies that the code step
+ * already stored (each valid for an hour). WebKit drops the `Secure` refresh
+ * on http and keeps the stored copy, so the viewer stays signed in.
+ */
+const REDIRECTING_ROUTES = new Set([
+  "/api/public/links/clear-session",
+  "/api/public/links/download",
+  "/api/public/links/file",
+]);
+
+export const isViewerApiCall = (url: URL, origin: string): boolean =>
   url.origin === origin &&
   url.pathname.startsWith("/api/public/links/") &&
-  // The one public route that redirects; the core flow never calls it.
-  url.pathname !== "/api/public/links/clear-session";
+  !REDIRECTING_ROUTES.has(url.pathname.replace(/\/+$/, ""));
 
 /**
  * On WebKit over http, copies the cookies the viewer's link calls set into

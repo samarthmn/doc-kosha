@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   insecureCookieFromSetCookie,
+  isViewerApiCall,
   shouldKeepSecureCookiesOnHttp,
 } from "../e2e/helpers/httpCookies";
 
@@ -92,4 +93,27 @@ test("only WebKit on a plain-http server gets the copy", () => {
     false,
   );
   assert.equal(shouldKeepSecureCookiesOnHttp("webkit", undefined), false);
+});
+
+test("routes that can redirect go straight to the server", () => {
+  const origin = "http://localhost:3000";
+  const call = (path: string) => isViewerApiCall(new URL(path, origin), origin);
+  // Copied through the helper: the gate, the code step and resolve.
+  assert.equal(call("/api/public/links/otp"), true);
+  assert.equal(call("/api/public/links/resolve"), true);
+  assert.equal(call("/api/public/links/nda"), true);
+  // Left alone: route.fulfill() cannot pass on their 3xx answers.
+  assert.equal(call("/api/public/links/file?linkId=a&documentId=b"), false);
+  assert.equal(call("/api/public/links/download?linkId=a"), false);
+  assert.equal(call("/api/public/links/clear-session"), false);
+  assert.equal(call("/api/public/links/file/"), false);
+  // Other origins and other APIs are never touched.
+  assert.equal(
+    isViewerApiCall(
+      new URL("http://localhost:9000/api/public/links/otp"),
+      origin,
+    ),
+    false,
+  );
+  assert.equal(call("/api/public/events"), false);
 });
