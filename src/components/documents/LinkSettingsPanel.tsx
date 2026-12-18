@@ -909,6 +909,17 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
             <p className="text-xs text-muted-foreground">
               Adds client IP below watermark.
             </p>
+            {resourceType === "data_room" ? (
+              <p
+                className="text-xs text-muted-foreground"
+                data-dk-ip-watermark-zip-note=""
+              >
+                Large data room ZIPs (over 100 files or 500 MiB) can&apos;t be
+                prepared when the watermark includes the viewer&apos;s IP
+                address, because DocKosha never stores IP addresses. Viewers can
+                still download smaller selections directly.
+              </p>
+            ) : null}
           </div>
           <Switch
             checked={Boolean(settings.dynamicWatermarkIp)}
