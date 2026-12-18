@@ -22,7 +22,7 @@ import { viewerPartyKey } from "./party";
  * ready PDF, then the room status. See `testing-docs/public-route-gates.md`.
  */
 
-export type CommentsLink = {
+type CommentsLink = {
   id: string;
   workspace_id: string;
   document_id: string | null;

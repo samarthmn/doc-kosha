@@ -33,7 +33,7 @@ import { CommentsApiError } from "./errors";
  * (`COMMENT_GATES` in `src/modules/public-links/server/accessViewerOperations.ts`).
  */
 
-export type LegacyCommentsAccess = {
+type LegacyCommentsAccess = {
   link: Tables<"links">;
   documentId: string;
   verifiedEmail: string | null;
