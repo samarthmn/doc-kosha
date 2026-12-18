@@ -147,3 +147,84 @@ the app branch it will run with, and link it again after any change to
 
 Browser screenshot controls are deterrence only. No browser can prevent an OS
 screen capture or a camera photograph.
+
+## Background jobs
+
+Work that must survive a request, such as retrying a conversion, runs as a
+background job. The table `background_jobs` holds one row per job: its type,
+status, payload, saved progress, who asked (actor), attempts, the time it may
+run next, its lease and the last error code. `(type, idempotency_key)` is
+unique, so asking twice gives the same job. Row-level security is on with no
+policies: only the service role reads or writes it, through the functions in
+`supabase/migrations/20261218100300_background_jobs.sql`.
+
+- **Handlers** (`src/server/jobs/`). Each job type has a typed handler that
+  runs one step inside a time budget and returns `continue` (progress saved,
+  more to do), `done`, `retry` (may work later) or `fail` (will not). Core
+  handlers are registered in `coreHandlers.ts`; add-on handlers plug in
+  through `resolveHandler` in `runner.ts`.
+- **Claims and leases.** A worker claims a due job with
+  `for update skip locked`. The claim adds one attempt and sets a new lease
+  token and lease end. Saving progress, finishing, retrying and failing all
+  check that token, so a worker whose lease was taken over cannot write. A job
+  whose worker stopped is claimed again once its lease ends.
+- **Retries.** A failed attempt waits 30 seconds, doubling each time up to 30
+  minutes, until `max_attempts` (5 by default). Then the job is `dead`. A
+  persistent failure is dead at once. A saved step resets the attempt count.
+- **The tick.** The existing cron job calls the `lifecycle-email-worker`
+  function every minute. The function calls
+  `POST /api/internal/jobs/process` with the processor secret
+  (`LIFECYCLE_PROCESSOR_SECRET`), next to the lifecycle email call. The route
+  answers at once and works for up to 20 seconds of claims after the
+  response. In local development the dev server ticks every 10 seconds itself
+  (not under Playwright, where tests call the route with `"wait": true`).
+- **Switch.** `BACKGROUND_JOBS=off` stops all of it: no retries are queued and
+  the tick does nothing. Jobs already queued wait until it is on again.
+- **Errors.** A job row stores only a short error code. The raw error goes to
+  the server log. `src/server/jobs/safeReasons.ts` maps each code to one fixed
+  sentence; that sentence is all a reader ever sees.
+
+### Conversion retries
+
+A conversion that fails for a transient reason (`queue_busy`,
+`deadline_exceeded`, `worker_boot_failed`, `engine_unavailable`, `trap`)
+queues a `document.convert` job pinned to the document's `storage_path`, and
+the document stays `pending`, which the screens show as converting. Each retry
+runs through the normal, claim-guarded conversion. If the document has a newer
+version, was deleted or is already converted, the job finishes without
+writing. When the retries run out, the job writes the final code to
+`documents.conversion_fallback_reason` and marks the document failed.
+Workspace members then see the reason, with "Automatic retries have ended", in
+the documents list and the in-app viewer. Link viewers see the usual
+failed-preview message. A persistent failure (a damaged file, for example) is
+final at once, as before.
+
+### Reading the dead list
+
+A dead job stays in the table until someone removes it; nothing retries it by
+itself. Whoever runs the deployment reads the list with the processor secret:
+
+```bash
+curl -H "Authorization: Bearer $LIFECYCLE_PROCESSOR_SECRET" \
+  "$APP_URL/api/internal/jobs/dead?limit=50&type=document.convert"
+```
+
+Each entry has the job id, type, workspace id, attempts, error code, safe
+reason, created, last-run and dead times, and the saved progress. It never
+includes the payload, an email address or a raw error. `limit` is 1 to 500
+(default 100); `type` is optional. For the cause behind a code, search the
+server log for the job id. There is no screen for the list yet.
+
+### Time controls on staging
+
+`POST /api/internal/jobs/control` exists only on staging
+(`NEXT_PUBLIC_APP_ENV=staging`) and only for a signed-in user whose email or
+user id is listed in `STAGING_JOB_OPERATORS`. Everywhere else it answers 404,
+and a user not on the list gets 403. Actions:
+
+- `{"action": "run-now", "jobId": "<id>"}` makes a waiting job due now and
+  runs it (without `jobId`, it runs whatever is due).
+- `{"action": "set-date", "date": "<future ISO time>"}` moves job time
+  forward, so back-off and expiry can be tested without waiting;
+  `{"action": "set-date", "date": null}` returns to real time. `GET` on the
+  same route shows the current job time.
