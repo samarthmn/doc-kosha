@@ -25,15 +25,12 @@ import {
   type WatermarkTemplateRow,
 } from "@/lib/watermarks";
 import {
-  signCookie,
   signVerifiedEmailCookie,
-  verifyCookie,
   verifyVerifiedEmailCookie,
 } from "@/server/cookieHelper";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
 import { sanitizeFileName } from "@/server/storage/downloadUtils";
@@ -84,6 +81,10 @@ import {
   toPublicEngineErrorResponse,
   type EngineFailureResult,
 } from "@/server/engineErrors";
+import {
+  isLinkAccessCookieValid,
+  signLinkAccessCookie,
+} from "@/server/linkAccessCookie";
 
 export const maxDuration = 300;
 
@@ -348,7 +349,7 @@ export async function POST(req: NextRequest) {
     const { data: link } = await supabase
       .from("links")
       .select(
-        "id, workspace_id, can_download, apply_watermark, email_verification, nda_gate, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at",
+        "id, workspace_id, can_download, apply_watermark, email_verification, nda_gate, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
       )
       .eq("id", linkId)
       .eq(resourceColumn, resourceId)
@@ -392,14 +393,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const accessPayload =
-      accessCookieValue && verifyCookie<AccessCookiePayload>(accessCookieValue);
     if (
-      !accessPayload ||
-      accessPayload.resourceId !== resourceId ||
-      accessPayload.resourceType !== resourceType ||
-      accessPayload.linkId !== linkId ||
-      (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
+      !isLinkAccessCookieValid(accessCookieValue, {
+        resourceType,
+        resourceId,
+        linkId,
+        passwordHash: link.password_hash,
+      })
     ) {
       return NextResponse.json({ error: "Access expired" }, { status: 401 });
     }
@@ -1075,11 +1075,11 @@ export async function POST(req: NextRequest) {
     });
 
     // Refresh cookies
-    const refreshedAccessValue = signCookie({
+    const refreshedAccessValue = signLinkAccessCookie({
       resourceType,
       resourceId,
       linkId,
-      exp: Date.now() + 60 * 60 * 1000,
+      passwordHash: link.password_hash,
     });
     response.cookies.set(accessCookieName, refreshedAccessValue, {
       httpOnly: true,

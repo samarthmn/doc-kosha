@@ -4,10 +4,10 @@ import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
-import { verifyCookie, verifyVerifiedEmailCookie } from "@/server/cookieHelper";
+import { verifyVerifiedEmailCookie } from "@/server/cookieHelper";
+import { isLinkAccessCookieValid } from "@/server/linkAccessCookie";
 import {
   resolveRequiredWatermarkDefinition,
   type BrandingRecord,
@@ -68,23 +68,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const accessPayload =
-      accessCookieValue && verifyCookie<AccessCookiePayload>(accessCookieValue);
-
-    if (
-      !accessPayload ||
-      accessPayload.resourceId !== resourceId ||
-      accessPayload.resourceType !== resourceType ||
-      accessPayload.linkId !== linkId ||
-      (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
-    ) {
-      return NextResponse.json({ error: "Access expired" }, { status: 401 });
-    }
-
     const { data: linkRow, error: linkError } = await supabase
       .from("links" as never)
       .select(
-        "workspace_id, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, email_verification, watermark_id, open_once, revoked_at, expires_at",
+        "workspace_id, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, email_verification, watermark_id, open_once, revoked_at, expires_at, password_hash",
       )
       .eq("id", linkId)
       .eq(resourceColumn, resourceId)
@@ -103,9 +90,21 @@ export async function POST(req: NextRequest) {
             revoked_at: string | null;
             expires_at: string | null;
             open_once: boolean;
+            password_hash: string | null;
           }
         | null
         | undefined) ?? null;
+
+    if (
+      !isLinkAccessCookieValid(accessCookieValue, {
+        resourceType,
+        resourceId,
+        linkId,
+        passwordHash: link?.password_hash ?? null,
+      })
+    ) {
+      return NextResponse.json({ error: "Access expired" }, { status: 401 });
+    }
 
     if (linkError || !link) {
       return NextResponse.json({ apply: false }, { status: 200 });

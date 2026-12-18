@@ -12,15 +12,12 @@ import {
 } from "@/lib/constants";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
-  signCookie,
   signVerifiedEmailCookie,
-  verifyCookie,
   verifyVerifiedEmailCookie,
 } from "@/server/cookieHelper";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
 import { getMimeType, sanitizeFileName } from "@/server/storage/downloadUtils";
@@ -71,6 +68,10 @@ import {
   engineFailureSchema,
   toPublicEngineErrorResponse,
 } from "@/server/engineErrors";
+import {
+  isLinkAccessCookieValid,
+  signLinkAccessCookie,
+} from "@/server/linkAccessCookie";
 
 export const maxDuration = 180;
 
@@ -496,7 +497,7 @@ export async function POST(req: NextRequest) {
     const { data: linkRow } = await supabase
       .from("links" as never)
       .select(
-        "id, document_id, workspace_id, email_verification, nda_gate, can_download, apply_watermark, dynamic_watermark_variables, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at",
+        "id, document_id, workspace_id, email_verification, nda_gate, can_download, apply_watermark, dynamic_watermark_variables, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
       )
       .eq("id", linkId)
       .eq(resourceColumn, resourceId)
@@ -520,6 +521,7 @@ export async function POST(req: NextRequest) {
             revoked_at: string | null;
             expires_at: string | null;
             open_once: boolean;
+            password_hash: string | null;
           }
         | null
         | undefined) ?? null;
@@ -562,15 +564,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const accessPayload =
-      accessCookieValue && verifyCookie<AccessCookiePayload>(accessCookieValue);
-
     if (
-      !accessPayload ||
-      accessPayload.resourceId !== resourceId ||
-      accessPayload.resourceType !== resourceType ||
-      accessPayload.linkId !== linkId ||
-      (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
+      !isLinkAccessCookieValid(accessCookieValue, {
+        resourceType,
+        resourceId,
+        linkId,
+        passwordHash: link.password_hash,
+      })
     ) {
       return NextResponse.json({ error: "Access expired" }, { status: 401 });
     }
@@ -861,11 +861,11 @@ export async function POST(req: NextRequest) {
       });
 
       // Build 303 redirect response with cookie refresh
-      const refreshedAccessValue = signCookie({
+      const refreshedAccessValue = signLinkAccessCookie({
         resourceType,
         resourceId,
         linkId,
-        exp: Date.now() + 60 * 60 * 1000,
+        passwordHash: link.password_hash,
       });
 
       const headers = new Headers();
@@ -1045,11 +1045,11 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    const refreshedAccessValue = signCookie({
+    const refreshedAccessValue = signLinkAccessCookie({
       resourceType,
       resourceId,
       linkId,
-      exp: Date.now() + 60 * 60 * 1000,
+      passwordHash: link.password_hash,
     });
 
     response.cookies.set(accessCookieName, refreshedAccessValue, {

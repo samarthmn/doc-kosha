@@ -2,15 +2,12 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
-  signCookie,
   signVerifiedEmailCookie,
-  verifyCookie,
   verifyVerifiedEmailCookie,
 } from "@/server/cookieHelper";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
 import {
@@ -73,6 +70,10 @@ import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
 import { logEngineRuntimeFailure } from "@/server/engineRuntimeDiagnostics";
 import { createPublicFileInfrastructureFailureResponse } from "@/server/publicFileRouteDiagnostics";
 import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
+import {
+  isLinkAccessCookieValid,
+  signLinkAccessCookie,
+} from "@/server/linkAccessCookie";
 
 export const maxDuration = 180;
 export const runtime = "nodejs";
@@ -239,7 +240,7 @@ const handleFileRequest = async (
     const { data: link } = await supabase
       .from("links")
       .select(
-        "id, document_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, can_download, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at",
+        "id, document_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, can_download, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
       )
       .eq("id", linkId)
       .eq(resourceColumn, resourceId)
@@ -291,14 +292,13 @@ const handleFileRequest = async (
         headers: { "Content-Type": "application/json" },
       });
     }
-    const accessPayload =
-      accessCookieValue && verifyCookie<AccessCookiePayload>(accessCookieValue);
     if (
-      !accessPayload ||
-      accessPayload.resourceId !== resourceId ||
-      accessPayload.resourceType !== resourceType ||
-      accessPayload.linkId !== linkId ||
-      (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
+      !isLinkAccessCookieValid(accessCookieValue, {
+        resourceType,
+        resourceId,
+        linkId,
+        passwordHash: link.password_hash,
+      })
     ) {
       return new Response(JSON.stringify({ error: "Access expired" }), {
         status: 401,
@@ -773,11 +773,11 @@ const handleFileRequest = async (
         }
 
         // Refresh cookies
-        const refreshedAccessValue = signCookie({
+        const refreshedAccessValue = signLinkAccessCookie({
           resourceType,
           resourceId,
           linkId,
-          exp: Date.now() + 60 * 60 * 1000,
+          passwordHash: link.password_hash,
         });
 
         const headers = new Headers();
@@ -891,11 +891,11 @@ const handleFileRequest = async (
     }
 
     // Refresh access cookie window
-    const refreshedAccessValue = signCookie({
+    const refreshedAccessValue = signLinkAccessCookie({
       resourceType,
       resourceId,
       linkId,
-      exp: Date.now() + 60 * 60 * 1000,
+      passwordHash: link.password_hash,
     });
 
     // Track R2 Class B op (best-effort, async)

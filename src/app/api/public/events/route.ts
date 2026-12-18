@@ -1,19 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
-import {
-  signCookie,
-  verifyCookie,
-  verifyVerifiedEmailCookie,
-} from "@/server/cookieHelper";
+import { verifyCookie, verifyVerifiedEmailCookie } from "@/server/cookieHelper";
 import { getOrCreateAnonymousUserId } from "@/server/analyticsCookieHelper";
+import {
+  isLinkAccessCookieValid,
+  signLinkAccessCookie,
+} from "@/server/linkAccessCookie";
 import { resolveCountryFromHeaders } from "@/modules/advanced-analytics/server/requestMetadata";
 import { PublicSubmissionKind } from "@/lib/analytics/publicSubmissions";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
   getVersionCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
 import {
@@ -74,7 +73,11 @@ type AccessError = {
   message: string;
 };
 
-type AccessResult = { context: AccessContext } | { error: AccessError };
+// The link's password hash travels beside the context, not in it: the
+// context is spread into what the event and feedback handlers receive.
+type AccessResult =
+  | { context: AccessContext; linkPasswordHash: string | null }
+  | { error: AccessError };
 
 const accessError = (
   status: number,
@@ -96,21 +99,14 @@ const cookieValid = (
   resourceType: ResourceType,
   resourceId: string,
   linkId: string,
-) => {
-  const accessPayload = cookieValue
-    ? verifyCookie<AccessCookiePayload>(cookieValue)
-    : null;
-  if (
-    !accessPayload ||
-    accessPayload.resourceId !== resourceId ||
-    accessPayload.resourceType !== resourceType ||
-    accessPayload.linkId !== linkId ||
-    (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
-  ) {
-    return false;
-  }
-  return true;
-};
+  passwordHash: string | null,
+) =>
+  isLinkAccessCookieValid(cookieValue, {
+    resourceType: resourceType as unknown as PublicResourceType,
+    resourceId,
+    linkId,
+    passwordHash,
+  });
 
 const readVerifiedEmail = (
   req: NextRequest,
@@ -142,7 +138,7 @@ async function ensureDocumentAccess(
   const { data: link } = await supabase
     .from("links")
     .select(
-      "id, document_id, data_room_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, show_feedback, apply_watermark, dynamic_watermark_email, open_once, revoked_at, expires_at",
+      "id, document_id, data_room_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, show_feedback, apply_watermark, dynamic_watermark_email, open_once, revoked_at, expires_at, password_hash",
     )
     .eq("id", linkId)
     .maybeSingle();
@@ -195,6 +191,7 @@ async function ensureDocumentAccess(
       TrackerResourceType.Document,
       resourceId,
       linkId,
+      link.password_hash,
     )
   ) {
     return accessError(
@@ -286,6 +283,7 @@ async function ensureDocumentAccess(
       documentFileType: doc.file_type,
       documentStoragePath: doc.storage_path,
     },
+    linkPasswordHash: link.password_hash,
   } as const;
 }
 
@@ -298,7 +296,7 @@ async function ensureDataRoomAccess(
   const { data: link } = await supabase
     .from("links")
     .select(
-      "id, data_room_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, show_feedback, apply_watermark, dynamic_watermark_email, open_once, revoked_at, expires_at",
+      "id, data_room_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, show_feedback, apply_watermark, dynamic_watermark_email, open_once, revoked_at, expires_at, password_hash",
     )
     .eq("id", linkId)
     .eq("data_room_id", resourceId)
@@ -344,6 +342,7 @@ async function ensureDataRoomAccess(
       TrackerResourceType.DataRoom,
       resourceId,
       linkId,
+      link.password_hash,
     )
   ) {
     return accessError(
@@ -401,6 +400,7 @@ async function ensureDataRoomAccess(
       showFeedback: Boolean(link.show_feedback),
       linkResourceType: "data_room",
     },
+    linkPasswordHash: link.password_hash,
   } as const;
 }
 
@@ -705,11 +705,11 @@ export async function POST(req: NextRequest) {
             payload.resourceId,
             payload.linkId,
           );
-          const refreshedAccess = signCookie({
+          const refreshedAccess = signLinkAccessCookie({
             resourceType: cookieResourceType as unknown as PublicResourceType,
             resourceId: payload.resourceId,
             linkId: payload.linkId,
-            exp: Date.now() + 60 * 60 * 1000,
+            passwordHash: access.linkPasswordHash,
           });
           const response = NextResponse.json({
             success: true,
@@ -739,11 +739,11 @@ export async function POST(req: NextRequest) {
           payload.resourceId,
           payload.linkId,
         );
-        const refreshedAccess = signCookie({
-          resourceType: cookieResourceType,
+        const refreshedAccess = signLinkAccessCookie({
+          resourceType: cookieResourceType as unknown as PublicResourceType,
           resourceId: payload.resourceId,
           linkId: payload.linkId,
-          exp: Date.now() + 60 * 60 * 1000,
+          passwordHash: access.linkPasswordHash,
         });
         const response = NextResponse.json(result);
         response.cookies.set(accessCookieName, refreshedAccess, {
@@ -791,11 +791,11 @@ export async function POST(req: NextRequest) {
       payload.resourceId,
       payload.linkId,
     );
-    const refreshedAccess = signCookie({
-      resourceType: cookieResourceType,
+    const refreshedAccess = signLinkAccessCookie({
+      resourceType: cookieResourceType as unknown as PublicResourceType,
       resourceId: payload.resourceId,
       linkId: payload.linkId,
-      exp: Date.now() + 60 * 60 * 1000,
+      passwordHash: access.linkPasswordHash,
     });
 
     const response = NextResponse.json({ success: true });

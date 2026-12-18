@@ -725,6 +725,20 @@ export const setLinkEmailNotify = async (
   }
 };
 
+// Sets or clears a link's password, as the owner's link editor does.
+export const setLinkPasswordHash = async (
+  linkId: string,
+  passwordHash: string | null,
+): Promise<void> => {
+  const { error } = await getServiceClient()
+    .from("links")
+    .update({ password_hash: passwordHash })
+    .eq("id", linkId);
+  if (error) {
+    throw new Error(`Failed to set link password: ${error.message}`);
+  }
+};
+
 // The visits the public events route recorded for a link, oldest first.
 export const getLinkVisits = async (
   linkId: string,
