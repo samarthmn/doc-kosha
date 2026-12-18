@@ -5,10 +5,16 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import {
+  CommentsVisibilitySchema,
   LinkSettingsSchema,
   type LinkSettingsInput,
 } from "@/lib/validators/links";
-import type { Tables, TablesUpdate } from "@/types/generated/supabase";
+import type { LinkCommentsVisibilityColumns } from "@/lib/commentsVisibility";
+import type {
+  Tables,
+  TablesInsert,
+  TablesUpdate,
+} from "@/types/generated/supabase";
 import { trackProductEvent } from "@/lib/analytics/productEvents";
 import {
   createShortCode,
@@ -45,6 +51,8 @@ const LinkUpdateSchema = z.object({
     .optional(),
   show_feedback: z.boolean().optional(),
   comments_enabled: z.boolean().optional(),
+  // Changing it never changes existing threads: each keeps its own mode.
+  comments_visibility: CommentsVisibilitySchema.optional(),
   name: z.string().trim().min(1).max(120).optional(),
   custom_slug: z.string().trim().max(64).optional().nullable(),
   collect_email_for_analytics: z.boolean().optional(),
@@ -142,6 +150,10 @@ export const useLinks = (): UseLinksResult => {
       const dynamicDateTime = payload.dynamic_watermark_datetime ?? false;
       const dynamicAny = dynamicEmail || dynamicIp || dynamicDateTime;
       const commentsEnabled = payload.comments_enabled ?? false;
+      // Comments exist on document links only; room links stay shared.
+      const commentsVisibility = targetDocumentId
+        ? payload.comments_visibility
+        : "shared";
       if (payload.nda_gate) {
         if (!ndaTemplateId) {
           throw new Error(
@@ -199,50 +211,55 @@ export const useLinks = (): UseLinksResult => {
           continue;
         }
 
+        const linkInsert: TablesInsert<"links"> &
+          LinkCommentsVisibilityColumns = {
+          ...(options.id ? { id: options.id } : {}),
+          workspace_id: workspaceId,
+          document_id: targetDocumentId,
+          folder_id: null,
+          data_room_id: targetDataRoomId,
+          password_hash,
+          name: payload.name,
+          short_code: shortCode,
+          custom_slug: normalizedCustomSlug,
+          email_notify: payload.email_notify ?? false,
+          expires_at: payload.expires_at ?? null,
+          can_download: payload.can_download ?? false,
+          email_verification: emailVerification,
+          screenshot_protection: payload.screenshot_protection ?? true,
+          apply_watermark: payload.apply_watermark ?? false,
+          watermark_id: payload.apply_watermark
+            ? (payload.watermark_id ?? null)
+            : null,
+          dynamic_watermark_variables: payload.apply_watermark
+            ? dynamicAny
+            : false,
+          dynamic_watermark_email: payload.apply_watermark
+            ? dynamicEmail
+            : false,
+          dynamic_watermark_ip: payload.apply_watermark ? dynamicIp : false,
+          dynamic_watermark_datetime: payload.apply_watermark
+            ? dynamicDateTime
+            : false,
+          nda_gate: payload.nda_gate ?? false,
+          nda_template_id: ndaTemplateId,
+          nda_template_snapshot_html: ndaTemplateSnapshotHtml,
+          show_qas: payload.show_qas ?? false,
+          curated_qas: payload.curated_qas ?? [],
+          show_feedback: payload.show_feedback ?? true,
+          comments_enabled: commentsEnabled,
+          collect_email_for_analytics:
+            payload.collect_email_for_analytics ?? false,
+          public_language_override: payload.public_language_override ?? null,
+          revoked_at: null,
+          created_by: userRes.user.id,
+          comments_visibility: commentsVisibility,
+        };
         const { data, error } = await supabase
           .from("links")
-          .insert({
-            ...(options.id ? { id: options.id } : {}),
-            workspace_id: workspaceId,
-            document_id: targetDocumentId,
-            folder_id: null,
-            data_room_id: targetDataRoomId,
-            password_hash,
-            name: payload.name,
-            short_code: shortCode,
-            custom_slug: normalizedCustomSlug,
-            email_notify: payload.email_notify ?? false,
-            expires_at: payload.expires_at ?? null,
-            can_download: payload.can_download ?? false,
-            email_verification: emailVerification,
-            screenshot_protection: payload.screenshot_protection ?? true,
-            apply_watermark: payload.apply_watermark ?? false,
-            watermark_id: payload.apply_watermark
-              ? (payload.watermark_id ?? null)
-              : null,
-            dynamic_watermark_variables: payload.apply_watermark
-              ? dynamicAny
-              : false,
-            dynamic_watermark_email: payload.apply_watermark
-              ? dynamicEmail
-              : false,
-            dynamic_watermark_ip: payload.apply_watermark ? dynamicIp : false,
-            dynamic_watermark_datetime: payload.apply_watermark
-              ? dynamicDateTime
-              : false,
-            nda_gate: payload.nda_gate ?? false,
-            nda_template_id: ndaTemplateId,
-            nda_template_snapshot_html: ndaTemplateSnapshotHtml,
-            show_qas: payload.show_qas ?? false,
-            curated_qas: payload.curated_qas ?? [],
-            show_feedback: payload.show_feedback ?? true,
-            comments_enabled: commentsEnabled,
-            collect_email_for_analytics:
-              payload.collect_email_for_analytics ?? false,
-            public_language_override: payload.public_language_override ?? null,
-            revoked_at: null,
-            created_by: userRes.user.id,
-          })
+          // Widened to the generated type until it is regenerated with the
+          // Sprint 3 column; the object still carries comments_visibility.
+          .insert(linkInsert as TablesInsert<"links">)
           .select("*")
           .single();
 
@@ -295,7 +312,7 @@ export const useLinks = (): UseLinksResult => {
         throw new Error("Invalid payload");
       }
       const u = parsed.data;
-      const updates: TablesUpdate<"links"> = {};
+      const updates: TablesUpdate<"links"> & LinkCommentsVisibilityColumns = {};
       const touchesVerifiedEmailPolicy = [
         u.email_verification,
         u.nda_gate,
@@ -353,6 +370,8 @@ export const useLinks = (): UseLinksResult => {
         updates.show_feedback = u.show_feedback;
       if (u.comments_enabled !== undefined)
         updates.comments_enabled = u.comments_enabled;
+      if (u.comments_visibility !== undefined)
+        updates.comments_visibility = u.comments_visibility;
       if (u.name !== undefined) updates.name = u.name;
       if (u.custom_slug !== undefined) {
         const { data: linkRow, error: linkRowError } = await supabase
@@ -401,7 +420,8 @@ export const useLinks = (): UseLinksResult => {
 
       const { data, error } = await supabase
         .from("links")
-        .update(updates)
+        // Widened until the generated type has comments_visibility.
+        .update(updates as TablesUpdate<"links">)
         .eq("id", id)
         .select("*")
         .single();

@@ -95,6 +95,11 @@ import {
   type PresetComparable,
 } from "@/components/links/linkPresetComparable";
 import { deriveEmailVerification } from "@/components/links/linkSettingsRules";
+import {
+  COMMENTS_VISIBILITY_VALUES,
+  readLinkCommentsVisibility,
+  type CommentsVisibility,
+} from "@/lib/commentsVisibility";
 import { canUseCustomDomain } from "@/modules/custom-domains/entitlements";
 import { prepareAlcRulesApply } from "@/modules/public-links";
 import { mapWorkspaceSubscriptionRow } from "@/modules/billing/subscriptionMapper";
@@ -147,6 +152,7 @@ const defaultSettings: LinkSettings = {
   showQnA: false,
   showFeedback: false,
   commentsEnabled: false,
+  commentsVisibility: "shared",
   qaPairs: [],
   allowedEmails: [],
   blockedEmails: [],
@@ -882,6 +888,11 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
       );
       const commentsEnabled =
         resourceType === "document" ? Boolean(input.commentsEnabled) : false;
+      // Comments exist on document links only; a room link stays shared.
+      const commentsVisibility: CommentsVisibility =
+        resourceType === "document" && input.commentsVisibility === "private"
+          ? "private"
+          : "shared";
       const emailVerification = deriveEmailVerification(
         {
           collectEmailsForAnalytics: collectEmails,
@@ -914,6 +925,7 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
         allowedGroupIds,
         blockedGroupIds,
         commentsEnabled,
+        commentsVisibility,
         publicLanguageOverride: normalizePublicLanguageOverride(
           input.publicLanguageOverride,
         ),
@@ -995,6 +1007,14 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
       }
       if (typeof source.commentsEnabled === "boolean") {
         next.commentsEnabled = source.commentsEnabled;
+      }
+      if (
+        (COMMENTS_VISIBILITY_VALUES as readonly unknown[]).includes(
+          source.commentsVisibility,
+        )
+      ) {
+        next.commentsVisibility =
+          source.commentsVisibility as CommentsVisibility;
       }
       if (
         source.publicLanguageOverride === null ||
@@ -1100,6 +1120,10 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
           showFeedback: settings.showFeedback,
           commentsEnabled:
             resourceType === "document" ? settings.commentsEnabled : false,
+          commentsVisibility:
+            resourceType === "document"
+              ? settings.commentsVisibility
+              : "shared",
           publicLanguageOverride: settings.publicLanguageOverride,
           qaPairs: settings.qaPairs.filter(
             (qa) => qa.question.trim() && qa.answer.trim(),
@@ -1158,6 +1182,8 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
       showFeedback: settings.showFeedback,
       commentsEnabled:
         resourceType === "document" ? settings.commentsEnabled : false,
+      commentsVisibility:
+        resourceType === "document" ? settings.commentsVisibility : "shared",
       publicLanguageOverride: settings.publicLanguageOverride,
       qaPairs: settings.qaPairs.filter(
         (qa) => qa.question.trim() && qa.answer.trim(),
@@ -1451,6 +1477,7 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
         showQnA: Boolean(link.show_qas),
         showFeedback: Boolean(link.show_feedback),
         commentsEnabled: Boolean(link.comments_enabled),
+        commentsVisibility: readLinkCommentsVisibility(link),
         publicLanguageOverride: normalizePublicLanguageOverride(
           (link as { public_language_override?: string | null })
             .public_language_override,
@@ -1744,6 +1771,10 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
             resourceType === "document"
               ? Boolean(settings.commentsEnabled)
               : false,
+          comments_visibility:
+            resourceType === "document"
+              ? settings.commentsVisibility
+              : "shared",
           public_language_override: settings.publicLanguageOverride,
           name: trimmedName,
           custom_slug: settings.customSlug ? settings.customSlug : null,
@@ -1820,6 +1851,10 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
             resourceType === "document"
               ? Boolean(settings.commentsEnabled)
               : false,
+          comments_visibility:
+            resourceType === "document"
+              ? settings.commentsVisibility
+              : "shared",
           public_language_override: settings.publicLanguageOverride,
           name: trimmedName,
           custom_slug: settings.customSlug ? settings.customSlug : null,

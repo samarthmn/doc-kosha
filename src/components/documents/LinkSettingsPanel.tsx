@@ -61,6 +61,7 @@ import {
   type PresetComparable,
 } from "@/components/links/linkPresetComparable";
 import { deriveEmailVerification } from "@/components/links/linkSettingsRules";
+import type { CommentsVisibility } from "@/lib/commentsVisibility";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   normalizeShareSlug,
@@ -109,6 +110,8 @@ export interface LinkSettings {
   showQnA: boolean;
   showFeedback: boolean;
   commentsEnabled: boolean;
+  /** Private: each verified viewer sees only their own threads. */
+  commentsVisibility: CommentsVisibility;
   qaPairs: QAPair[];
   allowedEmails: string[];
   blockedEmails: string[];
@@ -218,6 +221,7 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const emailSchema = useMemo(() => z.string().email(), []);
   const commentsVisibilityId = useId();
+  const commentsModeId = useId();
   const watermarkModesNoteId = useId();
   const [newAllowlistEmail, setNewAllowlistEmail] = useState("");
   const [allowlistError, setAllowlistError] = useState<string | null>(null);
@@ -1118,6 +1122,7 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
             showQnA: settings.showQnA,
             showFeedback: settings.showFeedback,
             commentsEnabled: settings.commentsEnabled,
+            commentsVisibility: settings.commentsVisibility,
             publicLanguageOverride: settings.publicLanguageOverride,
             qaPairs: settings.qaPairs,
             ndaRequired: settings.ndaRequired,
@@ -1168,7 +1173,13 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
       }
       if (getBool("showQnA")) chips.push("Q&A");
       if (getBool("showFeedback")) chips.push("Feedback");
-      if (getBool("commentsEnabled")) chips.push("Comments");
+      if (getBool("commentsEnabled")) {
+        chips.push(
+          (json as Record<string, unknown>).commentsVisibility === "private"
+            ? "Private comments"
+            : "Comments",
+        );
+      }
       if (!editingExisting && getBool("ndaRequired")) chips.push("NDA");
     }
     return chips;
@@ -1248,11 +1259,16 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
     if (settings.showQnA) chips.push("Q&A");
     if (settings.showFeedback) chips.push("Feedback");
     if (resourceType === "document" && settings.commentsEnabled)
-      chips.push("Comments");
+      chips.push(
+        settings.commentsVisibility === "private"
+          ? "Private comments"
+          : "Comments",
+      );
     return chips;
   }, [
     settings.downloadEnabled,
     settings.commentsEnabled,
+    settings.commentsVisibility,
     settings.dynamicWatermarkEmail,
     settings.dynamicWatermarkDateTime,
     settings.dynamicWatermarkIp,
@@ -1452,8 +1468,9 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                                 id={commentsVisibilityId}
                                 className="text-xs text-muted-foreground"
                               >
-                                Everyone who opens this link can read every
-                                comment.
+                                {settings.commentsVisibility === "private"
+                                  ? "Each viewer sees only their own threads and your team's replies."
+                                  : "Everyone who opens this link can read every comment."}
                               </p>
                             </div>
                             <Switch
@@ -1466,9 +1483,78 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                             />
                           </div>
                           {settings.commentsEnabled ? (
-                            <p className="text-xs text-muted-foreground">
-                              Viewers must verify email (OTP) before posting.
-                            </p>
+                            <>
+                              <p className="text-xs text-muted-foreground">
+                                Viewers must verify email (OTP) before posting.
+                              </p>
+                              <fieldset className="space-y-2 rounded-md border p-3">
+                                <legend className="px-1 text-sm font-medium">
+                                  Who sees comments
+                                </legend>
+                                <RadioGroup
+                                  value={settings.commentsVisibility}
+                                  onValueChange={(value) =>
+                                    update(
+                                      "commentsVisibility",
+                                      value === "private"
+                                        ? "private"
+                                        : "shared",
+                                    )
+                                  }
+                                  aria-describedby={commentsModeId}
+                                  className="flex flex-col gap-3"
+                                >
+                                  <div className="flex items-start space-x-2">
+                                    <RadioGroupItem
+                                      value="shared"
+                                      id={`${commentsModeId}-shared`}
+                                      className="mt-1"
+                                    />
+                                    <div className="grid gap-1.5 leading-none">
+                                      <Label
+                                        htmlFor={`${commentsModeId}-shared`}
+                                        className="cursor-pointer font-medium"
+                                      >
+                                        Shared
+                                      </Label>
+                                      <p className="text-xs text-muted-foreground">
+                                        Everyone who opens this link reads every
+                                        thread.
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-start space-x-2">
+                                    <RadioGroupItem
+                                      value="private"
+                                      id={`${commentsModeId}-private`}
+                                      className="mt-1"
+                                    />
+                                    <div className="grid gap-1.5 leading-none">
+                                      <Label
+                                        htmlFor={`${commentsModeId}-private`}
+                                        className="cursor-pointer font-medium"
+                                      >
+                                        Private
+                                      </Label>
+                                      <p className="text-xs text-muted-foreground">
+                                        Each verified viewer sees only the
+                                        threads they started and your
+                                        team&apos;s replies. Threads your team
+                                        starts here stay team-only.
+                                      </p>
+                                    </div>
+                                  </div>
+                                </RadioGroup>
+                                <p
+                                  id={commentsModeId}
+                                  className="text-xs text-muted-foreground"
+                                >
+                                  Existing threads keep the setting they were
+                                  started with. Switching to shared never shows
+                                  earlier private threads to other viewers.
+                                </p>
+                              </fieldset>
+                            </>
                           ) : null}
                         </div>
                       ) : null}
