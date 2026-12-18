@@ -53,7 +53,7 @@ the release checks below.
 ## Build settings
 
 Use the Next.js framework preset and Node.js `24.x`. The repository pins pnpm
-`11.25.0` and DocYantra `0.0.28`. Its workspace configuration installs
+`11.25.0` and DocYantra `0.0.29`. Its workspace configuration installs
 DocYantra from npmjs.com, like every other dependency, and selects the hoisted
 dependency layout required by the Vercel function packager.
 

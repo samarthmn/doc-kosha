@@ -31,7 +31,7 @@ import {
   swapInLocalEngine,
 } from "../../scripts/local-engine.mjs";
 
-const VERSION = "0.0.28";
+const VERSION = "0.0.29";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const PINS = Object.fromEntries(ENGINE_PACKAGES.map((name) => [name, VERSION]));
 
@@ -156,17 +156,17 @@ test("readLocalEngineManifest rejects a missing or malformed local-engine.json",
 
 test("a local build whose version differs from the app's pin is refused", (t) => {
   const pack = path.join(makeScratch(t), "pack");
-  writePack(pack, { version: "0.0.29" });
+  writePack(pack, { version: "0.0.30" });
   const verdict = checkSwapAllowed(readLocalEngineManifest(pack), PINS);
   assert.equal(verdict.ok, false);
   assert.match(
     verdict.ok ? "" : verdict.reason,
-    /doc-yantra-fonts is 0\.0\.29 in the local build, but the app pins 0\.0\.28/u,
+    /doc-yantra-fonts is 0\.0\.30 in the local build, but the app pins 0\.0\.29/u,
   );
   assert.deepEqual(
     checkSwapAllowed(readLocalEngineManifest(pack), {
       ...PINS,
-      ...Object.fromEntries(ENGINE_PACKAGES.map((name) => [name, "0.0.29"])),
+      ...Object.fromEntries(ENGINE_PACKAGES.map((name) => [name, "0.0.30"])),
     }),
     { ok: true },
   );
@@ -294,7 +294,7 @@ test("a refused swap leaves the installed packages untouched", (t) => {
   const root = makeScratch(t);
   writeApp(root);
   const pack = path.join(root, LOCAL_ENGINE_DIRECTORY);
-  writePack(pack, { version: "0.0.29" });
+  writePack(pack, { version: "0.0.30" });
   assert.throws(
     () =>
       installLocalEngine({
@@ -303,7 +303,7 @@ test("a refused swap leaves the installed packages untouched", (t) => {
         pins: PINS,
         yantraRoot: "/work/doc-yantra",
       }),
-    /the app pins 0\.0\.28/u,
+    /the app pins 0\.0\.29/u,
   );
   for (const name of ENGINE_PACKAGES) {
     assert.equal(packageState(installedDirectory(root, name)), "release");
@@ -526,7 +526,7 @@ test("readAppPins counts versions, not lockfile keys", (t) => {
   );
   assert.throws(
     () => readAppPins(root),
-    /must lock exactly one version of .+doc-yantra; it locks 0\.0\.27, 0\.0\.28/u,
+    /must lock exactly one version of .+doc-yantra; it locks 0\.0\.27, 0\.0\.29/u,
   );
 });
 

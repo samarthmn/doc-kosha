@@ -242,7 +242,7 @@ the suite; a partially migrated database is not a valid test environment.
 
 ## Provider expectations
 
-DocYantra is the mandatory direct `0.0.28` dependency (open source, AGPL-3.0-or-later) and handles the
+DocYantra is the mandatory direct `0.0.29` dependency (open source, AGPL-3.0-or-later) and handles the
 document-processing operations within its validated envelope. Package and
 capability failures must produce typed failures and fail closed; there is no
 provider-selection variable or fallback provider.

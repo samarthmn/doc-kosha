@@ -14,7 +14,7 @@ DocKosha has one public source edition. DocKosha Cloud is the managed service
 operated by Sublime Innovation Technologies Limited. Both the application and
 its document-processing engine are open source. Inspect the code, contribute,
 or self-host at your own risk without official support. Its mandatory
-DocYantra `0.0.28` dependency is open source under AGPL-3.0-or-later at
+DocYantra `0.0.29` dependency is open source under AGPL-3.0-or-later at
 [github.com/samarthmn/doc-yantra](https://github.com/samarthmn/doc-yantra).
 
 Source: [DocKosha](https://github.com/samarthmn/doc-kosha) ·

@@ -14,8 +14,8 @@ export const LOCAL_ENGINE_MARKER_FILE = ".dockosha-local-engine.json";
 
 /**
  * The newest engine release that cannot open the Sprint 2 engine test files.
- * The Sprint 2 engine work reaches npmjs.com in the owner's next release;
- * until the app moves to it, only the local build (`pnpm engine:local`) can.
+ * The Sprint 2 engine work first reached npmjs.com in 0.0.29; an older
+ * release skips, and only a local build (`pnpm engine:local`) can stand in.
  */
 const LAST_RELEASE_WITHOUT_SPRINT_2_ENGINE = "0.0.28";
 

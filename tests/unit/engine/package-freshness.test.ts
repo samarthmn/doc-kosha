@@ -9,19 +9,19 @@ import { getEngineProvider } from "./provider";
 const ADAPTER = "@samarthmn/dockosha-provider-docyantra";
 const FONTS = "@samarthmn/doc-yantra-fonts";
 const ENGINES = ["@samarthmn/doc-yantra", "@samarthmn/doc-yantra-office"];
-const VERSION = "0.0.28";
-// The 0.0.28 tarballs on npmjs.com are byte-identical to the ones the app
-// first locked. These are the four integrity values from origin/staging's
-// pnpm-lock.yaml, so moving the registry must never change them.
+const VERSION = "0.0.29";
+// The four 0.0.29 integrity values, each equal to
+// `npm view @samarthmn/<name>@0.0.29 dist.integrity` on npmjs.com, so a
+// lockfile change can never swap the released bytes.
 const LOCKED_INTEGRITY: Record<string, string> = {
   [ADAPTER]:
-    "sha512-hDydKWqI0jrddFIjVor2TrKZzy1+OW3uVKUppgwtCzJ7nvkS6X/CSAZ6DCXHMApMRKjBz3PL352LlRo5dg1T9g==",
+    "sha512-Uzy50B7qvBQ9XNirx3MMgg0yhuVYijPeqKoKRaHhOU18rKxKRGigtS96855/4LtqIGrseYJEYuABhs66y59E/g==",
   [FONTS]:
-    "sha512-G7oAJ2qhK8VzKwAjMDo18sWizmnfyrNdlwQu5LfolfpV2goiMvWBxkiQyQ5n1dnTg8HPG2MrQXtrNzu23fdAbQ==",
+    "sha512-S5GWxCpsg5NXjmgYktN4PEVho/izS51HHQ6tQGoWUwgFPv2dNw1eo9DUv0JI/qX30rieqpEbZo4IZXf6RfsGdQ==",
   [ENGINES[0]]:
-    "sha512-BK4Cc2PEMbiQuWC5IRgeBthCXdO5HlpHhB0ETBucx9TYpU8XIFFR8trLToc+iks/70YjHZtlzEZIh/NA7zYMVw==",
+    "sha512-6i8qkwhnO/PCKEsmYCGfKlmtmgsO5gZTXOGtWuVM1aUJHX5k3KJ3BVpL2wwXnyZIJlerzKoklkLAZErSnf1DAQ==",
   [ENGINES[1]]:
-    "sha512-nFgB2JJ66JthkeUPfx/xCLbNAVT4i11qEpUHk/FbZiQkit8EMv7wk2yMUqG97aO3jMvjipDMYaGfxUStyiIUXQ==",
+    "sha512-aN5Cd0aTLVddcni1yNTq9gGd92tds7bCtSKFN8NkK5pvM9IzOk5CDzeEbSGIwuYe3cdZuS8ZAheOItpSIMKuDw==",
 };
 const NPMJS_REGISTRY = "https://registry.npmjs.org/";
 // Built from parts so that this file never names the retired registry or its
@@ -134,7 +134,7 @@ test("DocKosha records exact registry-style engine dependencies", () => {
     assert.equal(
       entry.match(/integrity: (sha512-[A-Za-z0-9+/]+={0,2})/u)?.[1],
       LOCKED_INTEGRITY[name],
-      `${name} must keep the integrity it was first locked with`,
+      `${name} must keep the integrity released on npmjs.com`,
     );
     const tarball = entry.match(/tarball: ([^,}\s]+)/u)?.[1];
     if (tarball !== undefined) {

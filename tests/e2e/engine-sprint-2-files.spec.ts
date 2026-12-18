@@ -18,9 +18,9 @@ import { getNewestMailpitMessageId, waitForOtpCode } from "./helpers/mailpit";
 import { provisionCoreWorkspace } from "./helpers/provision";
 import { uniqueEmail, uniqueName } from "./helpers/random";
 
-// Needs the Sprint 2 engine build (`pnpm engine:local`), so it is tagged
-// @engine and runs only through `pnpm e2e:engine`. On a release that cannot
-// open these files (0.0.28 and older) it skips and says why.
+// Needs the Sprint 2 engine (release 0.0.29 or later, or `pnpm engine:local`),
+// so it is tagged @engine and runs only through `pnpm e2e:engine`. On a
+// release that cannot open these files (0.0.28 and older) it skips and says why.
 const SKIP_REASON = sprint2EngineSkipReason(readInstalledEngine());
 const FOLDER = path.join(process.cwd(), "tests/fixtures/sprint-2-engine");
 const FILES = [

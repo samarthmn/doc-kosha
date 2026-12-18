@@ -39,7 +39,7 @@ export function SelfHostingContent() {
           starts local object storage; it is not a production app installer.
         </p>
         <p className="mt-4 max-w-3xl leading-7 text-muted-foreground">
-          DocYantra 0.0.28 runs inside the application as Rust and WebAssembly
+          DocYantra 0.0.29 runs inside the application as Rust and WebAssembly
           packages. There is no separate document-processing server or fallback
           converter. Its packages install from npmjs.com, with no token or
           registry login.

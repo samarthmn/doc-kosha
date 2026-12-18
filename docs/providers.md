@@ -35,11 +35,18 @@ retryability, and structured detail. The code inventory includes
 
 ## DocYantra provider
 
-DocYantra is the mandatory direct `0.0.28` dependency. It implements the
+DocYantra is the mandatory direct `0.0.29` dependency. It implements the
 document-processing contract for PDF and Office conversion, merge, watermark,
 page count, and redaction. Its validated size, format, and fidelity envelope is
 authoritative: unsupported work returns a typed failure and never falls back to
 another provider or a degraded converter.
+
+The `0.0.29` release carries the Sprint 2 engine work: Office charts with
+automatic axis scales, default styling and combo charts; all 187 PowerPoint
+preset shapes; SmartArt drawn from its saved drawing; fill and line opacity;
+GIF and TIFF pictures; page tools, stamps, metadata and images-to-PDF exports;
+and redaction that removes document data and re-checks the stored bytes. Work
+outside the validated envelope still fails closed.
 
 The `0.0.26` release adds bounded legacy Excel Notes and validated glyph bounds
 for embedded static TrueType CID fonts using Identity-H with an explicit
