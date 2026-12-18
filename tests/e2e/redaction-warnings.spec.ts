@@ -88,7 +88,16 @@ for (const mode of ["replace", "new"] as const) {
       let uploadPreparations = 0;
       let replacements = 0;
       let insertions = 0;
+      let serverFinishes = 0;
+      const finishStatuses: number[] = [];
       const uploadedBytes: Buffer[] = [];
+      page.on("response", (response) => {
+        if (
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname === "/api/documents/finish-upload"
+        )
+          finishStatuses.push(response.status());
+      });
       page.on("request", (request) => {
         const pathname = new URL(request.url()).pathname;
         if (
@@ -103,6 +112,11 @@ for (const mode of ["replace", "new"] as const) {
           replacements += 1;
         if (request.method() === "POST" && pathname === "/rest/v1/documents")
           insertions += 1;
+        if (
+          request.method() === "POST" &&
+          pathname === "/api/documents/finish-upload"
+        )
+          serverFinishes += 1;
         if (
           request.method() === "PUT" &&
           request.headers()["content-type"] === "application/pdf"
@@ -213,8 +227,21 @@ for (const mode of ["replace", "new"] as const) {
       expect(uploadPreparations).toBe(1);
       expect(uploadedBytes).toHaveLength(1);
       expect(uploadedBytes[0].equals(generated[2])).toBe(true);
-      expect(replacements).toBe(mode === "replace" ? 1 : 0);
-      expect(insertions).toBe(mode === "new" ? 1 : 0);
+      // Sprint 3 (task 12): with UPLOAD_FINISH_MODE=server (the default) the
+      // server verifies the stored PDF and records the copy or the
+      // replacement; the browser asks once and writes no document itself.
+      // UPLOAD_FINISH_MODE=client: the server answers 409 (client mode) and
+      // the browser takes the path from before.
+      expect(serverFinishes).toBe(1);
+      if (process.env.UPLOAD_FINISH_MODE === "client") {
+        expect(finishStatuses).toEqual([409]);
+        expect(replacements).toBe(mode === "replace" ? 1 : 0);
+        expect(insertions).toBe(mode === "new" ? 1 : 0);
+      } else {
+        expect(finishStatuses).toEqual([200]);
+        expect(replacements).toBe(0);
+        expect(insertions).toBe(0);
+      }
     } finally {
       await fixture.cleanup();
     }
