@@ -31,6 +31,8 @@ const SignRequestSchema = z
     documentId: z.string().uuid().optional(),
     dataRoomId: z.string().uuid().optional(),
     fullName: z.string().min(1).max(255),
+    /** A room link's password: it precedes the NDA step there. */
+    password: z.string().optional(),
     signature: z
       .string()
       .min(1, "Invalid signature")
@@ -106,6 +108,8 @@ export type NdaSignGateInput = {
   linkId: string;
   documentId?: string;
   dataRoomId?: string;
+  /** A room link's password, when no access cookie proves it. */
+  password?: string;
 };
 
 /** What the signature is recorded with, on either path. */
@@ -132,7 +136,8 @@ export const handleNdaSign = async (
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid request" }, { status: 400 });
     }
-    const { linkId, documentId, dataRoomId, fullName, signature } = parsed.data;
+    const { linkId, documentId, dataRoomId, fullName, signature, password } =
+      parsed.data;
     const resourceType: PublicResourceType = documentId
       ? TrackerResourceType.Document
       : TrackerResourceType.DataRoom;
@@ -147,6 +152,7 @@ export const handleNdaSign = async (
       );
     }
 
+    // Every check runs before anything is stored, drawn or sent.
     const supabase = createSupabaseServiceClient();
     const access = await gate({
       req,
@@ -154,6 +160,7 @@ export const handleNdaSign = async (
       linkId,
       documentId,
       dataRoomId,
+      password,
     });
     if (access instanceof Response) return access;
     const {

@@ -375,10 +375,18 @@ export type PublicLinkAccessInput =
       email: string;
     })
   | (InputBase & {
-      operation: "nda.status" | "nda.sign";
+      operation: "nda.status";
       linkId: string;
       documentId?: string;
       dataRoomId?: string;
+    })
+  | (InputBase & {
+      operation: "nda.sign";
+      linkId: string;
+      documentId?: string;
+      dataRoomId?: string;
+      /** A room link's password, when no access cookie proves it. */
+      password?: string;
     })
   | (InputBase & {
       operation: "events";

@@ -69,20 +69,38 @@ type ResolveCtx = {
   normalizedScopedEmail: string | null;
 };
 
-const linkOf = (ctx: ResolveCtx): PublicLinkRow => {
+/**
+ * What the link steps below read and write. `resolve` and `nda.sign` share
+ * the availability, host, password and list steps, so both answer alike.
+ */
+export type LinkStepCtx = {
+  req: NextRequest;
+  supabase: ServiceClient;
+  linkId: string;
+  link: PublicLinkRow | null;
+  publicLanguage: PublicLanguage | null | undefined;
+  host: HostContext;
+  password: string | undefined;
+  passwordMatches: boolean;
+  hasConsumedOpenOnceAccess: boolean;
+  restricted: boolean;
+};
+
+const linkOf = (ctx: { link: PublicLinkRow | null }): PublicLinkRow => {
   if (!ctx.link) throw new Error("public-link access: link gate missing");
   return ctx.link;
 };
 
-const languageOf = (ctx: ResolveCtx): PublicLanguage =>
-  ctx.publicLanguage as PublicLanguage;
+const languageOf = (ctx: {
+  publicLanguage: PublicLanguage | null | undefined;
+}): PublicLanguage => ctx.publicLanguage as PublicLanguage;
 
 const json = (
-  ctx: ResolveCtx,
+  ctx: { publicLanguage: PublicLanguage | null | undefined },
   body: Record<string, unknown>,
   status: number,
 ): PublicLinkAccessDenied =>
-  denyJson(withLanguage(body, ctx.publicLanguage), status);
+  denyJson(withLanguage(body, ctx.publicLanguage ?? undefined), status);
 
 const ACCESS_EVALUATION_UNAVAILABLE = {
   error: "Access evaluation is temporarily unavailable",
@@ -131,14 +149,14 @@ const entitlementGate: Gate<ResolveCtx> = {
       : json(ctx, { error: "Link not found", code: "NOT_FOUND" }, 404),
 };
 
-const hostGate: Gate<ResolveCtx> = {
+export const linkHostGate = <Ctx extends LinkStepCtx>(): Gate<Ctx> => ({
   name: "host",
   run: async (ctx) => {
     const hostCheck = await ensureHostAccess(
       ctx.req,
       ctx.supabase,
       linkOf(ctx).workspace_id,
-      ctx.publicLanguage,
+      ctx.publicLanguage ?? undefined,
     );
     if (!hostCheck.ok) {
       return denyResponse(hostCheck.response, { code: null, error: null });
@@ -146,10 +164,13 @@ const hostGate: Gate<ResolveCtx> = {
     ctx.host = hostCheck.context;
     return null;
   },
-};
+});
 
-const revokedOrExpired = (
-  ctx: ResolveCtx,
+const hostGate: Gate<ResolveCtx> = linkHostGate<ResolveCtx>();
+
+/** The availability step: 410 `REVOKED` or 410 `EXPIRED`. */
+export const revokedOrExpired = (
+  ctx: LinkStepCtx,
   options: { allowConsumedOpenOnce: boolean },
 ): PublicLinkAccessDenied | null => {
   const link = linkOf(ctx);
@@ -169,9 +190,9 @@ const revokedOrExpired = (
  * The password step. A valid access cookie of any of `cookieScopes` stands in
  * for the password; otherwise it is checked under the per-link rate limit.
  */
-const passwordGate = (
-  cookieScopes: (ctx: ResolveCtx) => Array<["document" | "data_room", string]>,
-): Gate<ResolveCtx> => ({
+export const passwordGate = <Ctx extends LinkStepCtx>(
+  cookieScopes: (ctx: Ctx) => Array<["document" | "data_room", string]>,
+): Gate<Ctx> => ({
   name: "password",
   run: async (ctx) => {
     const link = linkOf(ctx);
@@ -327,8 +348,9 @@ const ndaGate = (
   },
 });
 
-const blockedOrNotAllowed = (
-  ctx: ResolveCtx,
+/** The room link's lists: the block list, and the allow list without room rules. */
+export const blockedOrNotAllowed = (
+  ctx: Pick<LinkStepCtx, "restricted" | "publicLanguage">,
   allowlist: Awaited<ReturnType<typeof fetchLinkAllowlistStatus>>,
 ): PublicLinkAccessDenied | null => {
   const notAllowed = () =>

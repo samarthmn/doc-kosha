@@ -1320,7 +1320,10 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
           credentials: "include",
           body: JSON.stringify({
             linkId,
-            ...(dataRoomId ? { dataRoomId } : { documentId }),
+            // A room link checks its password before the NDA step.
+            ...(dataRoomId
+              ? { dataRoomId, password: gatePassword.trim() || undefined }
+              : { documentId }),
             fullName: ndaFullName.trim(),
             signature: signaturePayload,
           }),

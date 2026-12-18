@@ -238,7 +238,14 @@ export const decidePublicLinkAccess = async <Op extends PublicLinkOperation>(
           dataRoomId,
         });
       case "nda.sign":
-        return decideNdaSign({ req, supabase, linkId, documentId, dataRoomId });
+        return decideNdaSign({
+          req,
+          supabase,
+          linkId,
+          documentId,
+          dataRoomId,
+          password: anyInput.password as string | undefined,
+        });
       case "events":
         return decideEvents({
           req,

@@ -1357,6 +1357,8 @@ const PublicDataRoomViewerContent: React.FC<
           body: JSON.stringify({
             linkId,
             dataRoomId,
+            // A room link checks its password before the NDA step.
+            password: gatePassword || undefined,
             fullName: ndaFullName.trim(),
             signature: signaturePayload,
           }),

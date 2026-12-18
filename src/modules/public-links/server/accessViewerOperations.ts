@@ -43,15 +43,24 @@ import {
   ROOM_DISABLED_ERROR,
   ROOM_DISABLED_STATUS,
   runGates,
+  withLanguage,
   type EmailCookiePayload,
   type Gate,
 } from "./accessGates";
+import {
+  blockedOrNotAllowed,
+  linkHostGate,
+  passwordGate,
+  revokedOrExpired,
+  type LinkStepCtx,
+} from "./accessResolveOperation";
 
 /**
  * Gate lists of the operations around the viewer's identity and activity:
  * `otp`, `nda.status`, `nda.sign`, `events` and the comment operations.
  * `otp` and `nda.status` return no file, URL or content, so they have no
- * room-status gate; `nda.sign` keeps its own.
+ * room-status gate; `nda.sign` keeps its own, after the checks `resolve`
+ * runs before its NDA step.
  */
 
 type ResourceScope = {
@@ -321,14 +330,26 @@ export const decideNdaStatus = async (input: {
 };
 
 // --- nda.sign ----------------------------------------------------------------
+// Signing stores a signature and emails the signed PDF with the real name,
+// so the checks `resolve` runs before its NDA step run first, in its order,
+// with its answers. Document link: link, language, entitlement, host,
+// verified email, allow list (and the link's revocation and expiry, which
+// `resolve` judges after the NDA step). Room link: link, language,
+// entitlement, revocation, expiry, host, password, verified email, block and
+// allow lists, room rules. The password follows the NDA step on a document
+// link, so it is not asked for there.
 
-type NdaSignCtx = IdentityCtx & {
-  template: string;
-  resource: NdaSignAccess["resource"] | null;
-};
+type NdaSignCtx = IdentityCtx &
+  Omit<LinkStepCtx, keyof IdentityCtx> & {
+    template: string;
+    resource: NdaSignAccess["resource"] | null;
+  };
+
+const ndaSignRoomPasswordGate = passwordGate<NdaSignCtx>((ctx) => [
+  ["data_room", ctx.resourceId],
+]);
 
 const ndaSignGates: readonly Gate<NdaSignCtx>[] = [
-  emailCookieGate("Email verification required"),
   {
     name: "link",
     run: async (ctx) => {
@@ -340,6 +361,42 @@ const ndaSignGates: readonly Gate<NdaSignCtx>[] = [
   },
   languageGate,
   entitlementGate,
+  {
+    name: "availability",
+    run: (ctx) => revokedOrExpired(ctx, { allowConsumedOpenOnce: false }),
+  },
+  linkHostGate<NdaSignCtx>(),
+  {
+    name: "password",
+    run: (ctx) =>
+      ctx.resourceType === "data_room"
+        ? ndaSignRoomPasswordGate.run(ctx)
+        : null,
+  },
+  emailCookieGate("Email verification required"),
+  {
+    name: "allow_list",
+    run: async (ctx) => {
+      const allowlist = await fetchLinkAllowlistStatus(
+        ctx.supabase,
+        ctx.linkId,
+        (ctx.emailPayload as EmailCookiePayload).email,
+      );
+      if (ctx.resourceType === "data_room") {
+        ctx.restricted = await isLinkAlcActive(ctx.supabase, ctx.linkId);
+        return blockedOrNotAllowed(ctx, allowlist);
+      }
+      return allowlist.isActive && allowlist.emailAllowed === false
+        ? denyJson(
+            withLanguage(
+              { error: "Email not allowed", code: "EMAIL_NOT_ALLOWED" },
+              ctx.publicLanguage ?? undefined,
+            ),
+            403,
+          )
+        : null;
+    },
+  },
   {
     name: "nda_template",
     run: (ctx) => {
@@ -419,12 +476,19 @@ export const decideNdaSign = async (input: {
   linkId: string;
   documentId?: string;
   dataRoomId?: string;
+  /** The room link's password, when no access cookie proves it. */
+  password?: string;
 }): Promise<
   | ({ allowed: true; operation: "nda.sign" } & NdaSignAccess)
   | PublicLinkAccessDenied
 > => {
   const ctx: NdaSignCtx = {
     ...createIdentityCtx(input),
+    host: { domainVerified: false, verifiedDomainHost: null },
+    password: input.password,
+    passwordMatches: false,
+    hasConsumedOpenOnceAccess: false,
+    restricted: false,
     template: "",
     resource: null,
   };

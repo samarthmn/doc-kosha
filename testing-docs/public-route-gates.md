@@ -37,7 +37,7 @@ Names match `PUBLIC_LINK_GATE_ORDER` in `accessDecision.ts`.
 | `POST /api/public/links/watermark`                    | `watermark`                                                                                                  | access cookie present, link, access cookie valid, link found, availability, entitlement, room status, watermark requirement, document in room (room links), room permissions (room links).                                                                                              |
 | `POST /api/public/links/otp`                          | `otp`                                                                                                        | link, language, entitlement, allow/block lists.                                                                                                                                                                                                                                         |
 | `POST /api/public/links/nda/status`                   | `nda.status`                                                                                                 | link, language, entitlement, email cookie, block list + room permissions (room links).                                                                                                                                                                                                  |
-| `POST /api/public/links/nda/sign`                     | `nda.sign`                                                                                                   | email cookie, link, language, entitlement, NDA template, block list + room permissions (room links), resource (document or room, workspace, disabled room).                                                                                                                             |
+| `POST /api/public/links/nda/sign`                     | `nda.sign`                                                                                                   | link, language, entitlement, availability (revoked, expired), host, password (room links), email cookie, allow list (+ block list on room links), NDA template, room permissions (room links), resource (document or room, workspace, disabled room).                                   |
 | `POST /api/public/events` (document)                  | `events`                                                                                                     | link, availability, document lookup, document matches the link, entitlement, access cookie, email verification + allow list, NDA (when an email is verified), room status (room links).                                                                                                 |
 | `POST /api/public/events` (room)                      | `events`                                                                                                     | link, availability, room lookup, entitlement, access cookie, email verification + allow list, room status.                                                                                                                                                                              |
 | Public comment routes                                 | `comments.list`, `comments.read`, `comments.create`, `comments.reply`, `comments.resolve`, `comments.delete` | link, availability, entitlement, comments option, access cookie, allow list, email verification, NDA signature with a ready PDF, room status. Variant (a).                                                                                                                              |
@@ -82,7 +82,7 @@ Column meanings:
 | `watermark`             | Via cookie | Exempt       | Yes (room rules) | Exempt         | Block list (room rules) | Yes       | Yes        | Via cookie | Yes              | Yes                     | n/a            | Yes                |
 | `otp`                   | Exempt     | Exempt       | Exempt           | Exempt         | Yes                     | Exempt    | Exempt     | Exempt     | Exempt           | Exempt                  | n/a            | n/a                |
 | `nda.status`            | Exempt     | Yes (cookie) | No               | n/a            | Block list (room rules) | Exempt    | Exempt     | Exempt     | Exempt           | Yes (any rule)          | n/a            | n/a                |
-| `nda.sign`              | Exempt     | Yes (cookie) | No               | n/a            | Block list (room rules) | Exempt    | Exempt     | Exempt     | Yes (already)    | Yes (any rule)          | n/a            | n/a                |
+| `nda.sign`              | Room links | Yes (cookie) | No               | n/a            | Yes                     | Yes       | Yes        | Yes        | Yes (already)    | Yes (any rule)          | n/a            | n/a                |
 | `events`                | Via cookie | Yes          | No               | Yes (document) | Allow list              | Yes       | Yes        | Via cookie | Yes              | Exempt                  | n/a            | n/a                |
 | `comments.*`            | Via cookie | Yes          | No               | Yes            | Yes                     | Yes       | Yes        | Via cookie | Yes              | Exempt (document links) | n/a            | n/a                |
 | `room-zip.*` (task 16)  | Via cookie | Yes          | Yes              | Yes            | Yes                     | Yes       | Yes        | Via cookie | Yes              | Yes (per file)          | Yes            | Yes (applied)      |
@@ -96,10 +96,14 @@ Column meanings:
   refuse a barred address (403 `EMAIL_NOT_ALLOWED`).
 - **`nda.status`: no expiry, revocation or room-status gate.** It reports the
   viewer's own signature state and returns no content.
-- **`nda.sign`: no expiry or revocation gate.** This is today's behaviour and
-  is not changed by task 9. It records a signature and returns no content. It
-  already refuses a disabled room (410 `ROOM_DISABLED`, error
-  "Data room disabled").
+- **`nda.sign`: no password on a document link.** It runs the checks
+  `resolve` runs before its NDA step, in that order and with its answers, plus
+  the link's revocation and expiry (410 `REVOKED` / 410 `EXPIRED`), before it
+  stores a signature or sends the signed PDF. `resolve` asks for a document
+  link's password after the NDA step, so the viewer signs before entering it;
+  a room link's password comes first, so signing for a room needs the access
+  cookie or the password. It refuses a disabled room (410 `ROOM_DISABLED`,
+  error "Data room disabled").
 - **`watermark`: no email or NDA step.** It returns only the watermark
   settings for the viewer's own session (`{ apply: false }` when there is
   nothing to draw). On a room link with room permissions it checks the email
