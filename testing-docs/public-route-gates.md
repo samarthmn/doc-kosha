@@ -41,9 +41,10 @@ Names match `PUBLIC_LINK_GATE_ORDER` in `accessDecision.ts`.
 | `POST /api/public/events` (document)                  | `events`                                                                                                     | link, availability, document lookup, document matches the link, entitlement, access cookie, email verification + allow list, NDA (when an email is verified), room status (room links).                                                                                                 |
 | `POST /api/public/events` (room)                      | `events`                                                                                                     | link, availability, room lookup, entitlement, access cookie, email verification + allow list, room status.                                                                                                                                                                              |
 | Public comment routes                                 | `comments.list`, `comments.read`, `comments.create`, `comments.reply`, `comments.resolve`, `comments.delete` | link, availability, entitlement, comments option, access cookie, allow list, email verification, NDA signature with a ready PDF, room status. Variant (a).                                                                                                                              |
-| Background room ZIP (added by task 16)                | `room-zip.request`                                                                                           | link, availability, entitlement, downloads allowed, access cookie, email verification + lists, NDA, room status, room permissions (applied per file by the job).                                                                                                                        |
-| Background room ZIP (added by task 16)                | `room-zip.status`                                                                                            | Same as `room-zip.request`.                                                                                                                                                                                                                                                             |
-| Background room ZIP (added by task 16)                | `room-zip.file`                                                                                              | Same as `room-zip.request`.                                                                                                                                                                                                                                                             |
+| `POST /api/public/links/room-zip/request`             | `room-zip.request`                                                                                           | link, availability, entitlement, downloads allowed, access cookie, email verification + lists, NDA, room status, room permissions (applied per file by the job). Then: background jobs on, no IP in the required watermark, bandwidth, the two ceilings.                                |
+| `room.zip` job, every step                            | `room-zip.request`                                                                                           | Same gates, on the viewer's stored link, email and password stamp; then per file: still in the room, same version, room permissions (nested folders), no IP in the required watermark. Any refusal fails the whole job.                                                                 |
+| `POST /api/public/links/room-zip/status`              | `room-zip.status`                                                                                            | Same as `room-zip.request`, then the requester cookie (only the browser that asked sees the job).                                                                                                                                                                                       |
+| `POST /api/public/links/room-zip/file`                | `room-zip.file`                                                                                              | Same as `room-zip.request`, then no IP in the required watermark, the requester cookie, archive ready and not expired, bandwidth.                                                                                                                                                       |
 | `POST /api/public/links/clear-session`                | none                                                                                                         | Exempt: see below.                                                                                                                                                                                                                                                                      |
 
 ## Gate table
@@ -113,6 +114,12 @@ Column meanings:
   document link does not belong to a room.
 - **`events` and `comments.*`: no room permissions.** Events record what the
   viewer already opened. Comments work on document links only.
+- **`room-zip.*`: one path only.** The background ZIP is new in Sprint 3, so
+  it has no `legacy.ts`: its routes and its job steps always use the shared
+  decision, under both switch values. A link whose required watermark
+  includes the viewer's IP address gets no background ZIP (409
+  `ROOM_ZIP_IP_WATERMARK`), because a job runs later and DocKosha never
+  stores IP addresses. Its direct downloads are unchanged.
 - **`clear-session`: no gates.** It only clears this link's cookies.
 
 ## Nested room documents
@@ -135,7 +142,9 @@ document, `file`, `signed-url`, `download`, `watermark`):
    or 500 past 20,000 rows). Never "allowed".
 
 `download-merged`, `download-zip` and the background ZIP apply the same rule
-to every file and leave out the files that are not allowed.
+to every file and leave out the files that are not allowed. The background
+ZIP judges again in every step; a file that is no longer allowed fails the
+whole job (`access_revoked`), so no archive is ever partial.
 
 ## Room-status answers
 
