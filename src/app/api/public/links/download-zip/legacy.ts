@@ -14,7 +14,11 @@ import {
 } from "@/server/linkAlc";
 import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
 import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability";
-import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
+import {
+  fetchAllRows,
+  loadWholeLists,
+  ROOM_LIST_MAX_ROWS,
+} from "@/lib/pagedQuery";
 import { isLinkAccessCookieValid } from "@/server/linkAccessCookie";
 import { refuseUnavailableRoom } from "@/modules/public-links/server/accessDecision";
 import type { DocumentRecord, FolderRecord, ZipDownloadGate } from "./handler";
@@ -190,25 +194,30 @@ export const legacyZipDownloadGate: ZipDownloadGate = async ({
 
   // Fetch the room's whole folder and file lists. A ZIP is never built from
   // part of a list: an incomplete list answers with an error instead.
+  // Past 20,000 files the route answers "too many files", not an error.
   const roomLists = await loadWholeLists(
     Promise.all([
-      fetchAllRows<FolderRecord>((from, to) =>
-        supabase
-          .from("folders")
-          .select("id, name, parent_folder_id")
-          .eq("data_room_id", dataRoomId)
-          .order("id", { ascending: true })
-          .range(from, to),
+      fetchAllRows<FolderRecord>(
+        (from, to) =>
+          supabase
+            .from("folders")
+            .select("id, name, parent_folder_id")
+            .eq("data_room_id", dataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        { maxRows: ROOM_LIST_MAX_ROWS },
       ),
-      fetchAllRows<DocumentRecord>((from, to) =>
-        supabase
-          .from("documents")
-          .select(
-            "id, title, file_type, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id, folder_id",
-          )
-          .eq("data_room_id", dataRoomId)
-          .order("id", { ascending: true })
-          .range(from, to),
+      fetchAllRows<DocumentRecord>(
+        (from, to) =>
+          supabase
+            .from("documents")
+            .select(
+              "id, title, file_type, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id, folder_id",
+            )
+            .eq("data_room_id", dataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        { maxRows: ROOM_LIST_MAX_ROWS },
       ),
     ]),
     "This room's files couldn't load.",

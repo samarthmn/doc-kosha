@@ -179,6 +179,10 @@ export const useRoomZipJob = (options: {
         refuse("ipWatermark", scope, folderId);
         return;
       }
+      if (availability === "too_many_files") {
+        refuse("tooManyFiles", scope, folderId);
+        return;
+      }
       setState({ phase: "offer", scope, folderId });
     },
     [refuse],
@@ -372,7 +376,8 @@ export const readBackgroundZipAvailability = (
   const value = (body as { backgroundZip?: unknown } | null)?.backgroundZip;
   return value === "available" ||
     value === "unavailable" ||
-    value === "ip_watermark"
+    value === "ip_watermark" ||
+    value === "too_many_files"
     ? value
     : null;
 };

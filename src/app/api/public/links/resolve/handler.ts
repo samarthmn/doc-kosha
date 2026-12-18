@@ -17,7 +17,11 @@ import {
 } from "@/server/cookieConstants";
 import { presignGetObject } from "@/server/storage";
 import type { PublicLanguage } from "@/modules/public-links/types";
-import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
+import {
+  fetchAllRows,
+  loadWholeLists,
+  ROOM_LIST_MAX_ROWS,
+} from "@/lib/pagedQuery";
 import {
   filterRoomLinkContent,
   type ResolveAccess,
@@ -588,23 +592,28 @@ const serveDataRoom = async (
     { data: workspace, error: workspaceError },
     brandingHeader,
   ] = await Promise.all([
+    // Rooms past the background ZIP's 20,000-file ceiling still open.
     loadWholeLists(
       Promise.all([
-        fetchAllRows((from, to) =>
-          supabase
-            .from("folders")
-            .select("id, name, parent_folder_id")
-            .eq("data_room_id", resolvedDataRoomId)
-            .order("id", { ascending: true })
-            .range(from, to),
+        fetchAllRows(
+          (from, to) =>
+            supabase
+              .from("folders")
+              .select("id, name, parent_folder_id")
+              .eq("data_room_id", resolvedDataRoomId)
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: ROOM_LIST_MAX_ROWS },
         ),
-        fetchAllRows((from, to) =>
-          supabase
-            .from("documents")
-            .select("id, title, file_type, size_bytes, folder_id")
-            .eq("data_room_id", resolvedDataRoomId)
-            .order("id", { ascending: true })
-            .range(from, to),
+        fetchAllRows(
+          (from, to) =>
+            supabase
+              .from("documents")
+              .select("id, title, file_type, size_bytes, folder_id")
+              .eq("data_room_id", resolvedDataRoomId)
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: ROOM_LIST_MAX_ROWS },
         ),
       ]),
       ROOM_LIST_FAILED_MESSAGE,

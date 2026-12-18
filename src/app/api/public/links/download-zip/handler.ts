@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  BACKGROUND_ZIP_MAX_FILES,
   BRANDING_ASSETS_BUCKET_NAME,
   BRANDING_LOGO_MAX_FILE_SIZE_BYTES,
   DATA_ROOM_CONVERTED_BUCKET_NAME,
@@ -63,7 +64,10 @@ import {
   type EngineFailureResult,
 } from "@/server/engineErrors";
 import { signLinkAccessCookie } from "@/server/linkAccessCookie";
-import { directZipTooLargeResponse } from "@/modules/room-zip/server/directZip";
+import {
+  directZipTooLargeResponse,
+  directZipTooManyFilesResponse,
+} from "@/modules/room-zip/server/directZip";
 import type {
   PublicLinkViewer,
   RouteGate,
@@ -443,6 +447,10 @@ export const handleZipDownload = async (
         { error: "No documents in the selected scope" },
         { status: 404 },
       );
+    }
+    if (entries.length > BACKGROUND_ZIP_MAX_FILES) {
+      // Past the background ZIP's ceiling too: the same "too many files".
+      return directZipTooManyFilesResponse();
     }
     if (entries.length > DATA_ROOM_ZIP_MAX_DOCUMENTS) {
       return directZipTooLargeResponse(

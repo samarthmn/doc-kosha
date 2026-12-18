@@ -1,5 +1,9 @@
 import type { NextRequest } from "next/server";
-import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
+import {
+  fetchAllRows,
+  loadWholeLists,
+  ROOM_LIST_MAX_ROWS,
+} from "@/lib/pagedQuery";
 import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
 import {
   getAccessCookieKey,
@@ -623,23 +627,28 @@ const zipListsGate: Gate<ContentCtx> = {
   run: async (ctx) => {
     const dataRoomId = ctx.dataRoomId as string;
     // A ZIP is never built from part of a list.
+    // Past 20,000 files the route answers "too many files", not an error.
     const roomLists = await loadWholeLists(
       Promise.all([
-        fetchAllRows<RoomListFolder>((from, to) =>
-          ctx.supabase
-            .from("folders")
-            .select("id, name, parent_folder_id")
-            .eq("data_room_id", dataRoomId)
-            .order("id", { ascending: true })
-            .range(from, to),
+        fetchAllRows<RoomListFolder>(
+          (from, to) =>
+            ctx.supabase
+              .from("folders")
+              .select("id, name, parent_folder_id")
+              .eq("data_room_id", dataRoomId)
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: ROOM_LIST_MAX_ROWS },
         ),
-        fetchAllRows<RoomListDocument>((from, to) =>
-          ctx.supabase
-            .from("documents")
-            .select(ROOM_LIST_DOCUMENT_COLUMNS)
-            .eq("data_room_id", dataRoomId)
-            .order("id", { ascending: true })
-            .range(from, to),
+        fetchAllRows<RoomListDocument>(
+          (from, to) =>
+            ctx.supabase
+              .from("documents")
+              .select(ROOM_LIST_DOCUMENT_COLUMNS)
+              .eq("data_room_id", dataRoomId)
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: ROOM_LIST_MAX_ROWS },
         ),
       ]),
       ROOM_LIST_FAILED_MESSAGE,

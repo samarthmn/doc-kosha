@@ -15,9 +15,11 @@ export const DIRECT_ZIP_TOO_LARGE_CODE = "ZIP_TOO_LARGE";
  * - `unavailable`: background jobs are switched off.
  * - `ip_watermark`: the link's required watermark includes the viewer's IP
  *   address, which is never stored, so it can't be prepared later.
+ * - `too_many_files`: the selection has more files than one background ZIP
+ *   may hold (`maxFiles` in the same answer).
  */
 export type BackgroundZipAvailability =
-  "available" | "unavailable" | "ip_watermark";
+  "available" | "unavailable" | "ip_watermark" | "too_many_files";
 
 /** Codes the request route answers with when it refuses a background ZIP. */
 export const ROOM_ZIP_REFUSAL_CODES = {

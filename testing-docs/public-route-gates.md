@@ -114,6 +114,15 @@ Column meanings:
   includes the viewer's IP address gets no background ZIP (409
   `ROOM_ZIP_IP_WATERMARK`), because a job runs later and DocKosha never
   stores IP addresses. Its direct downloads are unchanged.
+- **Rooms over 20,000 files.** `resolve` on a room link, the member's room
+  page and the direct ZIPs load room lists of up to 100,000 rows
+  (`ROOM_LIST_MAX_ROWS`), so such a room opens. A direct ZIP over the
+  background ZIP's 20,000-file ceiling answers 413 `ZIP_TOO_LARGE` with
+  `backgroundZip: "too_many_files"` and `maxFiles`, and the background
+  request answers 413 `ROOM_ZIP_TOO_MANY_FILES`; both say "too many files".
+  Past 100,000 rows the room page and the link's direct ZIP still fail (500
+  `LIST_INCOMPLETE`); the member's direct ZIP and the background request
+  answer "too many files".
 - **`clear-session`: no gates.** It only clears this link's cookies.
 
 ## Nested room documents

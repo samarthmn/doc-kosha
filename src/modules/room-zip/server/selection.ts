@@ -1,6 +1,10 @@
 import "server-only";
 
-import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
+import {
+  fetchAllRows,
+  loadWholeLists,
+  ROOM_LIST_MAX_ROWS,
+} from "@/lib/pagedQuery";
 import type { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
   computeZipFilename,
@@ -28,7 +32,7 @@ type ServiceClient = ReturnType<typeof createSupabaseServiceClient>;
  * More rows than any room the background ZIP accepts, so a list over its
  * ceiling still loads and is refused with the "too many files" answer.
  */
-const SELECTION_MAX_ROWS = 100_000;
+const SELECTION_MAX_ROWS = ROOM_LIST_MAX_ROWS;
 
 const LIST_FAILED_MESSAGE = "This room's files couldn't load.";
 
