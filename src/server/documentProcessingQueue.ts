@@ -1,5 +1,11 @@
-import { randomUUID } from "node:crypto";
-import { DOCUMENT_PROCESSING_OPERATION_TIMEOUT_MS } from "@/lib/constants";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  BACKGROUND_JOB_DEFAULT_MAX_ATTEMPTS,
+  BACKGROUND_JOB_RETRY_BASE_MS,
+  DOCUMENT_PROCESSING_OPERATION_TIMEOUT_MS,
+} from "@/lib/constants";
+import { isTransientConversionFailureCode } from "@/lib/conversionFailure";
+import { backgroundJobsEnabled } from "@/lib/featureSwitches";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { isFreePlan } from "@/modules/billing/server/planGuards";
 import { convertToPdfDirect } from "@/server/conversionService";
@@ -19,7 +25,12 @@ import {
   buildProcessingFailureTelemetryClear,
   buildProcessingSuccessTelemetryUpdate,
 } from "@/server/documentProcessingUpdates";
-import type { EngineFailure } from "@/server/engineErrors";
+import {
+  engineFailureSchema,
+  type EngineErrorCode,
+  type EngineFailure,
+} from "@/server/engineErrors";
+import { enqueueJob } from "@/server/jobs/enqueue";
 import {
   parseDocumentArtifactCandidate,
   parseDocumentArtifactCandidateRows,
@@ -31,6 +42,143 @@ import {
 } from "@/server/storage";
 
 export type { DocumentProcessingJob } from "@/server/documentProcessingRunner";
+
+// --- Automatic conversion retries (Sprint 3, task 10) ----------------------
+// A transient engine failure (busy, timed out, engine down) no longer ends the
+// conversion. With `BACKGROUND_JOBS=on` it enqueues a `document.convert` job
+// pinned to the document's current `storage_path` and leaves the document in
+// `pending`, which every screen shows as converting. The job retries with
+// back-off; when retries run out it writes the final code to
+// `conversion_fallback_reason` and marks the document failed. A persistent
+// failure is final at once, as before. With the switch off nothing changes.
+
+export const DOCUMENT_CONVERT_JOB_TYPE = "document.convert";
+
+/** One retry series per document version. */
+const conversionRetryIdempotencyKey = (
+  documentId: string,
+  storagePath: string,
+): string =>
+  `${documentId}:${createHash("sha256").update(storagePath).digest("hex")}`;
+
+/** A conversion attempt the `document.convert` job is running right now. */
+type ConversionJobRun = { code: EngineErrorCode | null };
+const conversionJobRuns = new Map<string, ConversionJobRun>();
+const conversionRunKey = (job: DocumentProcessingJob): string =>
+  `${job.workspaceId}:${job.documentId}`;
+
+/**
+ * Enqueues (or finds) the retry job for this document version. Returns true
+ * when a retry is queued or running, false when none could be scheduled
+ * (switch off or the job store failed); the caller then records the failure
+ * as final, as before.
+ */
+const scheduleConversionRetry = async (input: {
+  documentId: string;
+  workspaceId: string;
+  storagePath: string;
+  code: EngineErrorCode;
+}): Promise<boolean> => {
+  if (!backgroundJobsEnabled()) return false;
+  try {
+    const job = await enqueueJob({
+      type: DOCUMENT_CONVERT_JOB_TYPE,
+      workspaceId: input.workspaceId,
+      payload: {
+        documentId: input.documentId,
+        workspaceId: input.workspaceId,
+        storagePath: input.storagePath,
+      },
+      actor: { type: "system", ref: "document-processing" },
+      idempotencyKey: conversionRetryIdempotencyKey(
+        input.documentId,
+        input.storagePath,
+      ),
+      maxAttempts: BACKGROUND_JOB_DEFAULT_MAX_ATTEMPTS,
+      runAfter: new Date(Date.now() + BACKGROUND_JOB_RETRY_BASE_MS),
+      restartFinished: true,
+    });
+    const active =
+      job.status === "queued" ||
+      job.status === "running" ||
+      job.status === "failed";
+    if (active) {
+      console.info("[processing] conversion retry scheduled", {
+        documentId: input.documentId,
+        workspaceId: input.workspaceId,
+        jobId: job.id,
+        code: input.code,
+      });
+    }
+    return active;
+  } catch (error) {
+    console.error("[processing] failed to schedule conversion retry", {
+      documentId: input.documentId,
+      workspaceId: input.workspaceId,
+      code: input.code,
+      error,
+    });
+    return false;
+  }
+};
+
+/**
+ * Runs one conversion attempt for the `document.convert` job through the
+ * shared scheduler. A transient failure leaves the document `pending` (the
+ * job decides whether to retry); a persistent one marks it failed. Returns
+ * the engine code the attempt recorded, or null when it recorded none.
+ */
+export const runConversionRetryAttempt = async (
+  job: DocumentProcessingJob,
+  options: { deadlineAt: number },
+): Promise<{ code: EngineErrorCode | null }> => {
+  const key = conversionRunKey(job);
+  const run: ConversionJobRun = { code: null };
+  conversionJobRuns.set(key, run);
+  try {
+    await processDocumentProcessingJob(
+      { documentId: job.documentId, workspaceId: job.workspaceId },
+      { deadlineAt: options.deadlineAt },
+    );
+    return { code: run.code };
+  } catch (error) {
+    const failure = engineFailureSchema.safeParse(error);
+    console.error("[processing] conversion retry attempt failed", {
+      documentId: job.documentId,
+      workspaceId: job.workspaceId,
+      error,
+    });
+    return {
+      code: run.code ?? (failure.success ? failure.data.code : null),
+    };
+  } finally {
+    if (conversionJobRuns.get(key) === run) conversionJobRuns.delete(key);
+  }
+};
+
+/**
+ * True when the document waits for an automatic retry: `pending`, unclaimed,
+ * with background jobs on. The convert route uses it after a refused
+ * admission.
+ */
+export const isConversionRetryPending = async (
+  job: DocumentProcessingJob,
+): Promise<boolean> => {
+  if (!backgroundJobsEnabled()) return false;
+  const supabase = createSupabaseServiceClient();
+  const { data } = await supabase
+    .from("documents")
+    .select("conversion_status, conversion_claim_id")
+    .eq("id", job.documentId)
+    .eq("workspace_id", job.workspaceId)
+    .maybeSingle()
+    .throwOnError();
+  return Boolean(
+    data &&
+    data.conversion_status === "pending" &&
+    data.conversion_claim_id == null,
+  );
+};
 
 const createRunnerDependencies = (): DocumentProcessingDependencies => {
   const supabase = createSupabaseServiceClient();
@@ -95,6 +243,38 @@ const createRunnerDependencies = (): DocumentProcessingDependencies => {
         : null;
     },
     markFailed: async ({ document, claimId, failureCode, updatedAt }) => {
+      const jobRun = conversionJobRuns.get(
+        conversionRunKey({
+          documentId: document.id,
+          workspaceId: document.workspaceId,
+        }),
+      );
+      if (jobRun) jobRun.code = failureCode;
+
+      // Transient: keep the document converting while a retry is queued.
+      if (
+        isTransientConversionFailureCode(failureCode) &&
+        (jobRun !== undefined ||
+          (await scheduleConversionRetry({
+            documentId: document.id,
+            workspaceId: document.workspaceId,
+            storagePath: document.storagePath,
+            code: failureCode,
+          })))
+      ) {
+        const { data } = await supabase
+          .from("documents")
+          .update(buildRetryPendingUpdate(failureCode, updatedAt))
+          .eq("id", document.id)
+          .eq("workspace_id", document.workspaceId)
+          .eq("storage_path", document.storagePath)
+          .eq("conversion_status", "in_progress")
+          .eq("conversion_claim_id", claimId)
+          .select("id")
+          .throwOnError();
+        return Boolean(data && data.length > 0);
+      }
+
       const { data } = await supabase
         .from("documents")
         .update(buildCoreFailureUpdateWithReason(failureCode, updatedAt))
@@ -257,10 +437,77 @@ const createRunnerDependencies = (): DocumentProcessingDependencies => {
   };
 };
 
+/**
+ * A transient failure waiting for an automatic retry: the document reads as
+ * converting (`pending`), unclaimed, and keeps the code for the server.
+ */
+const buildRetryPendingUpdate = (
+  failureCode: EngineErrorCode,
+  updatedAt: string,
+) => ({
+  conversion_status: "pending" as const,
+  conversion_claim_id: null,
+  conversion_fallback_reason: failureCode,
+  updated_at: updatedAt,
+});
+
+/**
+ * A scheduler refusal of a transient kind (queue full, expired while waiting)
+ * on an unclaimed document becomes a queued retry when one can be scheduled.
+ * Returns true when it did.
+ */
+const persistUnclaimedRetryPending = async (
+  job: DocumentProcessingJob,
+  failure: EngineFailure,
+  jobRun: ConversionJobRun | undefined,
+): Promise<boolean> => {
+  if (!isTransientConversionFailureCode(failure.code)) return false;
+  if (jobRun === undefined && !backgroundJobsEnabled()) return false;
+  const supabase = createSupabaseServiceClient();
+  const { data: document } = await supabase
+    .from("documents")
+    .select("storage_path, conversion_status, conversion_claim_id")
+    .eq("id", job.documentId)
+    .eq("workspace_id", job.workspaceId)
+    .maybeSingle()
+    .throwOnError();
+  if (
+    !document ||
+    document.conversion_claim_id != null ||
+    (document.conversion_status !== "pending" &&
+      document.conversion_status !== "failed")
+  ) {
+    return false;
+  }
+  const retrying =
+    jobRun !== undefined ||
+    (await scheduleConversionRetry({
+      documentId: job.documentId,
+      workspaceId: job.workspaceId,
+      storagePath: document.storage_path,
+      code: failure.code,
+    }));
+  if (!retrying) return false;
+  await supabase
+    .from("documents")
+    .update(buildRetryPendingUpdate(failure.code, new Date().toISOString()))
+    .eq("id", job.documentId)
+    .eq("workspace_id", job.workspaceId)
+    .eq("storage_path", document.storage_path)
+    .in("conversion_status", ["pending", "failed"])
+    .is("conversion_claim_id", null)
+    .throwOnError();
+  return true;
+};
+
 const persistUnclaimedSchedulerFailure = async (
   job: DocumentProcessingJob,
   failure: EngineFailure,
 ): Promise<void> => {
+  const jobRun = conversionJobRuns.get(conversionRunKey(job));
+  if (jobRun) jobRun.code = failure.code;
+  if (await persistUnclaimedRetryPending(job, failure, jobRun)) return;
+
   const supabase = createSupabaseServiceClient();
   const updatedAt = new Date().toISOString();
   await supabase
