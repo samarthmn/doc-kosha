@@ -1,39 +1,41 @@
 import { createHmac, createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
-import { verifyVerifiedEmailCookie } from "@/server/cookieHelper";
-import {
-  getAccessCookieKey,
-  getEmailCookieKey,
-} from "@/server/cookieConstants";
-import { isLinkAccessCookieValid } from "@/server/linkAccessCookie";
-import {
-  fetchLinkAllowlistStatus,
-  isLinkAllowlistAccessDenied,
-  normalizeViewerEmail,
-} from "@/server/linkAllowlist";
-import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
-import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability";
+import { normalizeViewerEmail } from "@/server/linkAllowlist";
 import { serverEnv } from "@/lib/env";
-import type { Json, Tables } from "@/types/generated/supabase";
+import {
+  readThreadVisibility,
+  type CommentThreadVisibilityColumns,
+  type CommentsVisibility,
+} from "@/lib/commentsVisibility";
+import type { Json, Tables, TablesInsert } from "@/types/generated/supabase";
 import type { CommentAnchor } from "./schemas";
 import { recordCommentAuditEvent } from "./audit";
 import { notifyWorkspaceOwnersOfViewerComment } from "./notifications";
+import {
+  ensureCommentsAccess,
+  loadCommentLinkDocumentId,
+  type CommentsAccessContext,
+} from "./access";
+import { CommentsApiError, messageNotFound, threadNotFound } from "./errors";
+import { viewerThreadFilter } from "./party";
 
-type LinkForComments = Pick<
-  Tables<"links">,
-  | "id"
-  | "workspace_id"
-  | "document_id"
-  | "data_room_id"
-  | "comments_enabled"
-  | "open_once"
-  | "revoked_at"
-  | "expires_at"
-  | "password_hash"
->;
+export { CommentsApiError } from "./errors";
 
-type ThreadRow = Tables<"comment_threads">;
+/**
+ * The six public comment operations. Each runs the link's gates first
+ * (`ensureCommentsAccess`: the shared decision or the legacy gates, variant
+ * (a) on both), then reads or writes only what this viewer may see:
+ *
+ * - Shared threads: everyone on the link, as before.
+ * - Private threads: only the party that started them (verified email on
+ *   this link, `party_key`) and the team. A team-started private thread has
+ *   no party and is team-only. An unverified viewer sees no private thread.
+ * - A thread keeps the mode it was created in. A thread the viewer may not
+ *   see answers exactly like one that does not exist.
+ */
+
+type ThreadRow = Tables<"comment_threads"> & CommentThreadVisibilityColumns;
 type MessageRow = Tables<"comment_messages">;
 
 type AuthorContext = {
@@ -43,12 +45,6 @@ type AuthorContext = {
   authorColor: string;
 };
 
-type AccessContext = {
-  link: LinkForComments;
-  documentId: string;
-  verifiedEmail: string | null;
-};
-
 const COMMENT_COLOR_TOKENS = [
   "chart-1",
   "chart-2",
@@ -56,17 +52,6 @@ const COMMENT_COLOR_TOKENS = [
   "chart-4",
   "chart-5",
 ] as const;
-
-export class CommentsApiError extends Error {
-  constructor(
-    public readonly status: number,
-    public readonly code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = "CommentsApiError";
-  }
-}
 
 const toAnchorJson = (anchor: CommentAnchor): Json =>
   ({
@@ -126,44 +111,6 @@ const toCommentAnchor = (value: Json): CommentAnchor => {
   return { rects, ...(quote ? { quote } : {}) };
 };
 
-const readVerifiedEmail = (
-  req: NextRequest,
-  resourceType: "document" | "data_room",
-  resourceId: string,
-  linkId: string,
-): string | null => {
-  const cookieName = getEmailCookieKey(resourceType, resourceId, linkId);
-  const cookieValue = req.cookies.get(cookieName)?.value;
-  const payload = cookieValue
-    ? verifyVerifiedEmailCookie(cookieValue, {
-        resourceType,
-        resourceId,
-        linkId,
-      })
-    : null;
-
-  if (!payload?.email) {
-    return null;
-  }
-
-  return normalizeViewerEmail(payload.email);
-};
-
-const hasValidAccessCookie = (
-  req: NextRequest,
-  documentId: string,
-  linkId: string,
-  passwordHash: string | null,
-): boolean => {
-  const cookieName = getAccessCookieKey("document", documentId, linkId);
-  return isLinkAccessCookieValid(req.cookies.get(cookieName)?.value, {
-    resourceType: "document",
-    resourceId: documentId,
-    linkId,
-    passwordHash,
-  });
-};
-
 const toAuthorColor = (authorKey: string): string => {
   const digest = createHash("sha256").update(authorKey).digest("hex");
   const index = parseInt(digest.slice(0, 8), 16) % COMMENT_COLOR_TOKENS.length;
@@ -181,102 +128,10 @@ const toVerifiedAuthorKey = (email: string): string => {
   return `email:${hash}`;
 };
 
-const ensureCommentsAccess = async (
-  req: NextRequest,
-  params: { linkId: string; documentId: string },
-): Promise<AccessContext> => {
-  const supabase = createSupabaseServiceClient();
-
-  const { data: rawLink, error: linkError } = await supabase
-    .from("links")
-    .select(
-      "id, workspace_id, document_id, data_room_id, comments_enabled, open_once, revoked_at, expires_at, password_hash",
-    )
-    .eq("id", params.linkId)
-    .eq("document_id", params.documentId)
-    .maybeSingle();
-
-  if (linkError || !rawLink) {
-    throw new CommentsApiError(404, "LINK_NOT_FOUND", "Link not found");
-  }
-
-  const link = rawLink as LinkForComments;
-
-  const availabilityError = getPublicLinkAvailabilityError(link);
-  if (availabilityError) {
-    throw new CommentsApiError(
-      availabilityError.status,
-      availabilityError.code,
-      availabilityError.error,
-    );
-  }
-
-  const hasEntitlement = await hasWorkspaceEntitlement(link.workspace_id);
-  if (!hasEntitlement) {
-    throw new CommentsApiError(404, "LINK_NOT_FOUND", "Link not found");
-  }
-
-  if (!link.comments_enabled) {
-    throw new CommentsApiError(
-      403,
-      "COMMENTS_DISABLED",
-      "Comments are disabled for this link",
-    );
-  }
-
-  if (
-    !hasValidAccessCookie(
-      req,
-      params.documentId,
-      params.linkId,
-      link.password_hash,
-    )
-  ) {
-    throw new CommentsApiError(
-      401,
-      "ACCESS_CONFIRMATION_REQUIRED",
-      "Access confirmation required",
-    );
-  }
-
-  const documentScopeEmail = readVerifiedEmail(
-    req,
-    "document",
-    params.documentId,
-    params.linkId,
-  );
-  const dataRoomScopeEmail = link.data_room_id
-    ? readVerifiedEmail(req, "data_room", link.data_room_id, params.linkId)
-    : null;
-  const verifiedEmail = documentScopeEmail ?? dataRoomScopeEmail ?? null;
-  const allowlistStatus = await fetchLinkAllowlistStatus(
-    supabase,
-    params.linkId,
-    verifiedEmail,
-  );
-  const normalizedVerifiedEmail =
-    allowlistStatus.normalizedEmail ?? verifiedEmail ?? null;
-
-  if (isLinkAllowlistAccessDenied(allowlistStatus)) {
-    throw new CommentsApiError(
-      403,
-      "EMAIL_NOT_ALLOWED",
-      "Email not allowed for this link",
-    );
-  }
-
-  return {
-    link,
-    documentId: params.documentId,
-    verifiedEmail: normalizedVerifiedEmail,
-  };
-};
-
-const resolveAuthorContext = async (
-  req: NextRequest,
-  context: AccessContext,
+const resolveAuthorContext = (
+  context: CommentsAccessContext,
   options: { requireForWrite: boolean },
-): Promise<AuthorContext | null> => {
+): AuthorContext | null => {
   if (!context.verifiedEmail) {
     if (options.requireForWrite) {
       throw new CommentsApiError(
@@ -297,6 +152,18 @@ const resolveAuthorContext = async (
   };
 };
 
+const requireAuthor = (context: CommentsAccessContext): AuthorContext => {
+  const author = resolveAuthorContext(context, { requireForWrite: true });
+  if (!author) {
+    throw new CommentsApiError(
+      401,
+      "COMMENT_EMAIL_VERIFICATION_REQUIRED",
+      "Email verification required before commenting",
+    );
+  }
+  return author;
+};
+
 const maskEmailForPublic = (email: string): string => {
   const normalized = email.trim().toLowerCase();
   const [local, domain] = normalized.split("@");
@@ -305,19 +172,7 @@ const maskEmailForPublic = (email: string): string => {
   return `${first}***@${domain}`;
 };
 
-const mapThreadSummary = (
-  thread: Pick<
-    ThreadRow,
-    | "id"
-    | "page_number"
-    | "anchor"
-    | "state"
-    | "resolved_at"
-    | "created_at"
-    | "updated_at"
-  >,
-  messageMeta: { messageCount: number; lastMessagePreview: string | null },
-) => ({
+const mapThread = (thread: ThreadRow) => ({
   id: thread.id,
   page_number: thread.page_number,
   anchor: toCommentAnchor(thread.anchor),
@@ -325,6 +180,14 @@ const mapThreadSummary = (
   resolved_at: thread.resolved_at,
   created_at: thread.created_at,
   updated_at: thread.updated_at,
+  visibility: readThreadVisibility(thread),
+});
+
+const mapThreadSummary = (
+  thread: ThreadRow,
+  messageMeta: { messageCount: number; lastMessagePreview: string | null },
+) => ({
+  ...mapThread(thread),
   message_count: messageMeta.messageCount,
   last_message_preview: messageMeta.lastMessagePreview,
 });
@@ -358,20 +221,68 @@ const mapMessage = (
     (currentAuthorKey ? message.author_key === currentAuthorKey : false),
 });
 
+/**
+ * The thread, if this viewer may see it on this link: same link, the link's
+ * document, and shared or the viewer's own private thread. Otherwise the
+ * "not found" answer, whether the thread exists or not.
+ */
+const getVisibleThread = async (
+  access: CommentsAccessContext,
+  threadId: string,
+  notFound: () => CommentsApiError = threadNotFound,
+): Promise<ThreadRow> => {
+  const supabase = createSupabaseServiceClient();
+  const { data, error } = await supabase
+    .from("comment_threads")
+    .select("*")
+    .eq("id", threadId)
+    .eq("link_id", access.link.id)
+    .eq("document_id", access.documentId)
+    .or(viewerThreadFilter(access.partyKey))
+    .maybeSingle();
+
+  if (error) {
+    throw new CommentsApiError(
+      500,
+      "COMMENTS_THREAD_LOOKUP_FAILED",
+      error.message,
+    );
+  }
+
+  if (!data) {
+    throw notFound();
+  }
+
+  return data as ThreadRow;
+};
+
+/** Gates for an operation that names only a thread or comment id. */
+const ensureLinkCommentsAccess = async (
+  req: NextRequest,
+  operation:
+    "comments.read" | "comments.reply" | "comments.resolve" | "comments.delete",
+  linkId: string,
+): Promise<CommentsAccessContext> => {
+  const documentId = await loadCommentLinkDocumentId(linkId);
+  return ensureCommentsAccess(req, operation, { linkId, documentId });
+};
+
 export const listCommentThreads = async (
   req: NextRequest,
   params: { linkId: string; documentId: string },
-) => {
-  await ensureCommentsAccess(req, params);
+): Promise<{
+  threads: ReturnType<typeof mapThreadSummary>[];
+  visibility: CommentsVisibility;
+}> => {
+  const access = await ensureCommentsAccess(req, "comments.list", params);
   const supabase = createSupabaseServiceClient();
 
-  const { data: threads, error: threadsError } = await supabase
+  const { data: rawThreads, error: threadsError } = await supabase
     .from("comment_threads")
-    .select(
-      "id, page_number, anchor, state, resolved_at, created_at, updated_at",
-    )
+    .select("*")
     .eq("link_id", params.linkId)
     .eq("document_id", params.documentId)
+    .or(viewerThreadFilter(access.partyKey))
     .order("updated_at", { ascending: false });
 
   if (threadsError) {
@@ -382,8 +293,9 @@ export const listCommentThreads = async (
     );
   }
 
-  if (!threads || threads.length === 0) {
-    return { threads: [] };
+  const threads = (rawThreads ?? []) as ThreadRow[];
+  if (threads.length === 0) {
+    return { threads: [], visibility: access.commentsVisibility };
   }
 
   const threadIds = threads.map((thread) => thread.id);
@@ -439,47 +351,21 @@ export const listCommentThreads = async (
         },
       ),
     ),
+    visibility: access.commentsVisibility,
   };
-};
-
-const getThreadById = async (params: { threadId: string; linkId: string }) => {
-  const supabase = createSupabaseServiceClient();
-  const { data, error } = await supabase
-    .from("comment_threads")
-    .select("*")
-    .eq("id", params.threadId)
-    .eq("link_id", params.linkId)
-    .maybeSingle();
-
-  if (error) {
-    throw new CommentsApiError(
-      500,
-      "COMMENTS_THREAD_LOOKUP_FAILED",
-      error.message,
-    );
-  }
-
-  if (!data) {
-    throw new CommentsApiError(
-      404,
-      "THREAD_NOT_FOUND",
-      "Comment thread not found",
-    );
-  }
-
-  return data;
 };
 
 export const getCommentThread = async (
   req: NextRequest,
   params: { linkId: string; threadId: string },
 ) => {
-  const thread = await getThreadById(params);
-  const access = await ensureCommentsAccess(req, {
-    linkId: params.linkId,
-    documentId: thread.document_id,
-  });
-  const currentAuthor = await resolveAuthorContext(req, access, {
+  const access = await ensureLinkCommentsAccess(
+    req,
+    "comments.read",
+    params.linkId,
+  );
+  const thread = await getVisibleThread(access, params.threadId);
+  const currentAuthor = resolveAuthorContext(access, {
     requireForWrite: false,
   });
 
@@ -487,7 +373,7 @@ export const getCommentThread = async (
   const { data: messages, error: messagesError } = await supabase
     .from("comment_messages")
     .select("*")
-    .eq("thread_id", params.threadId)
+    .eq("thread_id", thread.id)
     .order("created_at", { ascending: true });
 
   if (messagesError) {
@@ -499,15 +385,7 @@ export const getCommentThread = async (
   }
 
   return {
-    thread: {
-      id: thread.id,
-      page_number: thread.page_number,
-      anchor: toCommentAnchor(thread.anchor),
-      state: thread.state,
-      resolved_at: thread.resolved_at,
-      created_at: thread.created_at,
-      updated_at: thread.updated_at,
-    },
+    thread: mapThread(thread),
     messages: (messages ?? []).map((message) =>
       mapMessage(message, currentAuthor?.authorKey ?? null),
     ),
@@ -524,43 +402,52 @@ export const createCommentThread = async (
     body: string;
   },
 ) => {
-  const access = await ensureCommentsAccess(req, {
+  const access = await ensureCommentsAccess(req, "comments.create", {
     linkId: params.linkId,
     documentId: params.documentId,
   });
-  const author = await resolveAuthorContext(req, access, {
-    requireForWrite: true,
-  });
-  if (!author) {
+  const author = requireAuthor(access);
+
+  // The thread takes the link's mode now and keeps it. A private thread
+  // belongs to this viewer's party on this link.
+  const isPrivate = access.commentsVisibility === "private";
+  if (isPrivate && !access.partyKey) {
     throw new CommentsApiError(
       401,
       "COMMENT_EMAIL_VERIFICATION_REQUIRED",
       "Email verification required before commenting",
     );
   }
+  const threadInsert: TablesInsert<"comment_threads"> &
+    CommentThreadVisibilityColumns = {
+    workspace_id: access.link.workspace_id,
+    link_id: params.linkId,
+    document_id: params.documentId,
+    page_number: params.pageNumber,
+    anchor: toAnchorJson(params.anchor),
+    state: "open",
+    resolved_at: null,
+    visibility: isPrivate ? "private" : "shared",
+    party_key: isPrivate ? access.partyKey : null,
+  };
 
   const supabase = createSupabaseServiceClient();
-  const { data: thread, error: threadError } = await supabase
+  const { data: rawThread, error: threadError } = await supabase
     .from("comment_threads")
-    .insert({
-      workspace_id: access.link.workspace_id,
-      link_id: params.linkId,
-      document_id: params.documentId,
-      page_number: params.pageNumber,
-      anchor: toAnchorJson(params.anchor),
-      state: "open",
-      resolved_at: null,
-    })
+    // Widened to the generated type until it is regenerated with the Sprint 3
+    // columns; the object still carries visibility and party_key.
+    .insert(threadInsert as TablesInsert<"comment_threads">)
     .select("*")
     .single();
 
-  if (threadError || !thread) {
+  if (threadError || !rawThread) {
     throw new CommentsApiError(
       500,
       "COMMENTS_THREAD_CREATE_FAILED",
       threadError?.message ?? "Failed to create comment thread",
     );
   }
+  const thread = rawThread as ThreadRow;
 
   const { data: message, error: messageError } = await supabase
     .from("comment_messages")
@@ -611,6 +498,7 @@ export const createCommentThread = async (
     },
   });
 
+  // Team notification, as today (private or shared): only workspace owners.
   void notifyWorkspaceOwnersOfViewerComment({
     workspaceId: access.link.workspace_id,
     documentId: access.documentId,
@@ -624,15 +512,7 @@ export const createCommentThread = async (
   });
 
   return {
-    thread: {
-      id: thread.id,
-      page_number: thread.page_number,
-      anchor: toCommentAnchor(thread.anchor),
-      state: thread.state,
-      resolved_at: thread.resolved_at,
-      created_at: thread.created_at,
-      updated_at: thread.updated_at,
-    },
+    thread: mapThread(thread),
     messages: [mapMessage(message, author.authorKey, true)],
   };
 };
@@ -645,15 +525,12 @@ export const createCommentReply = async (
     body: string;
   },
 ) => {
-  const thread = await getThreadById({
-    threadId: params.threadId,
-    linkId: params.linkId,
-  });
-
-  const access = await ensureCommentsAccess(req, {
-    linkId: params.linkId,
-    documentId: thread.document_id,
-  });
+  const access = await ensureLinkCommentsAccess(
+    req,
+    "comments.reply",
+    params.linkId,
+  );
+  const thread = await getVisibleThread(access, params.threadId);
 
   if (thread.state !== "open") {
     throw new CommentsApiError(
@@ -663,16 +540,7 @@ export const createCommentReply = async (
     );
   }
 
-  const author = await resolveAuthorContext(req, access, {
-    requireForWrite: true,
-  });
-  if (!author) {
-    throw new CommentsApiError(
-      401,
-      "COMMENT_EMAIL_VERIFICATION_REQUIRED",
-      "Email verification required before commenting",
-    );
-  }
+  const author = requireAuthor(access);
 
   const supabase = createSupabaseServiceClient();
 
@@ -759,26 +627,13 @@ export const updateCommentThreadState = async (
     action: "resolve" | "unresolve";
   },
 ) => {
-  const thread = await getThreadById({
-    threadId: params.threadId,
-    linkId: params.linkId,
-  });
-
-  const access = await ensureCommentsAccess(req, {
-    linkId: params.linkId,
-    documentId: thread.document_id,
-  });
-
-  const author = await resolveAuthorContext(req, access, {
-    requireForWrite: true,
-  });
-  if (!author) {
-    throw new CommentsApiError(
-      401,
-      "COMMENT_EMAIL_VERIFICATION_REQUIRED",
-      "Email verification required before commenting",
-    );
-  }
+  const access = await ensureLinkCommentsAccess(
+    req,
+    "comments.resolve",
+    params.linkId,
+  );
+  const thread = await getVisibleThread(access, params.threadId);
+  const author = requireAuthor(access);
 
   const supabase = createSupabaseServiceClient();
   const { data: firstMessage, error: firstMessageError } = await supabase
@@ -809,7 +664,7 @@ export const updateCommentThreadState = async (
   const resolvedAt =
     params.action === "resolve" ? new Date().toISOString() : null;
 
-  const { data: updatedThread, error: updateError } = await supabase
+  const { data: rawUpdatedThread, error: updateError } = await supabase
     .from("comment_threads")
     .update({
       state: nextState,
@@ -821,13 +676,14 @@ export const updateCommentThreadState = async (
     .select("*")
     .single();
 
-  if (updateError || !updatedThread) {
+  if (updateError || !rawUpdatedThread) {
     throw new CommentsApiError(
       500,
       "COMMENTS_RESOLVE_FAILED",
       updateError?.message ?? "Failed to update thread state",
     );
   }
+  const updatedThread = rawUpdatedThread as ThreadRow;
 
   void recordCommentAuditEvent({
     workspaceId: access.link.workspace_id,
@@ -850,15 +706,7 @@ export const updateCommentThreadState = async (
   });
 
   return {
-    thread: {
-      id: updatedThread.id,
-      page_number: updatedThread.page_number,
-      anchor: toCommentAnchor(updatedThread.anchor),
-      state: updatedThread.state,
-      resolved_at: updatedThread.resolved_at,
-      created_at: updatedThread.created_at,
-      updated_at: updatedThread.updated_at,
-    },
+    thread: mapThread(updatedThread),
   };
 };
 
@@ -869,6 +717,11 @@ export const deleteCommentMessage = async (
     messageId: string;
   },
 ) => {
+  const access = await ensureLinkCommentsAccess(
+    req,
+    "comments.delete",
+    params.linkId,
+  );
   const supabase = createSupabaseServiceClient();
 
   const { data: message, error: messageError } = await supabase
@@ -887,20 +740,17 @@ export const deleteCommentMessage = async (
   }
 
   if (!message) {
-    throw new CommentsApiError(404, "MESSAGE_NOT_FOUND", "Comment not found");
+    throw messageNotFound();
   }
 
-  const thread = await getThreadById({
-    threadId: message.thread_id,
-    linkId: params.linkId,
-  });
+  // A comment in a thread this viewer may not see answers like a missing one.
+  const thread = await getVisibleThread(
+    access,
+    message.thread_id,
+    messageNotFound,
+  );
 
-  const access = await ensureCommentsAccess(req, {
-    linkId: params.linkId,
-    documentId: thread.document_id,
-  });
-
-  const author = await resolveAuthorContext(req, access, {
+  const author = resolveAuthorContext(access, {
     requireForWrite: true,
   });
 

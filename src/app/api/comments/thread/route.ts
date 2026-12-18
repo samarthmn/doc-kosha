@@ -4,7 +4,11 @@ import { createHash } from "node:crypto";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { recordCommentAuditEvent } from "@/modules/comments/server/audit";
-import type { Json } from "@/types/generated/supabase";
+import {
+  readLinkCommentsVisibility,
+  type CommentThreadVisibilityColumns,
+} from "@/lib/commentsVisibility";
+import type { Json, TablesInsert } from "@/types/generated/supabase";
 
 const RectSchema = z.object({
   x: z.number(),
@@ -80,7 +84,7 @@ export async function POST(req: NextRequest) {
 
     const { data: link, error: linkError } = await svc
       .from("links")
-      .select("id, workspace_id, document_id, data_room_id, comments_enabled")
+      .select("*")
       .eq("id", parsed.data.linkId)
       .eq("document_id", parsed.data.documentId)
       .maybeSingle();
@@ -110,17 +114,26 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // A thread the team starts on a private-comments link is private with no
+    // party: only the team sees it. It keeps that mode if the option changes.
+    const threadInsert: TablesInsert<"comment_threads"> &
+      CommentThreadVisibilityColumns = {
+      workspace_id: link.workspace_id,
+      link_id: link.id,
+      document_id: parsed.data.documentId,
+      page_number: parsed.data.pageNumber,
+      anchor: toAnchorJson(parsed.data.anchor),
+      state: "open",
+      resolved_at: null,
+      visibility: readLinkCommentsVisibility(link),
+      party_key: null,
+    };
+
     const { data: createdThread, error: threadError } = await svc
       .from("comment_threads")
-      .insert({
-        workspace_id: link.workspace_id,
-        link_id: link.id,
-        document_id: parsed.data.documentId,
-        page_number: parsed.data.pageNumber,
-        anchor: toAnchorJson(parsed.data.anchor),
-        state: "open",
-        resolved_at: null,
-      })
+      // Widened to the generated type until it is regenerated with the
+      // Sprint 3 columns; the object still carries visibility and party_key.
+      .insert(threadInsert as TablesInsert<"comment_threads">)
       .select("id")
       .single();
 

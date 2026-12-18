@@ -166,7 +166,15 @@ path differs only here:
 ## Comment routes (variant (a))
 
 The six comment operations get the email and NDA gates on both paths
-(task 14 wires them in `src/modules/comments/server/service.ts`):
+(task 14). The comment routes under `src/app/api/public/comments/` have no
+`legacy.ts`: `ensureCommentsAccess` in `src/modules/comments/server/access.ts`
+picks the path with `usesSharedPublicLinkAccessDecision()`, and
+`src/modules/comments/server/legacyAccess.ts` holds the legacy gates. The
+gates run on the link's own document before any thread or comment is looked
+up, so `comments.read`, `comments.reply`, `comments.resolve` and
+`comments.delete` answer a gate refusal even for an unknown id. A private
+thread of another party (or a team-only one) answers like an unknown id: 404
+`THREAD_NOT_FOUND` (`comments.delete`: 404 `MESSAGE_NOT_FOUND`).
 
 | Case                                            | Answer                                                           |
 | ----------------------------------------------- | ---------------------------------------------------------------- |
