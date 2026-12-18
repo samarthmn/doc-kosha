@@ -12,8 +12,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import { isPaidFeature } from "@/modules/billing/features";
 import { sendAppEmail } from "@/server/emailHelper";
 import { processLogger } from "@/server/processLogger";
+import { hasWorkspaceFeature } from "@/server/workspaceFeature";
 import { getServerExtensionRegistry } from "./registry";
 
 /**
@@ -69,9 +71,10 @@ export const createExtensionBackgroundHost = (
   log: extensionLogger(addonId),
   createServiceDatabaseClient: () =>
     asUntypedClient(createSupabaseServiceClient()),
-  // Needs wiring: task 4's hasWorkspaceFeature (src/server/workspaceFeature.ts).
-  // Until then every paid feature is unavailable to the add-on.
-  hasWorkspaceFeature: async () => false,
+  // The app's own paid-feature decision. Fails closed: an unknown feature, a
+  // malformed workspace id or any error answers false.
+  hasWorkspaceFeature: async (workspaceId, feature) =>
+    isPaidFeature(feature) && hasWorkspaceFeature(workspaceId, feature),
   sendEmail: async ({ to, emailId, data }) => {
     const address = EmailAddressSchema.parse(to);
     const content = await renderExtensionEmailById(emailId, data);
