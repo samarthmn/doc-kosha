@@ -48,12 +48,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { paidFeatureSlotWrap } from "@/components/billing/PaidFeatureGate";
 import { ExtensionSlot } from "@/extensions/client";
 import {
-  AUDIT_RESOURCE_KIND_LABELS,
   auditActionLabel,
+  auditResourceKindLabel,
   auditResourceLabel,
-  type AuditResourceKind,
 } from "@/lib/auditActions";
 import {
   auditActorLabel,
@@ -206,13 +206,6 @@ const getAreaLabel = (entry: AuditLogEntry): string => {
   return "Workspace";
 };
 
-const isResourceKind = (kind: string | null): kind is AuditResourceKind =>
-  Boolean(kind) &&
-  Object.prototype.hasOwnProperty.call(AUDIT_RESOURCE_KIND_LABELS, kind ?? "");
-
-const resourceKindLabel = (kind: string | null): string | null =>
-  isResourceKind(kind) ? AUDIT_RESOURCE_KIND_LABELS[kind] : null;
-
 const SAFE_LINK_FIELDS: Record<
   string,
   { label: string; format?: (value: Scalar) => string }
@@ -252,7 +245,7 @@ const buildSafeDetails = (
   details.push({ label: "Action", value: auditActionLabel(entry.action) });
   details.push({ label: "Area", value: getAreaLabel(entry) });
 
-  const kindLabel = resourceKindLabel(entry.resource_kind);
+  const kindLabel = auditResourceKindLabel(entry.resource_kind);
   if (kindLabel) {
     details.push({
       label: kindLabel,
@@ -801,6 +794,12 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
     () => ({ workspaceId, scope, filters }),
     [filters, scope, workspaceId],
   );
+  // A paid control in the slot (audit export) sits behind the paid-feature
+  // gate: entitled owners see it, other owners the upgrade prompt.
+  const slotWrap = useMemo(
+    () => paidFeatureSlotWrap(workspaceId),
+    [workspaceId],
+  );
 
   const clearAll = useCallback(() => {
     applyTime(ANY_TIME);
@@ -861,7 +860,11 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ExtensionSlot id="audit-log.actions" context={slotContext} />
+          <ExtensionSlot
+            id="audit-log.actions"
+            context={slotContext}
+            wrap={slotWrap}
+          />
           <Button
             type="button"
             variant="outline"
@@ -1032,7 +1035,7 @@ const AuditLogEntryItem: React.FC<AuditLogEntryItemProps> = ({
     ref: entry.actor_ref,
   });
   const action = auditActionLabel(entry.action);
-  const kindLabel = resourceKindLabel(entry.resource_kind);
+  const kindLabel = auditResourceKindLabel(entry.resource_kind);
   const resourceLabel = auditResourceLabel(
     entry.resource_kind,
     entry.resource_name,
