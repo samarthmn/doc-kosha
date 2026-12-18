@@ -10,6 +10,7 @@ import {
 } from "@/lib/constants";
 import { assertDocumentUploadAllowed } from "@/modules/billing/server/planGuards";
 import { presignPutObject, type LogicalBucket } from "@/server/storage";
+import { signSingleUploadIntent } from "@/server/storage/uploadIntent";
 import { trackWorkspaceBandwidth } from "@/server/workspaceUsage";
 import {
   buildStoragePath,
@@ -387,10 +388,30 @@ export async function POST(req: NextRequest) {
     // Track R2 Class A op (best-effort, async) - presigned PUT counts as estimated Class A
     void trackWorkspaceBandwidth(workspaceId, 0, 0, { r2ClassAOps: 1 });
 
+    // Document uploads also get a signed intent, which the server-side finish
+    // (`/api/documents/finish-upload`) requires. Branding uploads have none.
+    const intentToken =
+      (assetKind === "document" || assetKind === "data-room-document") &&
+      typeof fileSizeBytes === "number" &&
+      fileSizeBytes > 0
+        ? signSingleUploadIntent({
+            userId: user.id,
+            workspaceId,
+            assetKind,
+            logicalBucket,
+            storagePath,
+            filename,
+            sizeBytes: fileSizeBytes,
+            replaceDocumentId: replaceDocumentId ?? null,
+            currentDocumentSizeBytes,
+          })
+        : undefined;
+
     return NextResponse.json({
       uploadUrl,
       logicalBucket,
       storagePath,
+      ...(intentToken ? { intentToken } : {}),
     });
   } catch (err) {
     console.error("[Storage Upload URL] Error:", err);
