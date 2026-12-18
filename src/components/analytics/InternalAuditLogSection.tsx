@@ -425,7 +425,7 @@ const SAFE_LINK_FIELDS: Record<
     format: formatToggle,
   },
   open_once: { label: "Open once", format: formatToggle },
-  email_notify: { label: "Invite emails", format: formatToggle },
+  email_notify: { label: "Email notifications", format: formatToggle },
   collect_email_for_analytics: {
     label: "Collect emails for analytics",
     format: formatToggle,

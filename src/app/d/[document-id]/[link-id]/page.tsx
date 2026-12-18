@@ -4,6 +4,7 @@ import type { Metadata, ResolvingMetadata } from "next";
 import {
   buildPublicMetadata,
   getPublicLinkLanguageForMetadata,
+  getPublicLinkLanguageLookup,
 } from "@/modules/public-links/server/metadata";
 
 type Props = PageProps<"/d/[document-id]/[link-id]">;
@@ -14,11 +15,15 @@ const PublicLinkPage: React.FC<Props> = async ({ params, searchParams }) => {
   const documentId = p["document-id"] as string;
   const linkId = p["link-id"] as string;
   const dataRoomId = sp?.dataRoomId;
+  const language = await getPublicLinkLanguageForMetadata(
+    getPublicLinkLanguageLookup({ linkId, documentId, dataRoomId }),
+  );
   return (
     <PublicDocumentViewerClient
       documentId={documentId}
       linkId={linkId}
       dataRoomId={dataRoomId}
+      initialLanguage={language}
     />
   );
 };
@@ -37,10 +42,9 @@ export async function generateMetadata(
   const url = dataRoomId
     ? `/d/${documentId}/${linkId}?dataRoomId=${encodeURIComponent(dataRoomId)}`
     : `/d/${documentId}/${linkId}`;
-  const language = await getPublicLinkLanguageForMetadata({
-    linkId,
-    documentId,
-  });
+  const language = await getPublicLinkLanguageForMetadata(
+    getPublicLinkLanguageLookup({ linkId, documentId, dataRoomId }),
+  );
   return buildPublicMetadata({
     kind: "document",
     language,

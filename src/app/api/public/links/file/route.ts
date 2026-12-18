@@ -57,6 +57,7 @@ import { applyWatermarkToPdf } from "@/server/watermarkService";
 import { isWatermarkEligibleDocument } from "@/server/watermarkPolicy";
 import { processDocumentProcessingJob } from "@/server/documentProcessingQueue";
 import { resolvePublicDirectAsset } from "@/server/publicDirectAsset";
+import { mayReleaseDirectAsset } from "@/server/publicDirectAssetSelection";
 import {
   createOperationDeadline,
   remainingOperationTimeMs,
@@ -71,6 +72,7 @@ import {
 import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
 import { logEngineRuntimeFailure } from "@/server/engineRuntimeDiagnostics";
 import { createPublicFileInfrastructureFailureResponse } from "@/server/publicFileRouteDiagnostics";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 
 export const maxDuration = 180;
 export const runtime = "nodejs";
@@ -508,27 +510,36 @@ const handleFileRequest = async (
             );
           }
 
-          const { data: folders, error: foldersError } = await supabase
-            .from("folders")
-            .select("id, parent_folder_id")
-            .eq("data_room_id", dataRoomId as string);
+          // Folder rules are judged on the room's whole folder tree; a
+          // partial tree would refuse files in folders past the first page.
+          const alcFolders = await loadWholeLists(
+            fetchAllRows((from, to) =>
+              supabase
+                .from("folders")
+                .select("id, parent_folder_id")
+                .eq("data_room_id", dataRoomId as string)
+                .order("id", { ascending: true })
+                .range(from, to),
+            ),
+            "Access evaluation is temporarily unavailable",
+          );
 
-          if (foldersError) {
+          if (!alcFolders.ok) {
             return createPublicFileInfrastructureFailureResponse({
               requestId,
               operation: "alc_folder_lookup",
-              reasonCode: "alc_folder_lookup_failed",
-              status: 503,
+              reasonCode:
+                alcFolders.error.reason === "too_many_rows"
+                  ? "alc_folder_lookup_too_many_rows"
+                  : "alc_folder_lookup_failed",
+              status: alcFolders.failure.status,
               code: "ACCESS_EVALUATION_UNAVAILABLE",
-              message: "Access evaluation is temporarily unavailable",
+              message: alcFolders.failure.body.error,
             });
           }
 
           const { allowedDocumentIds } = filterDataRoomContentByAlc({
-            folders: (folders ?? []) as Array<{
-              id: string;
-              parent_folder_id: string | null;
-            }>,
+            folders: alcFolders.lists,
             documents: [{ id: documentId, folder_id: docFolderId }],
             roomAllowed: alcSeeds.roomAllowed,
             allowedFolderSeedIds: alcSeeds.allowedFolderSeedIds,
@@ -824,6 +835,29 @@ const handleFileRequest = async (
         status: 404,
         headers: { "Content-Type": "application/json" },
       });
+    }
+    // A link with downloads off releases only what the viewer shows itself
+    // (ruling R17): never an Office or other download-only original, whether
+    // it was asked for or reached because the converted copy is missing.
+    if (
+      !mayReleaseDirectAsset(directAsset, {
+        canDownload: linkSettings.can_download === true,
+      })
+    ) {
+      return new Response(
+        JSON.stringify({
+          error: "Downloads disabled",
+          code: "DOWNLOADS_DISABLED",
+        }),
+        {
+          status: 403,
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Content-Type": "application/json",
+            "X-DocKosha-Error-Code": "DOWNLOADS_DISABLED",
+          },
+        },
+      );
     }
 
     // Create short-lived signed URL for direct R2 delivery (no proxy bytes)

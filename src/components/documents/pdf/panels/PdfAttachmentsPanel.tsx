@@ -3,6 +3,11 @@
 import React, { useEffect, useState } from "react";
 import { DownloadSimple } from "@phosphor-icons/react";
 import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
+import { formatPublicFileSize } from "@/modules/public-links/i18n";
+import {
+  usePublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
 
 type PdfAttachment = {
   key: string;
@@ -13,17 +18,6 @@ type PdfAttachment = {
 
 type PdfAttachmentsPanelProps = {
   document: PDFDocumentProxy | null;
-};
-
-const formatSize = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  const exponent = Math.min(
-    units.length - 1,
-    Math.floor(Math.log(bytes) / Math.log(1024)),
-  );
-  const value = bytes / 1024 ** exponent;
-  return `${exponent === 0 ? value : value.toFixed(1)} ${units[exponent]}`;
 };
 
 const toAttachments = (value: unknown): PdfAttachment[] => {
@@ -71,6 +65,8 @@ export const PdfAttachmentsPanel: React.FC<PdfAttachmentsPanelProps> = ({
   document: pdfDocument,
 }) => {
   const [attachments, setAttachments] = useState<PdfAttachment[] | null>(null);
+  const { pdf: messages } = usePublicMessages().viewer;
+  const language = usePublicLanguage();
 
   useEffect(() => {
     setAttachments(null);
@@ -93,14 +89,14 @@ export const PdfAttachmentsPanel: React.FC<PdfAttachmentsPanelProps> = ({
   if (attachments === null) {
     return (
       <p className="px-1 py-2 text-xs text-muted-foreground">
-        Loading attachments…
+        {messages.loadingAttachments}
       </p>
     );
   }
   if (attachments.length === 0) {
     return (
       <p className="px-1 py-2 text-xs text-muted-foreground">
-        There is no attachment
+        {messages.noAttachments}
       </p>
     );
   }
@@ -122,7 +118,7 @@ export const PdfAttachmentsPanel: React.FC<PdfAttachmentsPanelProps> = ({
               {attachment.filename}
             </span>
             <span className="shrink-0 text-[11px] text-muted-foreground">
-              {formatSize(attachment.size)}
+              {formatPublicFileSize(attachment.size, language)}
             </span>
           </button>
         </li>

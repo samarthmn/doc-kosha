@@ -5,6 +5,7 @@ import {
   isLifecycleProcessorAuthorizationHeader,
   processLifecycleEmailJobs,
 } from "@/modules/lifecycle-email/server";
+import { lifecycleModuleHandlers } from "../handlers";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +27,10 @@ const runProcessor = async (
   args?: z.infer<typeof requestSchema>,
 ): Promise<NextResponse> => {
   try {
-    const result = await processLifecycleEmailJobs(args);
+    const result = await processLifecycleEmailJobs(
+      lifecycleModuleHandlers,
+      args,
+    );
     return NextResponse.json({ ok: true, ...result });
   } catch (error) {
     console.error("[lifecycle/process] failed", error);

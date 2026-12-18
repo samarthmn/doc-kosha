@@ -3,7 +3,7 @@ import Link from "next/link";
 const steps = [
   [
     "Install the application",
-    "Clone DocKosha, configure GitHub Packages authentication, and install with pnpm install --frozen-lockfile. Copy env.example to your private local environment file.",
+    "Clone DocKosha and install with pnpm install --frozen-lockfile. DocYantra's packages come from npmjs.com with no token. Copy env.example to your private local environment file.",
   ],
   [
     "Prepare the services",
@@ -39,11 +39,10 @@ export function SelfHostingContent() {
           starts local object storage; it is not a production app installer.
         </p>
         <p className="mt-4 max-w-3xl leading-7 text-muted-foreground">
-          DocYantra 0.0.28 runs inside the application as Rust and WebAssembly
+          DocYantra 0.0.29 runs inside the application as Rust and WebAssembly
           packages. There is no separate document-processing server or fallback
-          converter. GitHub Packages requires an expiring classic GitHub token
-          with read:packages access, even for public packages. Store that token
-          in user-level npm configuration or a CI secret.
+          converter. Its packages install from npmjs.com, with no token or
+          registry login.
         </p>
       </section>
       <section aria-labelledby="self-hosting-setup">

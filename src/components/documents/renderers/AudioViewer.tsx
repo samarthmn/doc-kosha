@@ -9,7 +9,13 @@ import React, {
 } from "react";
 import { cn } from "@/lib/utils";
 import type { PublicViewerTrackingHandlers } from "@/hooks/usePublicViewerTracking";
+import {
+  MEDIA_SECTION_SECONDS,
+  mediaSectionDurationMs,
+} from "@/lib/analytics/reportedDuration";
 import UnsupportedWithDownload from "@/components/documents/renderers/UnsupportedWithDownload";
+import type { PreviewFallback } from "@/lib/previewFailure";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 import { MusicNote } from "@phosphor-icons/react";
 
 interface AudioViewerProps {
@@ -18,41 +24,60 @@ interface AudioViewerProps {
   fileName?: string;
   className?: string;
   tracking?: PublicViewerTrackingHandlers;
+  /** The fallback obeys the link's download setting (DK-17). */
+  allowDownload?: boolean;
+  /** Public links: V1 or V2 when the file can't play. */
+  previewFallback?: PreviewFallback | null;
 }
+
+const audioMimeFor = (ext: string): string =>
+  ext === "mp3"
+    ? "audio/mpeg"
+    : ext === "wav"
+      ? "audio/wav"
+      : ext === "ogg"
+        ? "audio/ogg"
+        : ext === "aac"
+          ? "audio/aac"
+          : "";
+
+const browserCanPlay = (ext: string): boolean => {
+  if (typeof document === "undefined") return false;
+  const mime = audioMimeFor(ext);
+  return mime
+    ? document.createElement("audio").canPlayType(mime) !== ""
+    : false;
+};
+
 const AudioViewer: React.FC<AudioViewerProps> = ({
   src,
   ext,
   fileName,
   className,
   tracking,
+  allowDownload = true,
+  previewFallback = null,
 }) => {
+  const messages = usePublicMessages();
   const [duration, setDuration] = useState<number | undefined>();
   const sentBuckets = useRef<Set<number>>(new Set());
   const bucketStartTs = useRef<number>(Date.now());
   const activeBucketRef = useRef<number>(0);
   const normalizedExt = ext.toLowerCase();
-  const [canInlinePlay, setCanInlinePlay] = useState(false);
+  // Checked on the first render (this player only mounts in the browser), so
+  // a playable file never flashes the fallback first.
+  const [canInlinePlay, setCanInlinePlay] = useState(() =>
+    browserCanPlay(normalizedExt),
+  );
+  const [playbackFailedSrc, setPlaybackFailedSrc] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
-    if (typeof document === "undefined") {
-      setCanInlinePlay(false);
-      return;
-    }
-    const a = document.createElement("audio");
-    const mime =
-      normalizedExt === "mp3"
-        ? "audio/mpeg"
-        : normalizedExt === "wav"
-          ? "audio/wav"
-          : normalizedExt === "ogg"
-            ? "audio/ogg"
-            : normalizedExt === "aac"
-              ? "audio/aac"
-              : "";
-    setCanInlinePlay(mime ? a.canPlayType(mime) !== "" : false);
+    setCanInlinePlay(browserCanPlay(normalizedExt));
   }, [normalizedExt]);
 
-  const displayName = fileName || "Audio";
+  const displayName = fileName || messages.viewer.resources.audio.label;
   const canPlay = useMemo(() => canInlinePlay, [canInlinePlay]);
 
   const flushBucket = useCallback(
@@ -60,7 +85,7 @@ const AudioViewer: React.FC<AudioViewerProps> = ({
       if (!tracking?.trackMediaBucket) return;
       if (bucket < 0) return;
       if (sentBuckets.current.has(bucket)) return;
-      const elapsed = Math.min(5000, Date.now() - bucketStartTs.current);
+      const elapsed = mediaSectionDurationMs(bucketStartTs.current, Date.now());
       if (elapsed <= 0) return;
       sentBuckets.current.add(bucket);
       bucketStartTs.current = Date.now();
@@ -90,14 +115,19 @@ const AudioViewer: React.FC<AudioViewerProps> = ({
    * Uses same bucketing strategy as video (5-second intervals) to track listening patterns.
    * See VideoViewer for detailed explanation of the bucketing algorithm.
    */
-  const currentBucket = (t: number) => Math.floor(t / 5) * 5;
+  const currentBucket = (t: number) =>
+    Math.floor(t / MEDIA_SECTION_SECONDS) * MEDIA_SECTION_SECONDS;
 
-  if (!canPlay) {
+  // A public file that can't play (an unsupported or damaged file) shows V1
+  // or V2; the owner keeps the browser's own player state on an error.
+  if (!canPlay || (previewFallback && playbackFailedSrc === src)) {
     return (
       <UnsupportedWithDownload
         src={src}
-        message={`This browser cannot play .${ext} audio. Download to listen.`}
+        message={messages.player.audioUnsupported(ext)}
         className={className}
+        allowDownload={allowDownload}
+        previewFallback={previewFallback}
         tracking={tracking}
       />
     );
@@ -133,7 +163,11 @@ const AudioViewer: React.FC<AudioViewerProps> = ({
             src={src}
             controls
             preload="metadata"
+            // The browser's own player menu offers no download either when
+            // the link allows none.
+            controlsList={allowDownload ? undefined : "nodownload"}
             className="mx-auto block w-full max-w-xl"
+            onError={() => setPlaybackFailedSrc(src)}
             onLoadedMetadata={(e) => {
               setDuration(e.currentTarget.duration);
               sentBuckets.current.clear();
@@ -145,9 +179,14 @@ const AudioViewer: React.FC<AudioViewerProps> = ({
               const a = e.currentTarget;
               const b = currentBucket(a.currentTime);
               activeBucketRef.current = b;
-              if (b >= 5 && !sentBuckets.current.has(b - 5)) {
-                flushBucket(b - 5);
+              const previous = b - MEDIA_SECTION_SECONDS;
+              if (previous >= 0 && !sentBuckets.current.has(previous)) {
+                flushBucket(previous);
               }
+            }}
+            onPlay={() => {
+              // Waiting before play, or a pause, never counts as listening.
+              bucketStartTs.current = Date.now();
             }}
             onPause={(e) => {
               if (!tracking?.trackMediaBucket) return;

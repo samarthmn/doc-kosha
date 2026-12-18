@@ -135,3 +135,40 @@ export const waitForOtpCode = async (args: {
   if (!code) throw new Error("Email arrived but no 6-digit OTP was found");
   return code;
 };
+
+export type MailpitMessage = { id: string; subject: string; content: string };
+
+// Every message to `to` whose HTML or text includes `contentIncludes`, newest
+// first. Use a value unique to the test (a link name) to tell its mail apart.
+export const findMailpitMessages = async (args: {
+  to: string;
+  contentIncludes: string;
+}): Promise<MailpitMessage[]> => {
+  const found: MailpitMessage[] = [];
+  for (const message of await listMessages()) {
+    if (!matchesMessage(message, { to: args.to })) continue;
+    const content = await getMessageContent(message.ID);
+    if (content.includes(args.contentIncludes)) {
+      found.push({ id: message.ID, subject: message.Subject, content });
+    }
+  }
+  return found;
+};
+
+export const waitForMailpitMessages = async (args: {
+  to: string;
+  contentIncludes: string;
+  count?: number;
+  timeoutMs?: number;
+}): Promise<MailpitMessage[]> => {
+  const count = args.count ?? 1;
+  const deadline = Date.now() + (args.timeoutMs ?? 45_000);
+  while (Date.now() < deadline) {
+    const found = await findMailpitMessages(args);
+    if (found.length >= count) return found;
+    await sleep(1_000);
+  }
+  throw new Error(
+    `Timed out waiting for ${count} Mailpit email(s) to ${args.to} mentioning "${args.contentIncludes}"`,
+  );
+};

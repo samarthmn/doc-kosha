@@ -1,4 +1,5 @@
 import { normalizeEmail } from "@/lib/email";
+import { fetchAllRows, IncompleteListError } from "@/lib/pagedQuery";
 import type { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import type { LinkAlcGroupViewerSeeds } from "../types";
 
@@ -115,46 +116,61 @@ export const fetchLinkAlcViewerGroupSeeds = async (
     };
   }
 
-  const [roomGroupRes, folderGroupRes, docGroupRes] = await Promise.all([
+  // The folder and file grants are read page by page: one response carries
+  // at most 1,000 rows, and a grant past them must still count. A failed
+  // page throws, so callers deny.
+  const [roomGroupRes, folderGroupRows, docGroupRows] = await Promise.all([
     supabase
       .from("link_alc_allowed_groups" as never)
       .select("id")
       .eq("link_id", params.linkId)
       .in("group_id", viewerGroupIds)
       .limit(1),
-    supabase
-      .from("link_alc_allowed_folders_groups" as never)
-      .select("folder_id")
-      .eq("link_id", params.linkId)
-      .in("group_id", viewerGroupIds),
-    supabase
-      .from("link_alc_allowed_documents_groups" as never)
-      .select("document_id")
-      .eq("link_id", params.linkId)
-      .in("group_id", viewerGroupIds),
-  ]);
+    fetchAllRows<{ folder_id?: string | null }>((from, to) =>
+      supabase
+        .from("link_alc_allowed_folders_groups" as never)
+        .select("folder_id")
+        .eq("link_id", params.linkId)
+        .in("group_id", viewerGroupIds)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllRows<{ document_id?: string | null }>((from, to) =>
+      supabase
+        .from("link_alc_allowed_documents_groups" as never)
+        .select("document_id")
+        .eq("link_id", params.linkId)
+        .in("group_id", viewerGroupIds)
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+  ]).catch((error: unknown) => {
+    console.error("[link-alc] failed to load viewer group seeds", {
+      linkId: params.linkId,
+      workspaceId: params.workspaceId,
+      error,
+    });
+    // The query's own error, as before paging.
+    throw error instanceof IncompleteListError &&
+      error.reason === "page_error" &&
+      error.cause !== undefined
+      ? error.cause
+      : error;
+  });
 
-  const anyError =
-    roomGroupRes.error || folderGroupRes.error || docGroupRes.error;
-  if (anyError) {
+  if (roomGroupRes.error) {
     console.error("[link-alc] failed to load viewer group seeds", {
       linkId: params.linkId,
       workspaceId: params.workspaceId,
       roomGroupError: roomGroupRes.error,
-      folderGroupError: folderGroupRes.error,
-      docGroupError: docGroupRes.error,
     });
-    throw anyError;
+    throw roomGroupRes.error;
   }
 
   return {
     viewerGroupIds,
     roomMatched: safeRowCount(roomGroupRes.data) > 0,
-    folderIds: (
-      (folderGroupRes.data ?? []) as Array<{ folder_id?: string | null }>
-    ).map((row) => row.folder_id ?? ""),
-    documentIds: (
-      (docGroupRes.data ?? []) as Array<{ document_id?: string | null }>
-    ).map((row) => row.document_id ?? ""),
+    folderIds: folderGroupRows.map((row) => row.folder_id ?? ""),
+    documentIds: docGroupRows.map((row) => row.document_id ?? ""),
   };
 };

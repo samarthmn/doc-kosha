@@ -23,10 +23,13 @@ import {
 
 // ---------------------------------------------------------------------------
 // Fake Supabase client: an in-memory table store that supports the exact
-// query surface linkAlc/linkAlcClient use (select/eq/in/limit awaited as a
-// thenable, plus rpc). Keyed by table name so the assertions are robust to
-// query ordering and parallelism changes during the split.
+// query surface linkAlc/linkAlcClient use (select/eq/in/limit/order/range
+// awaited as a thenable, plus rpc). Keyed by table name so the assertions are
+// robust to query ordering and parallelism changes during the split. Like
+// PostgREST, one response carries at most 1,000 rows.
 // ---------------------------------------------------------------------------
+
+const MAX_ROWS_PER_RESPONSE = 1_000;
 
 type Row = Record<string, string | null>;
 type FakeTables = Record<string, Row[]>;
@@ -38,10 +41,14 @@ class FakeQuery implements PromiseLike<FakeResult> {
   private predicates: Array<(row: Row) => boolean> = [];
   private columns: string[] = [];
   private limitCount: number | null = null;
+  private orderColumn: string | null = null;
+  private rangeBounds: [number, number] | null = null;
 
   constructor(
     private readonly rows: Row[],
     private readonly failure: { message: string } | undefined,
+    // Fail a page that starts at or past this row (a later page failing).
+    private readonly failFromRow?: number,
   ) {}
 
   select(columns: string): this {
@@ -65,7 +72,13 @@ class FakeQuery implements PromiseLike<FakeResult> {
     return this;
   }
 
-  order(): this {
+  order(column: string): this {
+    this.orderColumn = column;
+    return this;
+  }
+
+  range(from: number, to: number): this {
+    this.rangeBounds = [from, to];
     return this;
   }
 
@@ -79,10 +92,28 @@ class FakeQuery implements PromiseLike<FakeResult> {
 
   private async execute(): Promise<FakeResult> {
     if (this.failure) return { data: null, error: this.failure };
+    if (
+      this.failFromRow !== undefined &&
+      (this.rangeBounds?.[0] ?? 0) >= this.failFromRow
+    ) {
+      return { data: null, error: { message: "page down" } };
+    }
     let matched = this.rows.filter((row) =>
       this.predicates.every((predicate) => predicate(row)),
     );
+    const orderColumn = this.orderColumn;
+    if (orderColumn !== null) {
+      matched = [...matched].sort((a, b) =>
+        String(a[orderColumn] ?? "").localeCompare(
+          String(b[orderColumn] ?? ""),
+        ),
+      );
+    }
+    if (this.rangeBounds !== null) {
+      matched = matched.slice(this.rangeBounds[0], this.rangeBounds[1] + 1);
+    }
     if (this.limitCount !== null) matched = matched.slice(0, this.limitCount);
+    matched = matched.slice(0, MAX_ROWS_PER_RESPONSE);
     const data = matched.map((row) =>
       Object.fromEntries(
         this.columns.map((column) => [column, row[column] ?? null]),
@@ -96,11 +127,13 @@ const createFakeSupabase = (
   tables: FakeTables,
   errors: FakeErrors = {},
   rpcError: { message: string } | null = null,
+  failFromRow: Record<string, number> = {},
 ) => {
   const rpcCalls: Array<{ fn: string; args: unknown }> = [];
   return {
     rpcCalls,
-    from: (table: string) => new FakeQuery(tables[table] ?? [], errors[table]),
+    from: (table: string) =>
+      new FakeQuery(tables[table] ?? [], errors[table], failFromRow[table]),
     rpc: async (fn: string, args: unknown) => {
       rpcCalls.push({ fn, args });
       return { data: null, error: rpcError };
@@ -468,6 +501,101 @@ test("fetchLinkAlcViewerSeeds: group-side seed query failure throws (deny)", asy
     (error: { message?: string }) => error?.message === "doc groups down",
   );
 });
+
+// Review round 1 (G4): a viewer's folder and file grants are read page by
+// page, so grants past one response (1,000 rows) still count, and a page that
+// fails denies.
+const GRANT_TABLES = {
+  link_alc_allowed_folders_emails: (i: number): Row => ({
+    folder_id: `f-email-${i}`,
+    email: VIEWER,
+  }),
+  link_alc_allowed_documents_emails: (i: number): Row => ({
+    document_id: `d-email-${i}`,
+    email: VIEWER,
+  }),
+  link_alc_allowed_folders_groups: (i: number): Row => ({
+    folder_id: `f-group-${i}`,
+    group_id: "g1",
+  }),
+  link_alc_allowed_documents_groups: (i: number): Row => ({
+    document_id: `d-group-${i}`,
+    group_id: "g1",
+  }),
+} as const;
+
+const manyGrants = (table: keyof typeof GRANT_TABLES, count: number): Row[] =>
+  Array.from({ length: count }, (_, i) => ({
+    id: `${table}-${String(i).padStart(5, "0")}`,
+    link_id: LINK,
+    ...GRANT_TABLES[table](i),
+  }));
+
+test("fetchLinkAlcViewerSeeds: grants past one response (1,000 rows) all count", async () => {
+  const client = createFakeSupabase({
+    workspace_user_group_emails: [
+      { workspace_id: WS, group_id: "g1", email: VIEWER },
+    ],
+    link_alc_allowed_folders_emails: manyGrants(
+      "link_alc_allowed_folders_emails",
+      1_500,
+    ),
+    link_alc_allowed_documents_emails: manyGrants(
+      "link_alc_allowed_documents_emails",
+      1_200,
+    ),
+    link_alc_allowed_folders_groups: manyGrants(
+      "link_alc_allowed_folders_groups",
+      1_300,
+    ),
+    link_alc_allowed_documents_groups: manyGrants(
+      "link_alc_allowed_documents_groups",
+      1_100,
+    ),
+  });
+
+  const seeds = await fetchLinkAlcViewerSeeds(asServer(client), {
+    linkId: LINK,
+    workspaceId: WS,
+    viewerEmail: VIEWER,
+  });
+
+  assert.equal(seeds.allowedFolderSeedIds.size, 2_800);
+  assert.equal(seeds.allowedDocumentSeedIds.size, 2_300);
+  for (const id of ["f-email-1499", "f-group-1299"]) {
+    assert.ok(seeds.allowedFolderSeedIds.has(id), id);
+  }
+  for (const id of ["d-email-1199", "d-group-1099"]) {
+    assert.ok(seeds.allowedDocumentSeedIds.has(id), id);
+  }
+});
+
+for (const table of Object.keys(GRANT_TABLES) as Array<
+  keyof typeof GRANT_TABLES
+>) {
+  test(`fetchLinkAlcViewerSeeds: a later page of ${table} failing throws (deny)`, async (t) => {
+    silenceConsoleError(t);
+    const client = createFakeSupabase(
+      {
+        workspace_user_group_emails: [
+          { workspace_id: WS, group_id: "g1", email: VIEWER },
+        ],
+        [table]: manyGrants(table, 1_500),
+      },
+      {},
+      null,
+      { [table]: 1_000 },
+    );
+    await assert.rejects(
+      fetchLinkAlcViewerSeeds(asServer(client), {
+        linkId: LINK,
+        workspaceId: WS,
+        viewerEmail: VIEWER,
+      }),
+      (error: { message?: string }) => error?.message === "page down",
+    );
+  });
+}
 
 // ---------------------------------------------------------------------------
 // filterDataRoomContentByAlc: room allow overrides everything; folder seeds

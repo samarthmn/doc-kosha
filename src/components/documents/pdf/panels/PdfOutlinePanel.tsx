@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { CaretDown, CaretRight } from "@phosphor-icons/react";
 import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
 import { cn } from "@/lib/utils";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 
 type RawOutlineItem = {
   title: string;
@@ -79,65 +80,73 @@ const OutlineItems: React.FC<OutlineItemsProps> = ({
   expanded,
   onToggle,
   onActivate,
-}) => (
-  <ul className="flex flex-col">
-    {nodes.map((node) => {
-      const hasChildren = node.items.length > 0;
-      const isExpanded = expanded.has(node.id);
-      return (
-        <li key={node.id}>
-          <div
-            className="flex items-start gap-1"
-            style={{ paddingInlineStart: depth * 12 }}
-          >
-            {hasChildren ? (
+}) => {
+  const { pdf: messages } = usePublicMessages().viewer;
+  return (
+    <ul className="flex flex-col">
+      {nodes.map((node) => {
+        const hasChildren = node.items.length > 0;
+        const isExpanded = expanded.has(node.id);
+        return (
+          <li key={node.id}>
+            <div
+              className="flex items-start gap-1"
+              style={{ paddingInlineStart: depth * 12 }}
+            >
+              {hasChildren ? (
+                <button
+                  type="button"
+                  onClick={() => onToggle(node.id)}
+                  aria-label={
+                    isExpanded
+                      ? messages.collapseSection
+                      : messages.expandSection
+                  }
+                  aria-expanded={isExpanded}
+                  className="mt-1 shrink-0 rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
+                >
+                  {isExpanded ? (
+                    <CaretDown aria-hidden className="h-3 w-3" />
+                  ) : (
+                    <CaretRight aria-hidden className="h-3 w-3" />
+                  )}
+                </button>
+              ) : (
+                <span aria-hidden className="mt-1 w-4 shrink-0" />
+              )}
               <button
                 type="button"
-                onClick={() => onToggle(node.id)}
-                aria-label={isExpanded ? "Collapse section" : "Expand section"}
-                aria-expanded={isExpanded}
-                className="mt-1 shrink-0 rounded-sm p-0.5 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
-              >
-                {isExpanded ? (
-                  <CaretDown aria-hidden className="h-3 w-3" />
-                ) : (
-                  <CaretRight aria-hidden className="h-3 w-3" />
+                onClick={() => onActivate(node)}
+                className={cn(
+                  "min-w-0 flex-1 rounded-sm px-1.5 py-1 text-left text-xs text-foreground",
+                  "hover:bg-[color-mix(in_srgb,var(--primary)_18%,transparent)]",
+                  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid",
                 )}
+              >
+                {node.title || messages.untitledBookmark}
               </button>
-            ) : (
-              <span aria-hidden className="mt-1 w-4 shrink-0" />
-            )}
-            <button
-              type="button"
-              onClick={() => onActivate(node)}
-              className={cn(
-                "min-w-0 flex-1 rounded-sm px-1.5 py-1 text-left text-xs text-foreground",
-                "hover:bg-[color-mix(in_srgb,var(--primary)_18%,transparent)]",
-                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid",
-              )}
-            >
-              {node.title || "Untitled"}
-            </button>
-          </div>
-          {hasChildren && isExpanded ? (
-            <OutlineItems
-              nodes={node.items}
-              depth={depth + 1}
-              expanded={expanded}
-              onToggle={onToggle}
-              onActivate={onActivate}
-            />
-          ) : null}
-        </li>
-      );
-    })}
-  </ul>
-);
+            </div>
+            {hasChildren && isExpanded ? (
+              <OutlineItems
+                nodes={node.items}
+                depth={depth + 1}
+                expanded={expanded}
+                onToggle={onToggle}
+                onActivate={onActivate}
+              />
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+};
 
 export const PdfOutlinePanel: React.FC<PdfOutlinePanelProps> = ({
   document: pdfDocument,
   onSelectPage,
 }) => {
+  const { pdf: messages } = usePublicMessages().viewer;
   const [nodes, setNodes] = useState<readonly OutlineNode[] | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -185,14 +194,14 @@ export const PdfOutlinePanel: React.FC<PdfOutlinePanelProps> = ({
   if (nodes === null) {
     return (
       <p className="px-1 py-2 text-xs text-muted-foreground">
-        Loading outline…
+        {messages.loadingOutline}
       </p>
     );
   }
   if (nodes.length === 0) {
     return (
       <p className="px-1 py-2 text-xs text-muted-foreground">
-        There is no bookmark
+        {messages.noBookmarks}
       </p>
     );
   }

@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import {
@@ -50,6 +56,9 @@ import { cn } from "@/lib/utils";
 import { showError } from "@/lib/toast";
 import { formatDuration } from "@/lib/format";
 import { resolveViewerInsightsRpcState } from "@/components/analytics/viewerInsightsState";
+import FeedbackList from "@/components/analytics/FeedbackList";
+import { FileListLoadError } from "@/components/documents/FileListLoadError";
+import { IncompleteListError, fetchAllRows } from "@/lib/pagedQuery";
 /* datetimeLocal helpers now delegated to AnalyticsFilterBar */
 
 const PageTimeBarChart = dynamic(
@@ -94,6 +103,16 @@ interface RoomViewMetrics {
 }
 
 type DocumentSummary = Pick<Tables<"documents">, "id" | "title" | "updated_at">;
+
+/** Viewer insights fail on their own, so the overview still shows. */
+function settleViewerList<T>(
+  rows: Promise<T[]>,
+): Promise<{ data: T[] | null; error: unknown }> {
+  return rows.then(
+    (data) => ({ data, error: null }),
+    (error: unknown) => ({ data: null, error }),
+  );
+}
 
 interface DocumentMetric {
   id: string;
@@ -213,6 +232,14 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
   const [isLoadingLinks, setIsLoadingLinks] = useState<boolean>(false);
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [isLoadingDocuments, setIsLoadingDocuments] = useState<boolean>(true);
+  // A room list that could not load in full shows O6, never part of the
+  // numbers.
+  const [documentsLoadFailed, setDocumentsLoadFailed] =
+    useState<boolean>(false);
+  const [metricsLoadFailed, setMetricsLoadFailed] = useState<boolean>(false);
+  // Only the latest load of each kind may change the page.
+  const documentsRunRef = useRef(0);
+  const analyticsRunRef = useRef(0);
   const [selectedLinkId, setSelectedLinkId] = useState<string>("all");
   const [timeRange, setTimeRange] = useState<TimeRangeOption>("all");
   const [customRange, setCustomRange] = useState<{
@@ -533,22 +560,34 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
   }, [supabase, dataRoom.id, dataRoom.workspace_id]);
 
   const loadDocuments = useCallback(async () => {
+    const run = ++documentsRunRef.current;
+    const isLatestRun = () => run === documentsRunRef.current;
     setIsLoadingDocuments(true);
     try {
-      const { data, error } = await supabase
-        .from("documents")
-        .select("id, title, updated_at")
-        .eq("workspace_id", dataRoom.workspace_id)
-        .eq("data_room_id", dataRoom.id)
-        .order("title", { ascending: true });
-      if (error) {
-        console.error("[DataRoomAnalytics] Failed to load documents", error);
-        setDocuments([]);
-        return;
-      }
-      setDocuments(data ?? []);
+      const rows = await fetchAllRows<DocumentSummary>((from, to) =>
+        supabase
+          .from("documents")
+          .select("id, title, updated_at")
+          .eq("workspace_id", dataRoom.workspace_id)
+          .eq("data_room_id", dataRoom.id)
+          .order("id", { ascending: true })
+          .range(from, to),
+      );
+      if (!isLatestRun()) return;
+      // Pages arrive by id; files are listed by title, as before.
+      rows.sort((a, b) => a.title.localeCompare(b.title));
+      setDocuments(rows);
+      setDocumentsLoadFailed(false);
+    } catch (error) {
+      if (!isLatestRun()) return;
+      console.error(
+        "[DataRoomAnalytics] Room file list did not load in full",
+        error,
+      );
+      setDocuments([]);
+      setDocumentsLoadFailed(true);
     } finally {
-      setIsLoadingDocuments(false);
+      if (isLatestRun()) setIsLoadingDocuments(false);
     }
   }, [supabase, dataRoom.id, dataRoom.workspace_id]);
 
@@ -583,6 +622,8 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
   }, []);
 
   const loadAnalytics = useCallback(async () => {
+    const run = ++analyticsRunRef.current;
+    const isLatestRun = () => run === analyticsRunRef.current;
     setIsLoadingMetrics(true);
     setViewerInsightsError(false);
     try {
@@ -607,54 +648,93 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
             })
           : Promise.resolve({ data: [], error: null });
 
+      // Each per-file list returns one row or more per file, so a room past
+      // 1,000 files needs every page; each is ordered by its unique key.
       const docResourcesPromise =
         docIds.length > 0
-          ? supabase.rpc("get_documents_metrics_v2", {
-              p_workspace_id: dataRoom.workspace_id,
-              p_document_ids: docIds,
-              p_link_id: selectedLinkId === "all" ? undefined : selectedLinkId,
-              p_from_ts: rangeStart,
-              p_to_ts: rangeEnd,
-            })
-          : Promise.resolve({ data: [], error: null });
+          ? fetchAllRows((from, to) =>
+              supabase
+                .rpc("get_documents_metrics_v2", {
+                  p_workspace_id: dataRoom.workspace_id,
+                  p_document_ids: docIds,
+                  p_link_id:
+                    selectedLinkId === "all" ? undefined : selectedLinkId,
+                  p_from_ts: rangeStart,
+                  p_to_ts: rangeEnd,
+                })
+                .order("document_id", { ascending: true })
+                .range(from, to),
+            )
+          : Promise.resolve([]);
 
       const docPagesPromise =
         docIds.length > 0
-          ? supabase.rpc("get_documents_page_attention_v2", {
-              p_workspace_id: dataRoom.workspace_id,
-              p_document_ids: docIds,
-              p_link_id: selectedLinkId === "all" ? undefined : selectedLinkId,
-              p_from_ts: rangeStart,
-              p_to_ts: rangeEnd,
-            })
-          : Promise.resolve({ data: [], error: null });
+          ? fetchAllRows((from, to) =>
+              supabase
+                .rpc("get_documents_page_attention_v2", {
+                  p_workspace_id: dataRoom.workspace_id,
+                  p_document_ids: docIds,
+                  p_link_id:
+                    selectedLinkId === "all" ? undefined : selectedLinkId,
+                  p_from_ts: rangeStart,
+                  p_to_ts: rangeEnd,
+                })
+                .order("document_id", { ascending: true })
+                .order("page_number", { ascending: true })
+                .range(from, to),
+            )
+          : Promise.resolve([]);
 
       const viewerRowsPromise =
         viewerInsightsEnabled && docIds.length > 0
-          ? supabase.rpc("get_documents_viewer_insights_v2", {
-              p_workspace_id: dataRoom.workspace_id,
-              p_document_ids: docIds,
-              p_link_id: selectedLinkId === "all" ? undefined : selectedLinkId,
-              p_from_ts: rangeStart,
-              p_to_ts: rangeEnd,
-            })
+          ? settleViewerList(
+              fetchAllRows((from, to) =>
+                supabase
+                  .rpc("get_documents_viewer_insights_v2", {
+                    p_workspace_id: dataRoom.workspace_id,
+                    p_document_ids: docIds,
+                    p_link_id:
+                      selectedLinkId === "all" ? undefined : selectedLinkId,
+                    p_from_ts: rangeStart,
+                    p_to_ts: rangeEnd,
+                  })
+                  // Most recent first, as the list has always come.
+                  .order("last_seen_at", { ascending: false })
+                  .order("viewer_key", { ascending: true })
+                  .order("viewer_email", { ascending: true })
+                  .order("document_id", { ascending: true })
+                  .order("link_id", { ascending: true })
+                  .order("content_path", { ascending: true })
+                  .range(from, to),
+              ),
+            )
           : Promise.resolve({ data: [], error: null });
 
       const viewerPagesPromise =
         viewerInsightsEnabled && docIds.length > 0
-          ? supabase.rpc("get_documents_viewer_pages_v2", {
-              p_workspace_id: dataRoom.workspace_id,
-              p_document_ids: docIds,
-              p_link_id: selectedLinkId === "all" ? undefined : selectedLinkId,
-              p_from_ts: rangeStart,
-              p_to_ts: rangeEnd,
-            })
+          ? settleViewerList(
+              fetchAllRows((from, to) =>
+                supabase
+                  .rpc("get_documents_viewer_pages_v2", {
+                    p_workspace_id: dataRoom.workspace_id,
+                    p_document_ids: docIds,
+                    p_link_id:
+                      selectedLinkId === "all" ? undefined : selectedLinkId,
+                    p_from_ts: rangeStart,
+                    p_to_ts: rangeEnd,
+                  })
+                  .order("document_id", { ascending: true })
+                  .order("page_number", { ascending: true })
+                  .order("viewer_key", { ascending: true })
+                  .range(from, to),
+              ),
+            )
           : Promise.resolve({ data: [], error: null });
 
       const [
         { data: roomResourceRows, error: roomResourceError },
-        docResourceResult,
-        docPagesResult,
+        docResourceRows,
+        docPageRows,
         viewerRowsResult,
         viewerPagesResult,
       ] = await Promise.all([
@@ -664,15 +744,10 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
         viewerRowsPromise,
         viewerPagesPromise,
       ]);
+      if (!isLatestRun()) return;
 
       if (roomResourceError) {
         throw roomResourceError;
-      }
-      if (docResourceResult.error) {
-        throw docResourceResult.error;
-      }
-      if (docPagesResult.error) {
-        throw docPagesResult.error;
       }
       const roomTotals: EngagementMetrics = (roomResourceRows || []).reduce(
         (acc, row) => ({
@@ -723,7 +798,7 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
         ensureDocMetric(doc.id);
       });
 
-      (docResourceResult.data || []).forEach((row) => {
+      docResourceRows.forEach((row) => {
         if (!row.document_id) return;
         const entry = ensureDocMetric(row.document_id);
         entry.metric.totalViews += row.total_views ?? 0;
@@ -740,7 +815,7 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
         }
       });
 
-      (docPagesResult.data || []).forEach((row) => {
+      docPageRows.forEach((row) => {
         if (!row.document_id || typeof row.page_number !== "number") return;
         const entry = ensureDocMetric(row.document_id);
         const prev = entry.pageTotals.get(row.page_number) ?? 0;
@@ -808,6 +883,7 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
               docTitleMap,
             })
           : [];
+      if (!isLatestRun()) return;
 
       const docTotals = docMetricsArray.reduce<EngagementMetrics>(
         (acc, metric) => ({
@@ -840,7 +916,9 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
       });
       setDocumentMetrics(docMetricsArray);
       setViewerStats(viewerStatRows);
+      setMetricsLoadFailed(false);
     } catch (error) {
+      if (!isLatestRun()) return;
       console.error("[DataRoomAnalytics] Failed to load analytics", error);
       setDocOverview({
         totalViews: 0,
@@ -852,9 +930,12 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
       setRoomOverview({ totalViews: 0, uniqueViews: 0 });
       setDocumentMetrics([]);
       setViewerStats([]);
-      setViewerInsightsError(viewerInsightsEnabled);
+      // A per-file list that did not load in full shows O6 for the page.
+      const listFailed = error instanceof IncompleteListError;
+      setMetricsLoadFailed(listFailed);
+      setViewerInsightsError(listFailed ? false : viewerInsightsEnabled);
     } finally {
-      setIsLoadingMetrics(false);
+      if (isLatestRun()) setIsLoadingMetrics(false);
     }
   }, [
     supabase,
@@ -899,6 +980,17 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
     docOverview.totalTimeMs ||
     docOverview.totalRevisits,
   );
+
+  // Numbers built on part of the room's files are never shown.
+  const analyticsListFailed = documentsLoadFailed || metricsLoadFailed;
+  const retryAnalyticsLists = () => {
+    if (documentsLoadFailed) {
+      // Analytics load again once the files are in.
+      void loadDocuments();
+      return;
+    }
+    void loadAnalytics();
+  };
 
   return (
     <PageContainer maxWidth="7xl" className="pb-24 md:pb-10">
@@ -1113,7 +1205,11 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
               <Progress value={loadingProgress} className="h-1 rounded-full" />
             ) : null}
 
-            {hasAnalytics ? (
+            {analyticsListFailed && !isLoadingMetrics && !isLoadingDocuments ? (
+              <FileListLoadError onRetry={retryAnalyticsLists} />
+            ) : null}
+
+            {analyticsListFailed ? null : hasAnalytics ? (
               <div className="space-y-6">
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                   {DOC_OVERVIEW_METRICS.map((metric) => {
@@ -1256,7 +1352,7 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
                     />
                   ))}
                 </div>
-              ) : documentMetrics.length === 0 ? (
+              ) : analyticsListFailed ? null : documentMetrics.length === 0 ? (
                 <EmptyState
                   variant="bare"
                   title="No document activity yet"
@@ -1453,7 +1549,7 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
                       />
                     ))}
                   </div>
-                ) : viewerInsightsError ? (
+                ) : analyticsListFailed ? null : viewerInsightsError ? (
                   <EmptyState
                     variant="bare"
                     title="Couldn't load viewer insights"
@@ -1625,6 +1721,12 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
             />
           </div>
         </section>
+
+        <FeedbackList
+          resourceType="data_room"
+          resourceId={dataRoom.id}
+          workspaceId={dataRoom.workspace_id}
+        />
       </div>
     </PageContainer>
   );

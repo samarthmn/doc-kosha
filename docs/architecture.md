@@ -50,7 +50,7 @@ application's mandatory direct engine dependency for every build;
 provider-specific
 implementation details remain isolated behind that contract.
 
-DocYantra is the mandatory direct `0.0.28` dependency for document processing and is open source under AGPL-3.0-or-later.
+DocYantra is the mandatory direct `0.0.29` dependency for document processing and is open source under AGPL-3.0-or-later.
 It provides the validated PDF and Office conversion, merge, watermark, page
 count, and redaction operations. Work outside its documented envelope returns a
 typed failure and never falls back to a lower-fidelity converter.

@@ -1,4 +1,5 @@
 import { clientEnv } from "@/lib/env";
+import type { LifecycleModuleHandlers } from "./dispatch";
 import { processLifecycleEmailJobs } from "./service";
 
 const PLAYWRIGHT_LOCAL_POLL_MS = 1_000;
@@ -36,7 +37,9 @@ const getLocalPollIntervalMs = (): number =>
     ? PLAYWRIGHT_LOCAL_POLL_MS
     : DEFAULT_LOCAL_POLL_MS;
 
-export const startLocalLifecycleEmailProcessor = (): void => {
+export const startLocalLifecycleEmailProcessor = (
+  moduleHandlers: LifecycleModuleHandlers,
+): void => {
   if (clientEnv.NEXT_PUBLIC_APP_ENV !== "local") {
     return;
   }
@@ -61,6 +64,7 @@ export const startLocalLifecycleEmailProcessor = (): void => {
     state.inFlight = true;
     try {
       const result = await processLifecycleEmailJobs(
+        moduleHandlers,
         resolveLocalLifecycleProcessorJobScope(),
       );
 

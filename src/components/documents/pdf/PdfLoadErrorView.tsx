@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { Warning } from "@phosphor-icons/react";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 
 type PdfLoadErrorKind = "bandwidth" | "forbidden" | "missing" | "generic";
 
@@ -37,38 +38,6 @@ export const getInitialPdfLoadErrorKind = (
   return "generic";
 };
 
-const getErrorCopy = (
-  kind: PdfLoadErrorKind,
-): { title: string; description: string } => {
-  switch (kind) {
-    case "bandwidth":
-      return {
-        title: "Viewing limit reached",
-        description:
-          "This shared document is temporarily unavailable because the sender's workspace has reached its public viewing limit. Please contact the sender for help.",
-      };
-    case "forbidden":
-      return {
-        title: "Document unavailable",
-        description:
-          "We could not load this document with the current access session. Please refresh the page or contact the sender if this continues.",
-      };
-    case "missing":
-      return {
-        title: "Document unavailable",
-        description:
-          "This document is no longer available from this link. Please contact the sender for help.",
-      };
-    case "generic":
-    default:
-      return {
-        title: "Document could not be loaded",
-        description:
-          "We could not retrieve this document right now. Please try again or contact the sender if this continues.",
-      };
-  }
-};
-
 export const PdfLoadErrorView: React.FC<PdfLoadErrorViewProps> = ({
   error,
   fileUrl,
@@ -79,6 +48,7 @@ export const PdfLoadErrorView: React.FC<PdfLoadErrorViewProps> = ({
     [error, fileUrl],
   );
   const [kind, setKind] = useState<PdfLoadErrorKind>(initialKind);
+  const { pdf: messages } = usePublicMessages().viewer;
 
   useEffect(() => {
     setKind(initialKind);
@@ -112,7 +82,7 @@ export const PdfLoadErrorView: React.FC<PdfLoadErrorViewProps> = ({
     };
   }, [error.status, fileUrl]);
 
-  const copy = getErrorCopy(kind);
+  const copy = messages.loadError[kind];
 
   return (
     <div className="flex h-full min-h-[320px] items-center justify-center bg-muted/20 px-6 py-10">
@@ -137,7 +107,7 @@ export const PdfLoadErrorView: React.FC<PdfLoadErrorViewProps> = ({
             className="mt-4 rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             onClick={onRetry}
           >
-            Retry
+            {messages.retry}
           </button>
         ) : null}
       </div>

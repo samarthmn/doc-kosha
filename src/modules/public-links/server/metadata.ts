@@ -1,14 +1,48 @@
 import type { Metadata } from "next";
+import { cache } from "react";
 import { getPublicMessages } from "@/modules/public-links/i18n";
 import { getEffectivePublicLanguageForLink } from "@/modules/public-links/server/settings";
-import { DEFAULT_PUBLIC_LANGUAGE } from "@/modules/public-links/types";
+import {
+  normalizePublicLanguage,
+  type PublicLanguage,
+} from "@/modules/public-links/types";
 
-export const getPublicLinkLanguageForMetadata = async (params: {
+type PublicLinkLanguageLookup = {
   linkId: string;
   documentId?: string;
   dataRoomId?: string;
-}) => {
-  return getEffectivePublicLanguageForLink(params);
+};
+
+/**
+ * Which link row decides a page's language. A file opened inside a room is
+ * shown through the room's link, whose `document_id` is empty, so the lookup
+ * names the room instead of the file.
+ */
+export const getPublicLinkLanguageLookup = (
+  params: PublicLinkLanguageLookup,
+): PublicLinkLanguageLookup =>
+  params.dataRoomId
+    ? { linkId: params.linkId, dataRoomId: params.dataRoomId }
+    : { linkId: params.linkId, documentId: params.documentId };
+
+// Keyed by plain values so `generateMetadata` and the page share one query.
+const getCachedLinkLanguage = cache(
+  (
+    linkId: string,
+    documentId: string | undefined,
+    dataRoomId: string | undefined,
+  ): Promise<PublicLanguage> =>
+    getEffectivePublicLanguageForLink({ linkId, documentId, dataRoomId }),
+);
+
+export const getPublicLinkLanguageForMetadata = async (
+  params: PublicLinkLanguageLookup,
+): Promise<PublicLanguage> => {
+  return getCachedLinkLanguage(
+    params.linkId,
+    params.documentId,
+    params.dataRoomId,
+  );
 };
 
 export const buildPublicMetadata = (params: {
@@ -16,9 +50,7 @@ export const buildPublicMetadata = (params: {
   language?: string;
   canonical: string;
 }): Metadata => {
-  const messages = getPublicMessages(
-    params.language === "fr" ? "fr" : DEFAULT_PUBLIC_LANGUAGE,
-  );
+  const messages = getPublicMessages(normalizePublicLanguage(params.language));
 
   const metadataByKind = {
     document: {

@@ -9,7 +9,25 @@ import { getEngineProvider } from "./provider";
 const ADAPTER = "@samarthmn/dockosha-provider-docyantra";
 const FONTS = "@samarthmn/doc-yantra-fonts";
 const ENGINES = ["@samarthmn/doc-yantra", "@samarthmn/doc-yantra-office"];
-const VERSION = "0.0.28";
+const VERSION = "0.0.29";
+// The four 0.0.29 integrity values, each equal to
+// `npm view @samarthmn/<name>@0.0.29 dist.integrity` on npmjs.com, so a
+// lockfile change can never swap the released bytes.
+const LOCKED_INTEGRITY: Record<string, string> = {
+  [ADAPTER]:
+    "sha512-Uzy50B7qvBQ9XNirx3MMgg0yhuVYijPeqKoKRaHhOU18rKxKRGigtS96855/4LtqIGrseYJEYuABhs66y59E/g==",
+  [FONTS]:
+    "sha512-S5GWxCpsg5NXjmgYktN4PEVho/izS51HHQ6tQGoWUwgFPv2dNw1eo9DUv0JI/qX30rieqpEbZo4IZXf6RfsGdQ==",
+  [ENGINES[0]]:
+    "sha512-6i8qkwhnO/PCKEsmYCGfKlmtmgsO5gZTXOGtWuVM1aUJHX5k3KJ3BVpL2wwXnyZIJlerzKoklkLAZErSnf1DAQ==",
+  [ENGINES[1]]:
+    "sha512-aN5Cd0aTLVddcni1yNTq9gGd92tds7bCtSKFN8NkK5pvM9IzOk5CDzeEbSGIwuYe3cdZuS8ZAheOItpSIMKuDw==",
+};
+const NPMJS_REGISTRY = "https://registry.npmjs.org/";
+// Built from parts so that this file never names the retired registry or its
+// token itself; the repository-wide search for them must find only history.
+const GITHUB_PACKAGES_HOST = ["npm", "pkg", "github", "com"].join(".");
+const SCOPE = "@" + "samarthmn";
 const requireCjs = createRequire(import.meta.url);
 type WorkflowStep = {
   env?: Record<string, string>;
@@ -20,6 +38,7 @@ type WorkflowStep = {
 type WorkflowJob = {
   environment?: string;
   if?: string;
+  name?: string;
   needs?: string;
   steps: WorkflowStep[];
 };
@@ -31,6 +50,9 @@ type ParsedWorkflow = {
     };
   };
 };
+// The checks every pull request runs (DK-10). They run code from forks, so
+// they are held to the same pins as every other job.
+const PULL_REQUEST_CHECKS = ["Lint", "Typecheck", "Unit tests", "Build", "E2E"];
 
 const readPackage = (name: string) => {
   const manifestPath = requireCjs.resolve(`${name}/package.json`);
@@ -100,20 +122,48 @@ test("DocKosha records exact registry-style engine dependencies", () => {
     lockfile,
     /(?:^|[\n ])(?:file:|link:|workspace:|localhost)(?:[^A-Za-z]|$)/u,
   );
-  assert.match(lockfile, /https:\/\/npm\.pkg\.github\.com\//u);
+  assert.equal(
+    lockfile.includes(GITHUB_PACKAGES_HOST),
+    false,
+    "no lockfile entry may resolve from GitHub Packages",
+  );
   for (const name of [ADAPTER, FONTS, ...ENGINES]) {
     const marker = `  '${name}@${VERSION}':\n`;
     const entry = lockfile.split(marker)[1]?.split("\n\n")[0];
     assert.ok(entry, `Missing registry metadata for ${name}`);
+    assert.equal(
+      entry.match(/integrity: (sha512-[A-Za-z0-9+/]+={0,2})/u)?.[1],
+      LOCKED_INTEGRITY[name],
+      `${name} must keep the integrity released on npmjs.com`,
+    );
     const tarball = entry.match(/tarball: ([^,}\s]+)/u)?.[1];
-    assert.ok(tarball, `Missing immutable tarball for ${name}`);
-    const url = new URL(tarball);
-    assert.equal(url.origin, "https://npm.pkg.github.com");
-    assert.equal(url.username, "");
-    assert.equal(url.password, "");
-    assert.ok(url.pathname.startsWith(`/download/${name}/${VERSION}/`));
-    assert.match(entry, /integrity: sha512-[A-Za-z0-9+/]+={0,2}/u);
+    if (tarball !== undefined) {
+      assert.ok(
+        tarball.startsWith(NPMJS_REGISTRY),
+        `${name} must resolve from npmjs.com, not ${tarball}`,
+      );
+      const url = new URL(tarball);
+      assert.equal(url.username, "");
+      assert.equal(url.password, "");
+    }
   }
+});
+
+test("the engine scope installs from npmjs.com with no registry login", () => {
+  const workspace = readFileSync(
+    path.join(process.cwd(), "pnpm-workspace.yaml"),
+    "utf8",
+  );
+  const registries = workspace.split(/^registries:\n/mu)[1]?.split(/^\S/mu)[0];
+  assert.ok(registries, "pnpm-workspace.yaml must list its registries");
+  assert.deepEqual(
+    registries
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
+    [`default: ${NPMJS_REGISTRY}`, `"${SCOPE}": ${NPMJS_REGISTRY}`],
+  );
+  assert.equal(workspace.includes(GITHUB_PACKAGES_HOST), false);
 });
 
 test("maintainer engine CI is manual, default-branch-only, and environment-protected", () => {
@@ -138,15 +188,21 @@ test("maintainer engine CI is manual, default-branch-only, and environment-prote
   const privateE2e = workflow.jobs["private-engine-e2e"];
   assert.equal(privateChecks.environment, "maintainer-engine-ci");
   assert.match(privateChecks.if!, /workflow_dispatch.*default_branch/u);
-  assert.equal(
-    privateChecks.steps[2]!.with!["registry-url"],
-    "https://npm.pkg.github.com",
-  );
-  assert.equal(
-    privateChecks.steps[3]!.env!.NODE_AUTH_TOKEN,
-    "${{ secrets.GH_PACKAGES_READ_TOKEN }}",
-  );
   assert.equal(privateE2e.needs, "private-engine-checks");
+  // The engine packages come from npmjs.com like every other dependency, so
+  // the maintainer jobs need no registry setup and no token.
+  for (const job of [privateChecks, privateE2e]) {
+    const setupNode = job.steps[2]!;
+    const install = job.steps[3]!;
+    assert.match(setupNode.uses!, /^actions\/setup-node@/u);
+    assert.equal(setupNode.with!["registry-url"], undefined);
+    assert.equal(install.env?.NODE_AUTH_TOKEN, undefined);
+    assert.equal(install.env, undefined);
+    assert.equal(
+      install.run,
+      "pnpm install --frozen-lockfile --ignore-scripts",
+    );
+  }
 });
 
 test("CI actions use immutable upstream commit pins", () => {
@@ -156,7 +212,16 @@ test("CI actions use immutable upstream commit pins", () => {
       "utf8",
     ),
   ) as Pick<ParsedWorkflow, "jobs">;
-  const actionReferences = Object.values(workflow.jobs).flatMap((job) =>
+  const jobs = Object.values(workflow.jobs);
+  for (const name of PULL_REQUEST_CHECKS) {
+    const job = jobs.find((candidate) => candidate.name === name);
+    assert.ok(job, `ci.yml has no job named ${name}`);
+    assert.ok(
+      job.steps.some((step) => step.uses?.startsWith("actions/checkout@")),
+      `${name} must check out the source with a pinned action`,
+    );
+  }
+  const actionReferences = jobs.flatMap((job) =>
     job.steps
       .map((step) => step.uses)
       .filter(
@@ -164,11 +229,23 @@ test("CI actions use immutable upstream commit pins", () => {
       ),
   );
   assert.ok(actionReferences.length > 0);
+  const pinsByAction = new Map<string, Set<string>>();
   for (const reference of actionReferences) {
     assert.match(
       reference,
       /^[^@\s]+@[0-9a-f]{40}$/u,
       "CI action is not pinned to a full commit SHA: " + reference,
+    );
+    const [action, pin] = reference.split("@") as [string, string];
+    pinsByAction.set(action, (pinsByAction.get(action) ?? new Set()).add(pin));
+  }
+  // One reviewed commit per action across the workflow, so a new job reuses
+  // the pins already in the file instead of introducing an unreviewed one.
+  for (const [action, pins] of pinsByAction) {
+    assert.equal(
+      pins.size,
+      1,
+      `${action} is pinned to more than one commit: ${[...pins].join(", ")}`,
     );
   }
 });

@@ -8,6 +8,9 @@ import AudioViewer from "@/components/documents/renderers/AudioViewer";
 // Removed ODP/ODT support viewers
 import { useRenderController } from "@/components/documents/RenderControllerContext";
 import type { PublicViewerTrackingHandlers } from "@/hooks/usePublicViewerTracking";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
+import type { OnScreenWatermarkTarget } from "@/components/documents/watermark/useWatermarkGate";
+import type { PreviewFallback } from "@/lib/previewFailure";
 import {
   isAudioExtension,
   isImageExtension,
@@ -53,6 +56,13 @@ interface DocumentRendererProps {
   className?: string;
   allowDownload?: boolean;
   tracking?: PublicViewerTrackingHandlers;
+  /** Set on public watermark links: images and video show the mark on screen. */
+  watermark?: OnScreenWatermarkTarget | null;
+  /**
+   * Public links (DK-17): every fallback shows V1 or V2 from
+   * `previewFallbackFor`. Unset in the owner's viewer.
+   */
+  previewFallback?: PreviewFallback | null;
 }
 
 const scaleFromZoom = (zoom: number) => Math.max(0.25, Math.min(zoom / 100, 3));
@@ -64,7 +74,11 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
   className,
   allowDownload = true,
   tracking,
+  watermark = null,
+  previewFallback = null,
 }) => {
+  const { viewer: viewerMessages, player: playerMessages } =
+    usePublicMessages();
   const ext = fileType.toLowerCase();
   const { zoom } = useRenderController();
   const scale = scaleFromZoom(zoom);
@@ -88,9 +102,10 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
     return (
       <UnsupportedWithDownload
         src={src}
-        message="Preview is being prepared. Download the original file to view it now."
+        message={viewerMessages.previewBeingPrepared}
         className={className}
         allowDownload={allowDownload}
+        previewFallback={previewFallback}
         tracking={tracking}
       />
     );
@@ -103,6 +118,7 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
         scale={scale}
         className={className}
         tracking={tracking}
+        watermark={watermark}
       />
     );
   }
@@ -113,9 +129,10 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
         fallback={
           <UnsupportedWithDownload
             src={src}
-            message="The video player failed to load. Reload the page to try again, or download the original file."
+            message={playerMessages.videoPlayerFailed}
             className={className}
             allowDownload={allowDownload}
+            previewFallback={previewFallback}
             tracking={tracking}
           />
         }
@@ -127,6 +144,8 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
           className={className}
           tracking={tracking}
           allowDownload={allowDownload}
+          watermark={watermark}
+          previewFallback={previewFallback}
         />
       </MediaRendererBoundary>
     );
@@ -140,6 +159,8 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
         fileName={fileName}
         className={className}
         tracking={tracking}
+        allowDownload={allowDownload}
+        previewFallback={previewFallback}
       />
     );
   }
@@ -147,9 +168,10 @@ const DocumentRenderer: React.FC<DocumentRendererProps> = ({
   return (
     <UnsupportedWithDownload
       src={src}
-      message={`Preview for .${ext} is not supported. Download to view.`}
+      message={viewerMessages.previewNotSupported(ext)}
       className={className}
       allowDownload={allowDownload}
+      previewFallback={previewFallback}
       tracking={tracking}
     />
   );

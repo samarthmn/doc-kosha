@@ -8,6 +8,7 @@ import {
   ZIP_DOWNLOAD_OPERATION_TIMEOUT_MS,
 } from "@/lib/constants";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 import { getObjectByteLength, openExactObjectStream } from "@/server/storage";
 import { sanitizeFileName } from "@/server/storage/downloadUtils";
 import {
@@ -93,34 +94,44 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Fetch folders and documents (RLS will enforce access)
-    const [foldersResult, docsResult] = await Promise.all([
-      supabase
-        .from("folders")
-        .select("id, name, parent_folder_id")
-        .eq("data_room_id", dataRoomId),
-      supabase
-        .from("documents")
-        .select("id, title, file_type, storage_path, folder_id")
-        .eq("data_room_id", dataRoomId),
-    ]);
+    // Fetch the room's whole folder and file lists (RLS will enforce access).
+    // A ZIP is never built from part of a list: an incomplete list answers
+    // with an error instead.
+    const roomLists = await loadWholeLists(
+      Promise.all([
+        fetchAllRows<FolderRecord>((from, to) =>
+          supabase
+            .from("folders")
+            .select("id, name, parent_folder_id")
+            .eq("data_room_id", dataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        ),
+        fetchAllRows<DocumentRecord>((from, to) =>
+          supabase
+            .from("documents")
+            .select("id, title, file_type, storage_path, folder_id")
+            .eq("data_room_id", dataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        ),
+      ]),
+      "Some files couldn't load. Try again.",
+    );
 
-    if (foldersResult.error) {
-      return NextResponse.json(
-        { error: "Unable to load folders" },
-        { status: 500 },
-      );
+    if (!roomLists.ok) {
+      console.error("[Auth ZIP Download] Room list did not load in full", {
+        dataRoomId,
+        reason: roomLists.error.reason,
+        cause: roomLists.error.cause,
+      });
+      return NextResponse.json(roomLists.failure.body, {
+        status: roomLists.failure.status,
+      });
     }
 
-    if (docsResult.error) {
-      return NextResponse.json(
-        { error: "Unable to load documents" },
-        { status: 500 },
-      );
-    }
-
-    const folders = (foldersResult.data ?? []) as FolderRecord[];
-    const documents = ((docsResult.data ?? []) as DocumentRecord[])
+    const [folders, roomDocuments] = roomLists.lists;
+    const documents = roomDocuments
       .filter((d) => d.id && d.storage_path)
       .sort((a, b) => (a.title || "").localeCompare(b.title || ""));
 

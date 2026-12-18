@@ -19,7 +19,10 @@ import {
 import { cn } from "@/lib/utils";
 import { showError } from "@/lib/toast";
 import { CommentThreadCard } from "@/modules/comments/components/CommentThreadCard";
-import { formatPublicDate } from "@/modules/public-links/i18n";
+import {
+  formatPublicDate,
+  pickPublicErrorMessage,
+} from "@/modules/public-links/i18n";
 import type { PublicLanguage } from "@/modules/public-links/types";
 import {
   groupCommentSelectionByPage,
@@ -220,14 +223,18 @@ export const usePublicCommentsOverlay = (
         setSelectedThread(payload);
         setResolvedExpanded(payload.thread.state === "open");
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Unable to load thread";
-        setThreadError(message);
+        setThreadError(
+          pickPublicErrorMessage(
+            language,
+            error instanceof Error ? error.message : null,
+            messages.unableToLoadThread,
+          ),
+        );
       } finally {
         setThreadLoading(false);
       }
     },
-    [getThread, linkId],
+    [getThread, language, linkId, messages.unableToLoadThread],
   );
 
   useEffect(() => {
@@ -338,11 +345,15 @@ export const usePublicCommentsOverlay = (
         return;
       }
 
-      const message =
-        error instanceof Error ? error.message : messages.commentActionFailed;
-      showError(message);
+      showError(
+        pickPublicErrorMessage(
+          language,
+          error instanceof Error ? error.message : null,
+          messages.commentActionFailed,
+        ),
+      );
     },
-    [messages.commentActionFailed, onRequireVerification],
+    [language, messages.commentActionFailed, onRequireVerification],
   );
 
   const submitReply = useCallback(async () => {

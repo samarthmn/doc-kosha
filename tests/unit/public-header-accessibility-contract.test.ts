@@ -110,11 +110,14 @@ test("each public header branding branch exposes exactly one resource-title h1",
   assert.equal(brandedHeadings.length, 1);
   assert.equal(unbrandedHeadings.length, 1);
 
+  // Both headings fall back to the same localized title, whose English
+  // default stays "Document Viewer".
+  assert.match(
+    source,
+    /const fallbackTitle = labels\?\.documentTitleFallback \?\? "Document Viewer";/,
+  );
   for (const heading of [...brandedHeadings, ...unbrandedHeadings]) {
-    assert.match(
-      heading.getText(sourceFile),
-      /\{title \|\| "Document Viewer"\}/,
-    );
+    assert.match(heading.getText(sourceFile), /\{title \|\| fallbackTitle\}/);
   }
 
   const brandedHeadingClasses = getStaticClassTokens(

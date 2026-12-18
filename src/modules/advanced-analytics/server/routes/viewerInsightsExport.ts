@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { toCsv } from "@/lib/csv";
 import type { AdvancedAnalyticsRequestDeps } from "../../types";
 
 const RequestSchema = z.object({
@@ -12,19 +13,14 @@ const RequestSchema = z.object({
   filenameHint: z.string().min(1).max(120).optional(),
 });
 
-const escapeCsvCell = (value: string): string => {
-  // Normalize first, then mitigate CSV injection ("formula injection") by
-  // prefixing leading dangerous characters with a single quote.
-  //
-  // We check the first non-whitespace character so values like "  =1+1" are also
-  // mitigated.
-  const normalizedRaw = value.normalize("NFKC");
-  const needsMitigation = /^[=+\-@]/.test(normalizedRaw.trimStart());
-  const normalized = normalizedRaw.replace(/[\r\n]+/g, " ").trim();
-  const mitigated = needsMitigation ? `'${normalized}` : normalized;
-  const escaped = mitigated.replace(/"/g, '""');
-  return `"${escaped}"`;
-};
+// This export has always written each cell on one line, in its NFKC form and
+// trimmed. The shared escape (src/lib/csv.ts) then quotes it and neutralises a
+// leading formula character, so the bytes are the same as before.
+const toSingleLineCell = (value: string): string =>
+  value
+    .normalize("NFKC")
+    .replace(/[\r\n]+/g, " ")
+    .trim();
 
 const toSafeFilename = (hint: string | undefined): string => {
   const base = (hint ?? "viewer-insights")
@@ -181,30 +177,26 @@ export async function handleViewerInsightsExportRequest(
       "content_path",
     ];
 
-    const lines: string[] = [header.map(escapeCsvCell).join(",")];
+    const lines: string[][] = [header];
 
     rows.forEach((row) => {
       const totalSeconds = Math.round((Number(row.total_time_ms) || 0) / 1000);
       const linkName = linkNameById.get(row.link_id) ?? row.link_id;
-      lines.push(
-        [
-          row.viewer_email ?? "",
-          row.viewer_key ?? "",
-          String(Number(row.view_count) || 0),
-          String(Number(row.download_count) || 0),
-          String(totalSeconds),
-          row.last_seen_at ?? "",
-          row.link_id ?? "",
-          linkName,
-          documentId,
-          row.content_path ?? "",
-        ]
-          .map((cell) => escapeCsvCell(cell))
-          .join(","),
-      );
+      lines.push([
+        row.viewer_email ?? "",
+        row.viewer_key ?? "",
+        String(Number(row.view_count) || 0),
+        String(Number(row.download_count) || 0),
+        String(totalSeconds),
+        row.last_seen_at ?? "",
+        row.link_id ?? "",
+        linkName,
+        documentId,
+        row.content_path ?? "",
+      ]);
     });
 
-    const csv = `${lines.join("\n")}\n`;
+    const csv = toCsv(lines.map((line) => line.map(toSingleLineCell)));
     const filename = toSafeFilename(parsed.data.filenameHint);
 
     return new NextResponse(csv, {

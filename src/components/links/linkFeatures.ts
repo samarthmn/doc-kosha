@@ -155,7 +155,8 @@ export const describeLinkFeatures = (
     features.push({
       key: "email_notify",
       label: "Email alerts",
-      description: "Sends team members an email when this link is viewed.",
+      description:
+        "Emails the link's creator and the workspace's creator after each visit.",
       icon: Bell,
     });
   }

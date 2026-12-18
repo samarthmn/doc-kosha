@@ -1,3 +1,10 @@
+import {
+  formatNdaDate,
+  formatNdaDateTime,
+  getNdaAgreementText,
+} from "@/modules/nda/agreementText";
+import type { PublicLanguage } from "@/modules/public-links/types";
+
 const baseStyles = `
   .nda-document {
     font-family: "Inter", "Helvetica Neue", Arial, sans-serif;
@@ -118,6 +125,17 @@ const baseStyles = `
   }
 `;
 
+/**
+ * Translated titles may be one long word (German), so they may break to fit
+ * a phone. English keeps its styles exactly as they were.
+ */
+const translatedTitleStyles = `
+  .nda-document h1 {
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+`;
+
 type GenerateNdaTemplateInput = {
   workspaceName: string;
   documentTitle: string;
@@ -129,6 +147,8 @@ type GenerateNdaTemplateInput = {
   showSignaturePlaceholder?: boolean;
   /** Custom body HTML for the NDA clauses */
   bodyHtmlOverride: string;
+  /** The link's language for the agreement's own labels and date; English by default. */
+  language?: PublicLanguage;
 };
 
 type GenerateNdaTemplateResult = {
@@ -160,23 +180,6 @@ const toDate = (value: GenerateNdaTemplateInput["effectiveDate"]): Date => {
   }
   return date;
 };
-
-const formatDate = (date: Date): string =>
-  new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  }).format(date);
-
-const formatDateTime = (date: Date): string =>
-  new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(date);
 
 const createBlankLine = (value: string, className?: string): string => {
   const classSuffix = className ? ` ${className}` : "";
@@ -239,17 +242,20 @@ export const generateNdaTemplate = (
     "nda-blank--email",
   );
 
-  const effectiveDateFormatted = formatDate(effectiveDate);
-  const signedDateTimeFormatted = formatDateTime(signedDateTime);
+  const language = input.language ?? "en";
+  const text = getNdaAgreementText(language);
+  const label = (value: string): string => escapeHtml(value);
+  const effectiveDateFormatted = formatNdaDate(effectiveDate, language);
+  const signedDateTimeFormatted = formatNdaDateTime(signedDateTime, language);
 
   const signatureImageSrc = sanitizeSignature(input.signatureDataUrl);
   const shouldShowPlaceholder =
     !signatureImageSrc && input.showSignaturePlaceholder !== false;
 
   const signatureContent = signatureImageSrc
-    ? `<div class="nda-signature-image"><img src="${signatureImageSrc}" alt="Receiving party signature" /></div>`
+    ? `<div class="nda-signature-image"><img src="${signatureImageSrc}" alt="${label(text.signatureAlt)}" /></div>`
     : shouldShowPlaceholder
-      ? '<div class="nda-signature-placeholder">Sign here</div>'
+      ? `<div class="nda-signature-placeholder">${label(text.signHere)}</div>`
       : "";
 
   const bodyHtmlOverride = input.bodyHtmlOverride.trim();
@@ -261,30 +267,32 @@ export const generateNdaTemplate = (
 
   const content = `
     <div class="nda-document">
-      <h1>Non-Disclosure Agreement</h1>
+      <h1>${label(text.title)}</h1>
       <div class="nda-meta">
-        <p><strong>Disclosing Party:</strong> ${safeWorkspaceName}</p>
-        <p><strong>Receiving Party:</strong> ${receivingPartyNameLine}</p>
-        <p><strong>Receiving Party Email:</strong> ${receivingPartyEmailLine}</p>
-        <p><strong>Covered Document:</strong> ${safeDocumentTitle}</p>
-        <p><strong>Effective Date:</strong> ${effectiveDateFormatted}</p>
+        <p><strong>${label(text.disclosingParty)}${text.colon}</strong> ${safeWorkspaceName}</p>
+        <p><strong>${label(text.receivingParty)}${text.colon}</strong> ${receivingPartyNameLine}</p>
+        <p><strong>${label(text.receivingPartyEmail)}${text.colon}</strong> ${receivingPartyEmailLine}</p>
+        <p><strong>${label(text.coveredDocument)}${text.colon}</strong> ${safeDocumentTitle}</p>
+        <p><strong>${label(text.effectiveDate)}${text.colon}</strong> ${effectiveDateFormatted}</p>
       </div>
       ${bodyHtml}
       <div class="nda-signature-block">
-        <div class="nda-signature-header">Receiving Party Acknowledgement</div>
+        <div class="nda-signature-header">${label(text.acknowledgement)}</div>
         <div class="nda-signature-details">
-          <p><strong>Name:</strong> ${receivingPartyNameLine}</p>
-          <p><strong>Email:</strong> ${receivingPartyEmailLine}</p>
-          <p><strong>Date Signed:</strong> ${signedDateTimeFormatted}</p>
+          <p><strong>${label(text.name)}${text.colon}</strong> ${receivingPartyNameLine}</p>
+          <p><strong>${label(text.email)}${text.colon}</strong> ${receivingPartyEmailLine}</p>
+          <p><strong>${label(text.dateSigned)}${text.colon}</strong> ${signedDateTimeFormatted}</p>
         </div>
         ${signatureContent}
       </div>
-      <p class="nda-footnote">Signed electronically on ${signedDateTimeFormatted}</p>
+      <p class="nda-footnote">${label(text.signedElectronicallyOn)} ${signedDateTimeFormatted}</p>
     </div>
   `;
 
-  const previewHtml = `<style>${baseStyles}</style>${content}`;
-  const fullHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Non-Disclosure Agreement</title><style>${baseStyles}</style></head><body>${content}</body></html>`;
+  const styles =
+    language === "en" ? baseStyles : `${baseStyles}${translatedTitleStyles}`;
+  const previewHtml = `<style>${styles}</style>${content}`;
+  const fullHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${label(text.title)}</title><style>${styles}</style></head><body>${content}</body></html>`;
 
   return {
     fullHtml,

@@ -19,9 +19,12 @@ variables.
 Assign `staging.dockosha.com` to the `staging` Git branch using the preview
 environment and staging service credentials. Keep the production domains and
 production service credentials assigned to `main` through Vercel's production
-environment. Protect both branches with PR review and required checks.
+environment. Protect both branches with PR review and the five required checks
+`Lint`, `Typecheck`, `Unit tests`, `Build` and `E2E` (see
+[Pull request checks](../testing-docs/TESTING.md#pull-request-checks)).
 Keep Git fork protection enabled so outside pull requests require maintainer
-authorization before Vercel runs their code with private dependencies.
+authorization before Vercel runs their code with the project's environment
+variables.
 
 Once connected, feature PRs merge into `staging` and automatically update the
 staging website. After verification there, open a release PR from `staging`
@@ -33,25 +36,31 @@ See the [contribution workflow](../CONTRIBUTING.md#branch-and-release-workflow).
 Other branches use preview deployments. A separate GitHub Actions deployment
 workflow and a GitHub Actions Vercel token are unnecessary for this setup.
 
-Public GitHub CI checks the source boundary and release tooling. The full
-maintainer application jobs are separately protected, manually dispatched,
-and restricted to GitHub's default branch. With `staging` configured as the
-default, run these checks on `staging` before opening the production release
-PR. Ensure the `maintainer-engine-ci` environment permits that branch while
-retaining its approval protections. A green public CI run alone does not
-certify an application build.
+Public GitHub CI checks the source boundary and release tooling. On every pull
+request, fork pull requests included, and on every push to `staging` and
+`main`, it also runs the five application checks: lint, typecheck, unit tests,
+the build and the default browser suite against local services. They use no
+secrets and no environment. The full maintainer application jobs are
+separately protected, manually dispatched, and restricted to GitHub's default
+branch; they add the format check, the engine unit gate, the audit-tool tests,
+the manifest and licence audits, the engine build-trace check and the engine
+browser suite. With `staging` configured as the default, run these
+checks on `staging` before opening the production release PR. Ensure the
+`maintainer-engine-ci` environment permits that branch while retaining its
+approval protections. Green checks do not replace the staging verification in
+the release checks below.
 
 ## Build settings
 
 Use the Next.js framework preset and Node.js `24.x`. The repository pins pnpm
-`11.25.0` and DocYantra `0.0.28`. Its workspace configuration selects the
-GitHub Packages registry for DocYantra and the hoisted dependency layout required by the
-Vercel function packager.
+`11.25.0` and DocYantra `0.0.29`. Its workspace configuration installs
+DocYantra from npmjs.com, like every other dependency, and selects the hoisted
+dependency layout required by the Vercel function packager.
 
 Configure this install command in the Vercel project:
 
 ```sh
-test -n "$GITHUB_PACKAGES_TOKEN" && npm install --global pnpm@11.25.0 && npm config set --location=user "//npm.pkg.github.com/:_authToken" "$GITHUB_PACKAGES_TOKEN" && pnpm install --frozen-lockfile
+npm install --global pnpm@11.25.0 && pnpm install --frozen-lockfile
 ```
 
 Configure this build command:
@@ -64,11 +73,11 @@ The final verification requires the document engine, fonts, and runtime files
 to be present in the server bundle. A missing DocYantra package or incomplete
 bundle must fail the build.
 
-Store `GITHUB_PACKAGES_TOKEN` as a sensitive Vercel environment variable for
-authorized production and preview builds. It must have read access to the
-four DocYantra packages. Keep credentials out of source files, build logs,
-and public CI. Maintain and rotate this credential through the private
-maintainer process.
+The install needs no registry token. A project set up while DocYantra came
+from GitHub Packages still has an install command that requires
+`GITHUB_PACKAGES_TOKEN`: replace it with the command above, then delete that
+environment variable. Keep credentials out of source files, build logs, and
+public CI.
 
 ## Release checks
 

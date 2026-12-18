@@ -14,6 +14,7 @@ import {
   type WatermarkDynamicValues,
 } from "@/lib/branding";
 import type { WatermarkDefinition } from "@/lib/branding";
+import { buildWatermarkPayload } from "@/lib/watermarkPayload";
 import { extractClientIp } from "@/server/requestIp";
 import {
   materializeWatermark,
@@ -30,6 +31,7 @@ import {
   isAlcSeedEmpty,
   isLinkAlcActive,
 } from "@/server/linkAlc";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 
 const RequestSchema = z.object({
   linkId: z.string().uuid(),
@@ -226,27 +228,37 @@ export async function POST(req: NextRequest) {
               );
             }
 
-            const { data: folders, error: foldersError } = await supabase
-              .from("folders")
-              .select("id, parent_folder_id")
-              .eq("data_room_id", dataRoomId);
+            // Folder rules are judged on the room's whole folder tree; a
+            // partial tree would refuse files in folders past the first page.
+            const alcFolders = await loadWholeLists(
+              fetchAllRows((from, to) =>
+                supabase
+                  .from("folders")
+                  .select("id, parent_folder_id")
+                  .eq("data_room_id", dataRoomId)
+                  .order("id", { ascending: true })
+                  .range(from, to),
+              ),
+              "This room's files couldn't load.",
+            );
 
-            if (foldersError) {
+            if (!alcFolders.ok) {
               console.error(
-                "[public.links.watermark] failed to load folders for ALC",
-                { linkId, dataRoomId, error: foldersError },
+                "[public.links.watermark] folders for ALC did not load in full",
+                {
+                  linkId,
+                  dataRoomId,
+                  reason: alcFolders.error.reason,
+                  cause: alcFolders.error.cause,
+                },
               );
-              return NextResponse.json(
-                { error: "Access denied", code: "ALC_NOT_ALLOWED" },
-                { status: 403 },
-              );
+              return NextResponse.json(alcFolders.failure.body, {
+                status: alcFolders.failure.status,
+              });
             }
 
             const { allowedDocumentIds } = filterDataRoomContentByAlc({
-              folders: (folders ?? []) as Array<{
-                id: string;
-                parent_folder_id: string | null;
-              }>,
+              folders: alcFolders.lists,
               documents: [{ id: documentId, folder_id: docFolderId }],
               roomAllowed: alcSeeds.roomAllowed,
               allowedFolderSeedIds: alcSeeds.allowedFolderSeedIds,
@@ -374,6 +386,9 @@ export async function POST(req: NextRequest) {
       definition,
       dynamic: dynamicValues ?? null,
       image_signed_url: imageSignedUrl,
+      // The lines a PDF on this link gets burned in; images and video show
+      // them on screen (DK-13).
+      lines: buildWatermarkPayload(definition, dynamicValues).lines,
     });
   } catch (error) {
     console.error("[public.links.watermark] unexpected error", error);

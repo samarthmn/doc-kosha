@@ -53,6 +53,7 @@ import {
 import { applyWatermarkToPdf } from "@/server/watermarkService";
 import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
 import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 import {
   downloadToBufferBounded,
   getObjectByteLength,
@@ -478,36 +479,45 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Fetch folders and documents
-    const [foldersResult, docsResult] = await Promise.all([
-      supabase
-        .from("folders")
-        .select("id, name, parent_folder_id")
-        .eq("data_room_id", dataRoomId),
-      supabase
-        .from("documents")
-        .select(
-          "id, title, file_type, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id, folder_id",
-        )
-        .eq("data_room_id", dataRoomId),
-    ]);
+    // Fetch the room's whole folder and file lists. A ZIP is never built from
+    // part of a list: an incomplete list answers with an error instead.
+    const roomLists = await loadWholeLists(
+      Promise.all([
+        fetchAllRows<FolderRecord>((from, to) =>
+          supabase
+            .from("folders")
+            .select("id, name, parent_folder_id")
+            .eq("data_room_id", dataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        ),
+        fetchAllRows<DocumentRecord>((from, to) =>
+          supabase
+            .from("documents")
+            .select(
+              "id, title, file_type, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id, folder_id",
+            )
+            .eq("data_room_id", dataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        ),
+      ]),
+      "This room's files couldn't load.",
+    );
 
-    if (foldersResult.error) {
-      return NextResponse.json(
-        { error: "Unable to load folders" },
-        { status: 500 },
-      );
+    if (!roomLists.ok) {
+      console.error("[Public ZIP Download] Room list did not load in full", {
+        linkId,
+        dataRoomId,
+        reason: roomLists.error.reason,
+        cause: roomLists.error.cause,
+      });
+      return NextResponse.json(roomLists.failure.body, {
+        status: roomLists.failure.status,
+      });
     }
 
-    if (docsResult.error) {
-      return NextResponse.json(
-        { error: "Unable to load documents" },
-        { status: 500 },
-      );
-    }
-
-    const folders = (foldersResult.data ?? []) as FolderRecord[];
-    const documentsUnfiltered = (docsResult.data ?? []) as DocumentRecord[];
+    const [folders, documentsUnfiltered] = roomLists.lists;
 
     if (alcActive) {
       if (!verifiedEmail) {

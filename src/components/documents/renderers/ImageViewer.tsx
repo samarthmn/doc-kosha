@@ -9,24 +9,67 @@ import React, {
 } from "react";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { PublicViewerTrackingHandlers } from "@/hooks/usePublicViewerTracking";
+import type {
+  PublicViewerTrackingHandlers,
+  TrackDocPageViewOptions,
+} from "@/hooks/usePublicViewerTracking";
 import { usePageActivity } from "@/hooks/usePageActivity";
+import { analyticsDebugLog } from "@/lib/analytics/debug";
+import { DWELL_REPORT_INTERVAL_MS } from "@/lib/analytics/reportedDuration";
 import { useOptionalSidebarLayoutTransitionCoordinator } from "@/components/layouts/SidebarLayoutTransitionContext";
 import { createSidebarAwareResizeCommitter } from "@/components/layouts/sidebarLayoutTransition";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
+import {
+  OnScreenWatermark,
+  OnScreenWatermarkFailure,
+} from "@/components/documents/watermark/OnScreenWatermark";
+import {
+  useWatermarkGate,
+  type OnScreenWatermarkTarget,
+} from "@/components/documents/watermark/useWatermarkGate";
 
 interface ImageViewerProps {
   src: string;
   scale: number;
   className?: string;
   tracking?: PublicViewerTrackingHandlers;
+  /** A watermark link: the image shows only under its on-screen mark. */
+  watermark?: OnScreenWatermarkTarget | null;
 }
+
+// Shorter dwell stays pending until it adds up (or the viewer closes).
+const MIN_IMAGE_DWELL_REPORT_MS = 300;
+
+const sendImageDwell = (
+  trackImageDwell: PublicViewerTrackingHandlers["trackImageDwell"],
+  dwellMs: number,
+  options?: TrackDocPageViewOptions,
+): void => {
+  const promise = trackImageDwell(dwellMs, options);
+  if (promise) {
+    promise.catch((error: unknown) => {
+      analyticsDebugLog("image dwell event failed", error);
+    });
+  }
+};
 
 const ImageViewer: React.FC<ImageViewerProps> = ({
   src,
   scale,
   className,
   tracking,
+  watermark = null,
 }) => {
+  const { image: messages } = usePublicMessages().viewer;
+  const gate = useWatermarkGate({
+    required: Boolean(watermark),
+    linkId: watermark?.linkId ?? "",
+    documentId: watermark?.documentId ?? "",
+    dataRoomId: watermark?.dataRoomId ?? null,
+  });
+  // Fail closed: the image gets its source only once the mark is on screen,
+  // or when the link has no watermark.
+  const mediaAllowed = gate.state === "ready" || gate.state === "not_required";
   const sidebarLayoutTransition =
     useOptionalSidebarLayoutTransitionCoordinator();
   /**
@@ -49,13 +92,18 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const totalDwellRef = useRef(0);
   const activeSegmentStartRef = useRef<number | null>(null);
-  const isPageActive = usePageActivity();
+  const { isActive: isPageActive, countedUntil } = usePageActivity();
 
   const commitActiveSegment = useCallback(() => {
-    if (activeSegmentStartRef.current === null) return;
-    totalDwellRef.current += Date.now() - activeSegmentStartRef.current;
+    const startedAt = activeSegmentStartRef.current;
+    if (startedAt === null) return;
     activeSegmentStartRef.current = null;
-  }, []);
+    // Time past the idle limit never counts, even when this runs late.
+    const segmentMs = countedUntil(Date.now()) - startedAt;
+    if (segmentMs > 0) {
+      totalDwellRef.current += segmentMs;
+    }
+  }, [countedUntil]);
 
   const onLoad = useCallback((e: React.SyntheticEvent<HTMLImageElement>) => {
     const i = e.currentTarget;
@@ -112,9 +160,45 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
       commitActiveSegment();
       const dwell = totalDwellRef.current;
       totalDwellRef.current = 0;
-      if (dwell > 300) {
-        void tracking.trackImageDwell(dwell);
+      if (dwell > MIN_IMAGE_DWELL_REPORT_MS) {
+        sendImageDwell(tracking.trackImageDwell, dwell);
       }
+    };
+  }, [commitActiveSegment, tracking]);
+
+  // Report dwell as it builds up, like PDF pages, so no single report nears
+  // the server's per-report cap, and flush it when the tab is hidden or closed.
+  useEffect(() => {
+    const trackImageDwell = tracking?.trackImageDwell;
+    if (!trackImageDwell) return;
+    const report = (options?: TrackDocPageViewOptions) => {
+      const wasCounting = activeSegmentStartRef.current !== null;
+      commitActiveSegment();
+      if (wasCounting && document.visibilityState !== "hidden") {
+        activeSegmentStartRef.current = Date.now();
+      }
+      const dwell = totalDwellRef.current;
+      if (dwell <= MIN_IMAGE_DWELL_REPORT_MS) return;
+      totalDwellRef.current = 0;
+      sendImageDwell(trackImageDwell, dwell, options);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        report({ preferBeacon: true });
+      }
+    };
+    const handlePageHide = () => {
+      report({ preferBeacon: true });
+    };
+    const interval = window.setInterval(() => {
+      report();
+    }, DWELL_REPORT_INTERVAL_MS);
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", handlePageHide);
     };
   }, [commitActiveSegment, tracking]);
 
@@ -133,6 +217,10 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
     return { baseWidth: fallbackBase, zoomFactor: s };
   }, [containerSize.height, containerSize.width, scale, natural]);
 
+  if (gate.state === "failed") {
+    return <OnScreenWatermarkFailure className={className} />;
+  }
+
   if (status === "error") {
     return (
       <div className={cn("h-full w-full", className)}>
@@ -141,8 +229,7 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
             role="alert"
             className="dk-nocturne-surface w-full max-w-xl rounded-lg p-6 text-center text-sm text-muted-foreground"
           >
-            This image could not be loaded. Refresh the page or contact the
-            sender.
+            {messages.loadFailed}
           </div>
         </div>
       </div>
@@ -156,28 +243,40 @@ const ImageViewer: React.FC<ImageViewerProps> = ({
           ref={containerRef}
           className="inline-block w-full max-w-full overflow-hidden rounded-lg border border-border/70 bg-card p-2 [box-shadow:var(--dk-shadow-card)] md:p-3"
         >
-          {status === "loading" ? (
-            <Skeleton
-              aria-label="Loading image"
-              className="h-[60vh] w-full rounded-md"
-            />
-          ) : null}
-          <img
-            ref={imgRef}
-            src={src}
-            alt="Document image"
-            onLoad={onLoad}
-            onError={() => setStatus("error")}
+          {/* The zoom wrapper: the overlay sits inside it, so the mark
+              scales with the image at every zoom level. */}
+          <div
+            data-dk-image-zoom=""
+            className="relative max-w-full will-change-transform"
             style={{
               width: `${baseWidth}px`,
               transform: `scale(${zoomFactor})`,
               transformOrigin: "center center",
             }}
-            className={cn(
-              "block h-auto max-w-full will-change-transform select-none",
-              status === "loading" && "hidden",
-            )}
-          />
+          >
+            {status === "loading" || !mediaAllowed ? (
+              <Skeleton
+                aria-label={messages.loading}
+                className="h-[60vh] w-full rounded-md"
+              />
+            ) : null}
+            {mediaAllowed ? (
+              <img
+                ref={imgRef}
+                src={src}
+                alt={messages.alt}
+                onLoad={onLoad}
+                onError={() => setStatus("error")}
+                className={cn(
+                  "block h-auto w-full select-none",
+                  status === "loading" && "hidden",
+                )}
+              />
+            ) : null}
+            {gate.lines.length > 0 ? (
+              <OnScreenWatermark lines={gate.lines} onDrawn={gate.onDrawn} />
+            ) : null}
+          </div>
         </div>
       </div>
     </div>

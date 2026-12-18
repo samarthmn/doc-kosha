@@ -248,7 +248,7 @@ const findTokenLines = (contents, filePath) => {
     for (const reference of samarthmnReferences ?? []) {
       const isRegistryMapping =
         filePath === "pnpm-workspace.yaml" &&
-        /^\s+["']?@samarthmn["']?: https:\/\/npm\.pkg\.github\.com\/?\s*$/u.test(
+        /^\s+["']?@samarthmn["']?: https:\/\/registry\.npmjs\.org\/?\s*$/u.test(
           lineContents,
         );
       if (!APPROVED_DOCYANTRA_PACKAGES.has(reference) && !isRegistryMapping) {

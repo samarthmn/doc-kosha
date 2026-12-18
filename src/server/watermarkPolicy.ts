@@ -3,8 +3,48 @@ import {
   isCompletedConversionEligibleExtension,
   isPdfExtension,
 } from "@/lib/fileTypes";
+import { getMimeType } from "@/server/storage/downloadUtils";
 
 type ByteSource = ArrayBuffer | Uint8Array;
+
+/**
+ * How a watermark link marks a file: PDF and Office files get it burned in
+ * (as today), images and video show it on screen over the file, and audio and
+ * everything else have no mark. Pure, so the viewer can use it too.
+ */
+type FileWatermarkMode = "burned_in" | "on_screen" | "none";
+
+// The types the file and download routes burn the mark into: PDFs and every
+// format converted to PDF first (see `isWatermarkEligibleDocument`).
+const BURNED_IN_MIME_TYPES: ReadonlySet<string> = new Set([
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel.sheet.macroenabled.12",
+  "text/csv",
+  "text/markdown",
+]);
+
+export const watermarkModeFor = (mimeType: string): FileWatermarkMode => {
+  const essence = (mimeType.split(";", 1)[0] ?? "").trim().toLowerCase();
+  if (BURNED_IN_MIME_TYPES.has(essence)) return "burned_in";
+  if (essence.startsWith("image/") || essence.startsWith("video/")) {
+    return "on_screen";
+  }
+  return "none";
+};
+
+/** `watermarkModeFor` for a stored file type (an extension such as "png"). */
+export const watermarkModeForFileType = (
+  fileType: string | null | undefined,
+): FileWatermarkMode => {
+  const extension = (fileType ?? "").trim().toLowerCase().replace(/^\./, "");
+  return extension ? watermarkModeFor(getMimeType(extension)) : "none";
+};
 
 const extensionFromStoragePath = (
   storagePath: string | null | undefined,

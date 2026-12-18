@@ -10,8 +10,30 @@ import React, {
 import videojs from "video.js";
 import { cn } from "@/lib/utils";
 import type { PublicViewerTrackingHandlers } from "@/hooks/usePublicViewerTracking";
+import {
+  MEDIA_SECTION_SECONDS,
+  mediaSectionDurationMs,
+} from "@/lib/analytics/reportedDuration";
 import UnsupportedWithDownload from "@/components/documents/renderers/UnsupportedWithDownload";
+import type { PreviewFallback } from "@/lib/previewFailure";
+import {
+  usePublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
 import { CircleNotch, FilmStrip } from "@phosphor-icons/react";
+import {
+  OnScreenWatermark,
+  OnScreenWatermarkFailure,
+} from "@/components/documents/watermark/OnScreenWatermark";
+import {
+  useWatermarkGate,
+  type OnScreenWatermarkTarget,
+} from "@/components/documents/watermark/useWatermarkGate";
+import {
+  guardOnScreenWatermarkVideo,
+  onScreenWatermarkPlayerOptions,
+  supportsElementFullscreen,
+} from "@/components/documents/watermark/videoWatermarkRules";
 import "video.js/dist/video-js.css";
 import "@/styles/videojs.css";
 
@@ -22,8 +44,21 @@ interface VideoViewerProps {
   className?: string;
   tracking?: PublicViewerTrackingHandlers;
   allowDownload?: boolean;
+  /** A watermark link: the video plays only under its on-screen mark. */
+  watermark?: OnScreenWatermarkTarget | null;
+  /** Public links: V1 or V2 when the video can't play (DK-17). */
+  previewFallback?: PreviewFallback | null;
 }
 const INLINE_PLAYABLE_VIDEO_EXTS = new Set(["mp4", "webm"]);
+
+const browserCanPlayInline = (ext: string): boolean => {
+  if (!INLINE_PLAYABLE_VIDEO_EXTS.has(ext)) return false;
+  if (typeof document === "undefined") return false;
+  const mime = ext === "mp4" ? "video/mp4" : ext === "webm" ? "video/webm" : "";
+  return mime
+    ? document.createElement("video").canPlayType(mime) !== ""
+    : false;
+};
 
 type VideoPlayerInstance = ReturnType<typeof videojs>;
 type VideoPlayerOptions = Parameters<typeof videojs>[1];
@@ -35,7 +70,15 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   className,
   tracking,
   allowDownload = true,
+  watermark = null,
+  previewFallback = null,
 }) => {
+  const { player: playerMessages, viewer: viewerMessages } =
+    usePublicMessages();
+  // Always named, so video.js never falls back to the browser's language.
+  const playerLanguage = usePublicLanguage();
+  const videoJsLabels = playerMessages.videoJs;
+  const { unableToPlayVideo } = playerMessages;
   const [meta, setMeta] = useState<{
     duration?: number;
     w?: number;
@@ -49,29 +92,31 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerRef = useRef<VideoPlayerInstance | null>(null);
   const normalizedExt = ext.toLowerCase();
-  const [canInlinePlay, setCanInlinePlay] = useState(false);
+  // Checked on the first render (this player only mounts in the browser), so
+  // a playable video never flashes the fallback first.
+  const [canInlinePlay, setCanInlinePlay] = useState(() =>
+    browserCanPlayInline(normalizedExt),
+  );
   const inlineSupportedFormat = INLINE_PLAYABLE_VIDEO_EXTS.has(normalizedExt);
+  // Formats that cannot play here keep their download fallback (no mark is
+  // needed for a file that is not shown).
+  const watermarkRequired = Boolean(watermark) && inlineSupportedFormat;
+  const gate = useWatermarkGate({
+    required: watermarkRequired,
+    linkId: watermark?.linkId ?? "",
+    documentId: watermark?.documentId ?? "",
+    dataRoomId: watermark?.dataRoomId ?? null,
+  });
+  // Fail closed: the video gets its source only once the mark is on screen,
+  // or when the link has no watermark.
+  const mediaAllowed = gate.state === "ready" || gate.state === "not_required";
+  const [player, setPlayer] = useState<VideoPlayerInstance | null>(null);
 
   useEffect(() => {
-    if (!inlineSupportedFormat) {
-      setCanInlinePlay(false);
-      return;
-    }
-    if (typeof document === "undefined") {
-      setCanInlinePlay(false);
-      return;
-    }
-    const video = document.createElement("video");
-    const mime =
-      normalizedExt === "mp4"
-        ? "video/mp4"
-        : normalizedExt === "webm"
-          ? "video/webm"
-          : "";
-    setCanInlinePlay(mime ? video.canPlayType(mime) !== "" : false);
-  }, [inlineSupportedFormat, normalizedExt]);
+    setCanInlinePlay(browserCanPlayInline(normalizedExt));
+  }, [normalizedExt]);
 
-  const displayName = fileName || "Video";
+  const displayName = fileName || viewerMessages.resources.video.label;
   const canPlay = useMemo(
     () => inlineSupportedFormat && canInlinePlay,
     [canInlinePlay, inlineSupportedFormat],
@@ -96,15 +141,19 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
    * 1. Crossing into a new 5s boundary (onTimeUpdate)
    * 2. User pauses (capture partial bucket if >0ms elapsed)
    * 3. User seeks to different position (capture current partial bucket first)
+   *
+   * Each report is play time, at most one 5s section (far below the server's
+   * one-minute cap per report); paused time is not counted.
    */
-  const currentBucket = (t: number) => Math.floor(t / 5) * 5;
+  const currentBucket = (t: number) =>
+    Math.floor(t / MEDIA_SECTION_SECONDS) * MEDIA_SECTION_SECONDS;
 
   const flushBucket = useCallback(
     (bucket: number) => {
       if (!tracking?.trackMediaBucket) return;
       if (bucket < 0) return;
       if (sentBuckets.current.has(bucket)) return;
-      const elapsed = Math.min(5000, Date.now() - bucketStartTs.current);
+      const elapsed = mediaSectionDurationMs(bucketStartTs.current, Date.now());
       if (elapsed <= 0) return;
       sentBuckets.current.add(bucket);
       bucketStartTs.current = Date.now();
@@ -132,7 +181,18 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     setErr(null);
     setLoading(true);
 
+    // Watermark links: no picture-in-picture, and fullscreen only where the
+    // player element itself goes fullscreen, so the mark goes with it.
+    const lockdown = watermarkRequired
+      ? onScreenWatermarkPlayerOptions({
+          elementFullscreen: supportsElementFullscreen(document),
+        })
+      : null;
+
+    // Created without a source: the source effect below adds it once the
+    // watermark gate allows it.
     const options: VideoPlayerOptions = {
+      language: playerLanguage,
       controls: true,
       autoplay: false,
       preload: "metadata",
@@ -145,22 +205,25 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       inactivityTimeout: 2000,
       controlBar: {
         volumePanel: { inline: false },
+        ...lockdown?.controlBar,
       },
-      sources: [
-        {
-          src,
-          type: normalizedExt === "webm" ? "video/webm" : "video/mp4",
-        },
-      ],
+      ...(lockdown && {
+        disablePictureInPicture: lockdown.disablePictureInPicture,
+        enableDocumentPictureInPicture: lockdown.enableDocumentPictureInPicture,
+        userActions: lockdown.userActions,
+      }),
     };
 
     if (playerRef.current) {
       playerRef.current.dispose();
     }
 
+    // A player reads its label dictionaries when it is created.
+    videojs.addLanguage(playerLanguage, videoJsLabels);
     const player = videojs(videoRef.current, options);
     player.addClass("dk-video-player");
     playerRef.current = player;
+    setPlayer(player);
 
     sentBuckets.current.clear();
     bucketStartTs.current = Date.now();
@@ -180,8 +243,7 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     };
 
     const handleError = () => {
-      const mediaError = player.error();
-      setErr(mediaError?.message || "Unable to play video");
+      setErr(unableToPlayVideo);
       setLoading(false);
     };
 
@@ -194,8 +256,40 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       flushBucket(activeBucketRef.current);
       player.dispose();
       playerRef.current = null;
+      setPlayer(null);
     };
-  }, [canPlay, flushBucket, normalizedExt, src]);
+  }, [
+    canPlay,
+    flushBucket,
+    normalizedExt,
+    playerLanguage,
+    src,
+    unableToPlayVideo,
+    videoJsLabels,
+    watermarkRequired,
+  ]);
+
+  useEffect(() => {
+    if (!player || !mediaAllowed) return undefined;
+    player.src({
+      src,
+      type: normalizedExt === "webm" ? "video/webm" : "video/mp4",
+    });
+    return undefined;
+  }, [mediaAllowed, normalizedExt, player, src]);
+
+  // A mark that stops drawing stops the video too (V3 replaces the player).
+  useEffect(() => {
+    if (gate.state === "failed") player?.pause();
+  }, [gate.state, player]);
+
+  // Picture-in-picture, the device's own player and the bare <video> in
+  // fullscreen would show the file without the mark: pause and leave them.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!watermarkRequired || !player || !video) return undefined;
+    return guardOnScreenWatermarkVideo({ document, video });
+  }, [player, watermarkRequired]);
 
   useEffect(() => {
     const player = playerRef.current;
@@ -207,9 +301,15 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
       const currentTime = player.currentTime() || 0;
       const bucket = currentBucket(currentTime);
       activeBucketRef.current = bucket;
-      if (bucket >= 5 && !sentBuckets.current.has(bucket - 5)) {
-        flushBucket(bucket - 5);
+      const previousBucket = bucket - MEDIA_SECTION_SECONDS;
+      if (previousBucket >= 0 && !sentBuckets.current.has(previousBucket)) {
+        flushBucket(previousBucket);
       }
+    };
+
+    // Waiting before play, or a pause, never counts as watching.
+    const handlePlay = () => {
+      bucketStartTs.current = Date.now();
     };
 
     const handlePause = () => {
@@ -228,12 +328,14 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
     };
 
     player.on("timeupdate", handleTimeUpdate);
+    player.on("play", handlePlay);
     player.on("pause", handlePause);
     player.on("seeking", handleSeeking);
     player.on("ended", handleEnded);
 
     return () => {
       player.off("timeupdate", handleTimeUpdate);
+      player.off("play", handlePlay);
       player.off("pause", handlePause);
       player.off("seeking", handleSeeking);
       player.off("ended", handleEnded);
@@ -246,14 +348,19 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         src={src}
         message={
           allowDownload
-            ? `Inline playback for .${ext} is unavailable. Download to view.`
-            : `Inline playback for .${ext} is not supported in this browser.`
+            ? playerMessages.videoInlineUnavailable(ext)
+            : playerMessages.videoInlineUnsupported(ext)
         }
         className={className}
         tracking={tracking}
         allowDownload={allowDownload}
+        previewFallback={previewFallback}
       />
     );
+  }
+
+  if (gate.state === "failed") {
+    return <OnScreenWatermarkFailure className={className} />;
   }
 
   // The container is inline-playable but the browser could not DECODE this
@@ -266,12 +373,13 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
         src={src}
         message={
           allowDownload
-            ? "This video can't be played in your browser (unsupported codec). Download it to view."
-            : "This video can't be played in your browser (unsupported codec)."
+            ? playerMessages.videoCodecUnsupportedDownload
+            : playerMessages.videoCodecUnsupported
         }
         className={className}
         tracking={tracking}
         allowDownload={allowDownload}
+        previewFallback={previewFallback}
       />
     );
   }
@@ -314,19 +422,30 @@ const VideoViewer: React.FC<VideoViewerProps> = ({
                 maxHeight: "78vh",
               }}
             >
+              {/* video.js adopts this element as player.el(): the overlay
+                  inside it stays over the video in the player's fullscreen. */}
               <div data-vjs-player className="h-full w-full">
                 <video
                   ref={videoRef}
                   className="video-js vjs-big-play-centered dk-video-player h-full w-full"
                   playsInline
+                  disablePictureInPicture={watermarkRequired}
+                  disableRemotePlayback={watermarkRequired}
+                  x-webkit-airplay={watermarkRequired ? "deny" : undefined}
                 />
+                {gate.lines.length > 0 ? (
+                  <OnScreenWatermark
+                    lines={gate.lines}
+                    onDrawn={gate.onDrawn}
+                  />
+                ) : null}
               </div>
             </div>
           </div>
           {loading && (
             <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
               <CircleNotch aria-hidden className="h-3.5 w-3.5 animate-spin" />{" "}
-              Loading video…
+              {playerMessages.loadingVideo}
             </div>
           )}
           {err && (

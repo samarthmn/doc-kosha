@@ -1,3 +1,9 @@
+import { getDeploymentEnv } from "@/lib/deployment";
+
+// DK-15's own tests send this header ("1") so a local Playwright run filters
+// headless browsers exactly as a hosted build does.
+const E2E_STRICT_BOT_FILTER_HEADER = "x-dockosha-e2e-strict-bot-filter";
+
 const KNOWN_BOT_TOKENS = [
   "googlebot",
   "bingbot",
@@ -25,38 +31,54 @@ const KNOWN_BOT_TOKENS = [
   "link preview",
   "url preview",
   "prerender",
-  "headless",
 ];
 
 const GENERIC_BOT_WORDS = ["bot", "crawler", "spider", "scraper"];
 
+// Headless browsers name themselves "HeadlessChrome" (or "Headless") in the
+// user agent and in the sec-ch-ua client hints.
+const HEADLESS_MARKER = "headless";
+const HEADLESS_SIGNAL_HEADERS = [
+  "user-agent",
+  "sec-ch-ua",
+  "sec-ch-ua-full-version-list",
+] as const;
+
+const isHeadlessBrowser = (headers: Headers): boolean =>
+  HEADLESS_SIGNAL_HEADERS.some((name) =>
+    (headers.get(name) ?? "").toLowerCase().includes(HEADLESS_MARKER),
+  );
+
+/**
+ * True for crawlers, link previews and headless browsers. `allowHeadless`
+ * exempts only the headless marker (never a crawler token); the events route
+ * passes `isLocalHeadlessAllowed(headers)` so only local test runs use it.
+ */
 export const isProbablyBot = (
   headers: Headers,
-): { isBot: boolean; reason?: string } => {
-  const uaRaw = headers.get("user-agent") ?? "";
-  const ua = uaRaw.trim();
-  if (!ua) {
-    return { isBot: false };
+  options?: { allowHeadless?: boolean },
+): boolean => {
+  if (!options?.allowHeadless && isHeadlessBrowser(headers)) {
+    return true;
   }
 
-  const lower = ua.toLowerCase();
-
-  // Do not treat Playwright / headless browser UA as a bot for test stability.
-  if (lower.includes("headlesschrome")) {
-    return { isBot: false };
+  const userAgent = (headers.get("user-agent") ?? "").trim().toLowerCase();
+  if (!userAgent) {
+    return false;
   }
 
-  for (const token of KNOWN_BOT_TOKENS) {
-    if (lower.includes(token)) {
-      return { isBot: true, reason: `ua:${token}` };
-    }
-  }
-
-  for (const word of GENERIC_BOT_WORDS) {
-    if (lower.includes(word)) {
-      return { isBot: true, reason: `ua:${word}` };
-    }
-  }
-
-  return { isBot: false };
+  return (
+    KNOWN_BOT_TOKENS.some((token) => userAgent.includes(token)) ||
+    GENERIC_BOT_WORDS.some((word) => userAgent.includes(word))
+  );
 };
+
+/**
+ * Lets local Playwright runs record views from headless browsers. False on
+ * every hosted build (whatever PLAYWRIGHT says), without PLAYWRIGHT=true, and
+ * for requests that carry the strict bot-filter header.
+ */
+export const isLocalHeadlessAllowed = (headers: Headers): boolean =>
+  getDeploymentEnv() === "local" &&
+  process.env.PLAYWRIGHT === "true" &&
+  headers.get(E2E_STRICT_BOT_FILTER_HEADER)?.trim() !== "1";

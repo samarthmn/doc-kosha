@@ -10,10 +10,13 @@ export async function register() {
       await import("../sentry.server.config");
     }
 
-    const { startLocalLifecycleEmailProcessor } =
-      await import("@/modules/lifecycle-email/server");
+    const [{ startLocalLifecycleEmailProcessor }, { lifecycleModuleHandlers }] =
+      await Promise.all([
+        import("@/modules/lifecycle-email/server"),
+        import("@/app/api/internal/lifecycle/handlers"),
+      ]);
 
-    startLocalLifecycleEmailProcessor();
+    startLocalLifecycleEmailProcessor(lifecycleModuleHandlers);
   }
 
   if (process.env.NEXT_RUNTIME === "edge" && sentryEnabled) {

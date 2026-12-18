@@ -58,6 +58,10 @@ The optional lifecycle settings are
 `LIFECYCLE_RECENT_NUDGE_WINDOW_MS`. The timing overrides apply only in local
 development.
 
+`VIEW_ALERT_QUIET_MS` shortens the two-minute quiet period before a visit's
+view alert is sent. It takes whole milliseconds up to 120000, applies only in
+local development, and the Playwright web server sets it to 30000.
+
 `SENTRY_DSN` is an optional server-only URL. Sentry is disabled when both it and
 `NEXT_PUBLIC_SENTRY_DSN` are unset. `SENTRY_AUTH_TOKEN` is an optional build-only
 credential for source-map upload and must never be committed.
@@ -76,7 +80,7 @@ secret must be at least 32 characters; otherwise the operation returns a typed
 
 ## Document processing
 
-DocYantra is a mandatory direct `0.0.28` dependency. Its package and capability
+DocYantra is a mandatory direct `0.0.29` dependency. Its package and capability
 contract are validated at startup and per operation; invalid or out-of-envelope
 work fails closed. There is no provider-selection or engine-version environment
 variable and no fallback converter.

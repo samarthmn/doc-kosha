@@ -4,6 +4,12 @@ import {
   DATA_ROOM_STORAGE_BUCKET_NAME,
   STORAGE_BUCKET_NAME,
 } from "@/lib/constants";
+import {
+  isAudioExtension,
+  isImageExtension,
+  isPdfExtension,
+  isVideoExtension,
+} from "@/lib/fileTypes";
 import type { LogicalBucket } from "@/server/storage/r2Keys";
 
 export type PublicDirectAssetDocument = {
@@ -121,3 +127,55 @@ export const resolvePublicDirectAssetSelection = async (
 
   return originalAsset(repairedDocument);
 };
+
+const normalizedExtension = (value: string | null | undefined): string =>
+  (value ?? "").trim().toLowerCase().replace(/^\./, "");
+
+const storagePathExtension = (
+  storagePath: string | null | undefined,
+): string => {
+  const fileName = (storagePath ?? "").split(/[?#]/, 1)[0]?.split("/").pop();
+  const dotIndex = fileName?.lastIndexOf(".") ?? -1;
+  return dotIndex >= 0
+    ? normalizedExtension(fileName?.slice(dotIndex + 1))
+    : "";
+};
+
+/**
+ * Whether the viewer shows this original itself: a PDF, an image, a video or
+ * an audio file. Office files and every other type it can only offer as a
+ * download. The declared type and the stored file's extension must both say
+ * so (whichever of them is known); a file with neither is not viewable.
+ */
+export const isViewerDisplayableOriginal = (
+  document: Pick<PublicDirectAssetDocument, "file_type" | "storage_path">,
+): boolean => {
+  const extensions = [
+    normalizedExtension(document.file_type),
+    storagePathExtension(document.storage_path),
+  ].filter(Boolean);
+  return (
+    extensions.length > 0 &&
+    extensions.every(
+      (extension) =>
+        isPdfExtension(extension) ||
+        isImageExtension(extension) ||
+        isVideoExtension(extension) ||
+        isAudioExtension(extension),
+    )
+  );
+};
+
+/**
+ * A link with downloads off may release the converted PDF and the originals
+ * the viewer shows itself, never another original: handing over an Office
+ * file, asked for directly or reached because the converted copy is missing,
+ * is a download (ruling R17).
+ */
+export const mayReleaseDirectAsset = (
+  asset: PublicDirectAsset,
+  options: { canDownload: boolean },
+): boolean =>
+  options.canDownload ||
+  asset.variant === "converted" ||
+  isViewerDisplayableOriginal(asset.document);

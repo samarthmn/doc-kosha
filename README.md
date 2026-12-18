@@ -14,7 +14,7 @@ DocKosha has one public source edition. DocKosha Cloud is the managed service
 operated by Sublime Innovation Technologies Limited. Both the application and
 its document-processing engine are open source. Inspect the code, contribute,
 or self-host at your own risk without official support. Its mandatory
-DocYantra `0.0.28` dependency is open source under AGPL-3.0-or-later at
+DocYantra `0.0.29` dependency is open source under AGPL-3.0-or-later at
 [github.com/samarthmn/doc-yantra](https://github.com/samarthmn/doc-yantra).
 
 Source: [DocKosha](https://github.com/samarthmn/doc-kosha) ·
@@ -28,9 +28,8 @@ Source: [DocKosha](https://github.com/samarthmn/doc-kosha) ·
 - Docker, for the local Supabase and MinIO services
 - Supabase CLI, for the local database and migrations
 
-DocYantra's packages install from GitHub Packages, which requires a GitHub
-personal access token (classic) with the `read:packages` scope in your
-user-level npm configuration. See [Self-hosting](./docs/self-hosting.md).
+DocYantra's packages install from npmjs.com like the other dependencies, with
+no token or registry login. See [Self-hosting](./docs/self-hosting.md).
 
 The local R2 simulator (`pnpm r2:up`) builds pinned MinIO server and client
 releases from upstream Go source because the community container images are no
@@ -65,7 +64,8 @@ Manifest and secret audits default to `--source=export`, the filtered current
 working tree. `--source=candidate` strictly rejects non-public paths without
 reading ignored credential buffers; `--source=committed` reads immutable HEAD
 tree/blob data. These checks use only Node's built-in modules (apart from the
-pinned Gitleaks executable), so the public CI job does not install packages.
+pinned Gitleaks executable), so the public source job in CI does not install
+packages.
 
 ## Application checks
 
@@ -79,7 +79,13 @@ pnpm build
 
 The full application checks require the DocYantra packages and the local
 services. For the full local browser suite, start the local services and run
-`pnpm e2e`. Database tests use `supabase test db --local`.
+`pnpm e2e`. Every pull request runs `pnpm lint`, `pnpm typecheck`,
+`pnpm test:unit`, `pnpm build` and `pnpm e2e` as the checks `Lint`,
+`Typecheck`, `Unit tests`, `Build` and `E2E` (see
+[Pull request checks](./testing-docs/TESTING.md#pull-request-checks)).
+Database tests use `supabase test db --local`. To run the app on an
+unreleased DocYantra build, use `pnpm engine:local` and `pnpm engine:release`
+(see [Testing](./testing-docs/TESTING.md#local-engine-builds)).
 
 ## Documentation and support
 
@@ -102,4 +108,4 @@ services. For the full local browser suite, start the local services and run
 
 Community support covers source review and contribution questions. Hosted
 DocKosha Cloud support follows the customer's service agreement. Self-hosting has no official support commitment. DocYantra is publicly
-available; its GitHub Packages distribution requires authentication.
+available, and its packages install from npmjs.com with no token.

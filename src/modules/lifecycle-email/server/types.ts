@@ -10,7 +10,9 @@ export type LifecycleEmailKey =
   | "payment-failed"
   | "subscription-cancelled"
   | "plan-downgraded"
-  | "workspace-invite-accepted";
+  | "workspace-invite-accepted"
+  | "view-alert"
+  | "feedback-received";
 
 export type LifecycleEmailJobStatus =
   "queued" | "processing" | "sent" | "skipped" | "failed";

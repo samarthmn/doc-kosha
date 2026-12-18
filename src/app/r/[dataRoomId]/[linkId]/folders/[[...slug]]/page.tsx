@@ -14,11 +14,16 @@ const DataRoomFoldersPage: React.FC<Props> = async ({ params }) => {
     linkId: string;
     slug?: string[];
   };
+  const language = await getPublicLinkLanguageForMetadata({
+    linkId: p.linkId,
+    dataRoomId: p.dataRoomId,
+  });
   return (
     <PublicDataRoomViewerClient
       dataRoomId={p.dataRoomId}
       linkId={p.linkId}
       slug={p.slug}
+      initialLanguage={language}
     />
   );
 };
