@@ -133,6 +133,16 @@ with add-on `staging`, app `main` with add-on `main`. Build an add-on against
 the app branch it will run with, and link it again after any change to
 `packages/extension-api`.
 
+### Add-on database objects
+
+An add-on applies its own migrations after Core's. Its security-definer
+functions start their comment with the marker `dockosha-addon:`. Core's
+privilege test (`supabase/tests/database/security_definer_execute_privileges.test.sql`)
+pins every security-definer function that Core defines and leaves marked
+functions out, so it passes on a Core-only and on a paired database without
+naming add-on objects. The add-on pins the grants of its own marked
+functions in its own tests.
+
 ### Paired builds
 
 `pnpm build`, `pnpm build:staging` and `pnpm build:production` first run
