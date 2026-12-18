@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { STORAGE_BUCKET_NAME } from "../../src/lib/constants";
 import {
@@ -15,6 +21,11 @@ import {
   insertNdaTemplate,
 } from "./helpers/db";
 import { getE2EEnv } from "./helpers/env";
+import {
+  insecureCookieFromSetCookie,
+  keepSecureCookiesOnHttp,
+  shouldKeepSecureCookiesOnHttp,
+} from "./helpers/httpCookies";
 import { getNewestMailpitMessageId, waitForOtpCode } from "./helpers/mailpit";
 import { provisionCoreWorkspace } from "./helpers/provision";
 import { uniqueEmail, uniqueName } from "./helpers/random";
@@ -43,6 +54,8 @@ const verifyEmail = async (args: {
   documentId: string;
   email: string;
   subject: string;
+  context: BrowserContext;
+  keepSecureCookies: boolean;
 }) => {
   const baselineMessageId = await getNewestMailpitMessageId({
     to: args.email,
@@ -68,6 +81,21 @@ const verifyEmail = async (args: {
     data: { action: "verify", ...body, code },
   });
   expect(verify.status()).toBe(200);
+  // WebKit drops the app's `Secure` cookies on the http test server (DK-56):
+  // the cookie this API call received is copied into the browser without it.
+  if (args.keepSecureCookies) {
+    for (const { name, value } of verify.headersArray()) {
+      if (name.toLowerCase() !== "set-cookie") continue;
+      const instruction = insecureCookieFromSetCookie(
+        value,
+        verify.url(),
+        Date.now(),
+      );
+      if (instruction.action === "set") {
+        await args.context.addCookies([instruction.cookie]);
+      }
+    }
+  }
 };
 
 const expectInside = async (inner: Locator, outer: Locator, label: string) => {
@@ -131,6 +159,8 @@ test.describe("Ground floor: the NDA signature choice on a 360 px phone @ground-
   for (const language of LANGUAGES) {
     test(`${language}: both choices fit, switch by keyboard and touch, and signing completes`, async ({
       browser,
+      browserName,
+      baseURL,
     }) => {
       const messages: PublicMessages = getPublicMessages(language);
       const nda = messages.nda;
@@ -161,6 +191,8 @@ test.describe("Ground floor: the NDA signature choice on a 360 px phone @ground-
         hasTouch: true,
         isMobile: true,
       });
+      const cookieOptions = { browserName, baseURL };
+      await keepSecureCookiesOnHttp(context, cookieOptions);
       try {
         const email = uniqueEmail(`nda-phone-${language}`);
         await verifyEmail({
@@ -169,6 +201,11 @@ test.describe("Ground floor: the NDA signature choice on a 360 px phone @ground-
           documentId: document.id,
           email,
           subject: messages.emails.linkOtpSubject,
+          context,
+          keepSecureCookies: shouldKeepSecureCookiesOnHttp(
+            browserName,
+            baseURL,
+          ),
         });
         const page = await context.newPage();
         await page.goto(`/d/${document.id}/${link.id}`);
@@ -241,6 +278,7 @@ test.describe("Ground floor: the NDA signature choice on a 360 px phone @ground-
           .toBe(1);
         await expect(drawCard).toBeHidden({ timeout: 30_000 });
       } finally {
+        await context.unrouteAll({ behavior: "ignoreErrors" });
         await context.close();
       }
     });
