@@ -16,6 +16,10 @@ import {
   type ClaimedJobRow,
 } from "@/server/jobs/db";
 import {
+  getJobExtensionBridge,
+  type JobDeadEvent,
+} from "@/server/jobs/extensionBridge";
+import {
   getRegisteredJobHandler,
   registeredJobHandlers,
 } from "@/server/jobs/registry";
@@ -43,25 +47,23 @@ const MAX_CLAIMS_PER_TICK = 50;
 
 const ERROR_CODE_PATTERN = /^[a-z0-9][a-z0-9_.]{0,63}$/;
 
+export type { JobDeadEvent };
+
 /**
- * The handler for a job type: a core handler, or (once the add-on seam is
- * wired) an add-on's. This is the one place job types are resolved.
+ * The handler for a job type: a core handler, else the add-on's through the
+ * installed extension bridge. Core types always win. This is the one place
+ * job types are resolved.
  */
 export const resolveHandler = (type: string): JobHandler | undefined => {
   registerCoreJobHandlers();
-  // Integration (task 1): `?? getExtensionJobHandler(type)` from
-  // `@/extensions/server`, adapted to `JobHandler` if its shape differs.
-  return getRegisteredJobHandler(type);
-};
-
-/** What the `job.dead` hook and the server log receive. No payload. */
-export type JobDeadEvent = {
-  jobId: string;
-  type: string;
-  workspaceId: string | null;
-  attempts: number;
-  errorCode: string;
-  safeReason: string;
+  const core = getRegisteredJobHandler(type);
+  if (core) return core;
+  try {
+    return getJobExtensionBridge()?.lookupHandler(type);
+  } catch (error) {
+    console.error("[jobs] add-on handler lookup failed", { type, error });
+    return undefined;
+  }
 };
 
 /**
@@ -90,7 +92,11 @@ export const onJobDead = async (
       console.error("[jobs] onDead failed", { jobId: job.id, error });
     }
   }
-  // Integration (task 1): `await runExtensionHook("job.dead", event);`
+  try {
+    await getJobExtensionBridge()?.onDead(event);
+  } catch (error) {
+    console.error("[jobs] job.dead hook failed", { jobId: job.id, error });
+  }
 };
 
 /** The claim lease: the longest core step plus a margin. */
