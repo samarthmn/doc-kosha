@@ -211,7 +211,11 @@ const runClaimedJob = async (
   // A running job whose lease expired is claimed again with one more
   // attempt; past max_attempts its worker kept stopping, so it is dead.
   if (row.attempts > row.max_attempts) {
-    await settleDead("lease_expired", null);
+    // Pass the payload when it still parses, so the handler's onDead can
+    // settle what the job was working on (a conversion must not stay
+    // "converting" forever).
+    const parsed = handler?.payloadSchema.safeParse(row.payload);
+    await settleDead("lease_expired", parsed?.success ? parsed.data : null);
     return;
   }
 

@@ -178,9 +178,21 @@ export const documentConvertJobHandler: JobHandler<
   async onDead({ payload, code }) {
     if (!payload) return;
     // Retries are over: record the final reason where the document screens
-    // read it. Only a document still waiting on this version is touched.
+    // read it. Only a document still waiting on this version is touched:
+    // `pending` and unclaimed, or `in_progress` under a claim whose worker
+    // stopped (older than the processing lease), guarded on that exact
+    // claim. A live claim is left to its worker, which settles it.
+    const state = await readDocumentState(payload);
+    if (!state || state.storagePath !== payload.storagePath) return;
+    const waiting =
+      state.conversionStatus === "pending" && state.claimId == null;
+    const stoppedClaim =
+      state.conversionStatus === "in_progress" &&
+      isProcessingClaimStale(state.updatedAt);
+    if (!waiting && !stoppedClaim) return;
+
     const supabase = createSupabaseServiceClient();
-    await supabase
+    const update = supabase
       .from("documents")
       .update({
         conversion_status: "failed",
@@ -191,8 +203,12 @@ export const documentConvertJobHandler: JobHandler<
       .eq("id", payload.documentId)
       .eq("workspace_id", payload.workspaceId)
       .eq("storage_path", payload.storagePath)
-      .eq("conversion_status", "pending")
-      .is("conversion_claim_id", null)
-      .throwOnError();
+      .eq("conversion_status", state.conversionStatus)
+      .eq("updated_at", state.updatedAt);
+    await (
+      state.claimId
+        ? update.eq("conversion_claim_id", state.claimId)
+        : update.is("conversion_claim_id", null)
+    ).throwOnError();
   },
 };
