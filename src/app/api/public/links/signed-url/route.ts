@@ -2,15 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { PUBLIC_DOWNLOAD_OPERATION_TIMEOUT_MS } from "@/lib/constants";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
-import {
-  signCookie,
-  verifyCookie,
-  verifyVerifiedEmailCookie,
-} from "@/server/cookieHelper";
+import { verifyVerifiedEmailCookie } from "@/server/cookieHelper";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
 import { fetchLinkAllowlistStatus } from "@/server/linkAllowlist";
@@ -35,6 +30,10 @@ import {
   engineFailureSchema,
   toPublicEngineErrorResponse,
 } from "@/server/engineErrors";
+import {
+  isLinkAccessCookieValid,
+  signLinkAccessCookie,
+} from "@/server/linkAccessCookie";
 
 // resolvePublicDirectAsset can synchronously force-repair a missing converted
 // asset (a full conversion, up to DOCUMENT_CONVERSION_TIMEOUT_MS); the default
@@ -76,7 +75,7 @@ export async function POST(req: NextRequest) {
     const { data: link } = await supabase
       .from("links")
       .select(
-        "id, document_id, workspace_id, email_verification, nda_gate, can_download, apply_watermark, open_once, revoked_at, expires_at",
+        "id, document_id, workspace_id, email_verification, nda_gate, can_download, apply_watermark, open_once, revoked_at, expires_at, password_hash",
       )
       .eq("id", linkId)
       .eq(resourceColumn, resourceId)
@@ -121,14 +120,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const accessPayload =
-      accessCookieValue && verifyCookie<AccessCookiePayload>(accessCookieValue);
     if (
-      !accessPayload ||
-      accessPayload.resourceId !== resourceId ||
-      accessPayload.resourceType !== resourceType ||
-      accessPayload.linkId !== linkId ||
-      (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
+      !isLinkAccessCookieValid(accessCookieValue, {
+        resourceType,
+        resourceId,
+        linkId,
+        passwordHash: link.password_hash,
+      })
     ) {
       return NextResponse.json({ error: "Access expired" }, { status: 401 });
     }
@@ -382,11 +380,11 @@ export async function POST(req: NextRequest) {
     void trackWorkspaceBandwidth(targetWorkspaceId, directDeliveryBytes, 0, {
       r2ClassBOps: 1,
     });
-    const refreshedAccessValue = signCookie({
+    const refreshedAccessValue = signLinkAccessCookie({
       resourceType,
       resourceId,
       linkId,
-      exp: Date.now() + 60 * 60 * 1000,
+      passwordHash: link.password_hash,
     });
     response.cookies.set(accessCookieName, refreshedAccessValue, {
       httpOnly: true,

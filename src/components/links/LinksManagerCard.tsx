@@ -99,6 +99,7 @@ import { canUseCustomDomain } from "@/modules/custom-domains/entitlements";
 import { prepareAlcRulesApply } from "@/modules/public-links";
 import { mapWorkspaceSubscriptionRow } from "@/modules/billing/subscriptionMapper";
 import { retryDocumentConversion } from "@/components/documents/conversionClient";
+import { isCompletedConversionEligibleExtension } from "@/lib/fileTypes";
 import type { InternalViewerDoc } from "@/components/documents/internal/InternalDocumentViewerContext";
 import {
   readPrefetchCache,
@@ -1266,7 +1267,68 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
     [activePresetId, canManageLinks, loadLinkPresets, supabase, workspaceId],
   );
 
-  const openCreatePanel = useCallback(async () => {
+  // Runs beside the editor, never in front of it: a processing request can
+  // take a long time (a busy queue, a cold route on the dev server), and the
+  // link does not depend on it. The page read the document's status once,
+  // when it opened, so a file opened while it was still processing still
+  // says "pending" after it finished. Read the status again before asking for
+  // processing, and skip files that have no preview to make (images, PDFs,
+  // audio and video).
+  const retryUnfinishedProcessing = useCallback(
+    async (doc: InternalViewerDoc) => {
+      if (!isCompletedConversionEligibleExtension(doc.file_type)) return;
+      if (!doc.conversion_status || doc.conversion_status === "completed") {
+        return;
+      }
+      try {
+        const { data: current } = await supabase
+          .from("documents")
+          .select("conversion_status, converted_storage_path")
+          .eq("id", doc.id)
+          .maybeSingle();
+        if (current?.conversion_status === "completed") {
+          setDocState((prev) =>
+            prev && prev.id === doc.id
+              ? {
+                  ...prev,
+                  conversion_status: current.conversion_status,
+                  converted_storage_path:
+                    current.converted_storage_path ??
+                    prev.converted_storage_path,
+                }
+              : prev,
+          );
+          return;
+        }
+
+        showWarning("File is not fully processed yet. Retrying processing...");
+        const updated = await retryDocumentConversion({
+          supabase,
+          documentId: doc.id,
+          workspaceId,
+        });
+        if (updated) {
+          setDocState((prev) =>
+            prev && prev.id === doc.id
+              ? {
+                  ...prev,
+                  converted_storage_path:
+                    updated.converted_storage_path ??
+                    prev.converted_storage_path,
+                  conversion_status:
+                    updated.conversion_status ?? prev.conversion_status,
+                }
+              : prev,
+          );
+        }
+      } catch {
+        // ignore retry errors; user can still continue
+      }
+    },
+    [supabase, workspaceId],
+  );
+
+  const openCreatePanel = useCallback(() => {
     if (!canManageLinks) {
       showWarning(
         "Viewer access: you can copy links but can’t create new ones.",
@@ -1275,33 +1337,7 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
     }
 
     if (resourceType === "document" && docState) {
-      const status = docState.conversion_status;
-      if (status && status !== "completed") {
-        showWarning("File is not fully processed yet. Retrying processing...");
-        try {
-          const updated = await retryDocumentConversion({
-            supabase,
-            documentId: docState.id,
-            workspaceId,
-          });
-          if (updated) {
-            setDocState((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    converted_storage_path:
-                      updated.converted_storage_path ??
-                      prev.converted_storage_path,
-                    conversion_status:
-                      updated.conversion_status ?? prev.conversion_status,
-                  }
-                : prev,
-            );
-          }
-        } catch {
-          // ignore retry errors; user can still continue
-        }
-      }
+      void retryUnfinishedProcessing(docState);
     }
 
     setEditing(null);
@@ -1324,10 +1360,19 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
     docState,
     handleAlcRulesChange,
     resourceType,
+    retryUnfinishedProcessing,
     sanitizeLinkSettings,
-    supabase,
-    workspaceId,
   ]);
+
+  // New Link and Create first link. On the create route itself, pushing the
+  // same address does nothing, so open the editor directly instead.
+  const startNewLink = useCallback(() => {
+    if (isCreateRoute) {
+      openCreatePanel();
+      return;
+    }
+    router.push(createPath);
+  }, [createPath, isCreateRoute, openCreatePanel, router]);
 
   const closeEditor = useCallback(() => {
     setShowPanel(false);
@@ -1357,7 +1402,7 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
     }
     if (createInitRef.current) return;
     createInitRef.current = true;
-    void openCreatePanel();
+    openCreatePanel();
   }, [
     basePath,
     canManageLinks,
@@ -1943,7 +1988,7 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
             {canManageLinks ? (
               <Button
                 size="sm"
-                onClick={() => router.push(createPath)}
+                onClick={startNewLink}
                 data-guide={dataGuideNewButton ?? "links-new-link-button"}
               >
                 <Plus className="mr-2 h-4 w-4" aria-hidden />
@@ -1971,7 +2016,7 @@ const LinksManagerCard: React.FC<LinksManagerCardProps> = ({
                 description={`Create your first share link to start sending ${resourceName}.`}
                 actions={
                   canManageLinks ? (
-                    <Button size="sm" onClick={() => router.push(createPath)}>
+                    <Button size="sm" onClick={startNewLink}>
                       <Plus className="mr-2 h-4 w-4" aria-hidden />
                       Create first link
                     </Button>

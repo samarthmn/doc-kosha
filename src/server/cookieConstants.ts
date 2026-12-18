@@ -10,6 +10,8 @@ export interface AccessCookiePayload extends CookiePayload {
   resourceType: PublicResourceType;
   resourceId: string;
   linkId: string;
+  /** See `linkPasswordStamp`; absent on cookies issued before it existed. */
+  passwordStamp?: string | null;
 }
 
 const normalizeId = (value: string): string => value.trim().toLowerCase();

@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import { signCookie, verifyVerifiedEmailCookie } from "@/server/cookieHelper";
 import {
-  signCookie,
-  verifyCookie,
-  verifyVerifiedEmailCookie,
-} from "@/server/cookieHelper";
+  isLinkAccessCookieValid,
+  LINK_ACCESS_COOKIE_TTL_SECONDS,
+  signLinkAccessCookie,
+} from "@/server/linkAccessCookie";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { BRANDING_ASSETS_BUCKET_NAME } from "@/lib/constants";
@@ -18,7 +19,6 @@ import {
   getAccessCookieKey,
   getEmailCookieKey,
   getVersionCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
 import {
@@ -496,21 +496,15 @@ const hasValidAccessCookie = (
   resourceType: PublicResourceType,
   resourceId: string,
   linkId: string,
+  passwordHash: string | null,
 ): boolean => {
   const cookieName = getAccessCookieKey(resourceType, resourceId, linkId);
-  const cookieValue = req.cookies.get(cookieName)?.value;
-  if (!cookieValue) {
-    return false;
-  }
-  const payload = verifyCookie<AccessCookiePayload>(cookieValue);
-  if (!payload) {
-    return false;
-  }
-  return (
-    payload.resourceId === resourceId &&
-    payload.resourceType === resourceType &&
-    payload.linkId === linkId
-  );
+  return isLinkAccessCookieValid(req.cookies.get(cookieName)?.value, {
+    resourceType,
+    resourceId,
+    linkId,
+    passwordHash,
+  });
 };
 
 const setAccessCookie = (
@@ -518,19 +512,20 @@ const setAccessCookie = (
   resourceType: PublicResourceType,
   resourceId: string,
   linkId: string,
+  passwordHash: string | null,
 ) => {
   const cookieName = getAccessCookieKey(resourceType, resourceId, linkId);
-  const cookieValue = signCookie({
+  const cookieValue = signLinkAccessCookie({
     resourceType,
     resourceId,
     linkId,
-    exp: Date.now() + 60 * 60 * 1000,
+    passwordHash,
   });
   response.cookies.set(cookieName, cookieValue, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
-    maxAge: 60 * 60,
+    maxAge: LINK_ACCESS_COOKIE_TTL_SECONDS,
     path: "/",
   });
 };
@@ -786,6 +781,7 @@ const resolveDocument = async ({
     "document",
     documentId,
     linkId,
+    link.password_hash,
   );
 
   let passwordMatches = documentAccessValid;
@@ -929,7 +925,13 @@ const resolveDocument = async ({
         public_language: publicLanguage,
       });
 
-      setAccessCookie(manualResponse, resourceType, documentId, linkId);
+      setAccessCookie(
+        manualResponse,
+        resourceType,
+        documentId,
+        linkId,
+        link.password_hash,
+      );
       if (doc.storage_path) {
         setVersionCookie(
           manualResponse,
@@ -1099,7 +1101,13 @@ const resolveDocument = async ({
     public_language: publicLanguage,
   });
 
-  setAccessCookie(response, resourceType, documentId, linkId);
+  setAccessCookie(
+    response,
+    resourceType,
+    documentId,
+    linkId,
+    link.password_hash,
+  );
   if (row.storage_path) {
     setVersionCookie(
       response,
@@ -1224,6 +1232,7 @@ const resolveDataRoom = async ({
     "data_room",
     resolvedDataRoomId,
     linkId,
+    link.password_hash,
   );
 
   if (link.password_hash && !dataRoomAccessValid) {
@@ -1529,7 +1538,13 @@ const resolveDataRoom = async ({
     public_language: publicLanguage,
   });
 
-  setAccessCookie(response, resourceType, resolvedDataRoomId, linkId);
+  setAccessCookie(
+    response,
+    resourceType,
+    resolvedDataRoomId,
+    linkId,
+    link.password_hash,
+  );
   if (!(await consumeOpenOnceLink(supabase, link))) {
     return openOnceAlreadyConsumedResponse(publicLanguage);
   }
@@ -1589,12 +1604,14 @@ const resolveDataRoomDocument = async ({
     "document",
     documentId,
     linkId,
+    link.password_hash,
   );
   const dataRoomAccessValid = hasValidAccessCookie(
     req,
     "data_room",
     dataRoomId,
     linkId,
+    link.password_hash,
   );
   const hasAccessCookie = documentAccessValid || dataRoomAccessValid;
 
@@ -1650,7 +1667,13 @@ const resolveDataRoomDocument = async ({
   const hasConsumedOpenOnceAccess = Boolean(
     link.open_once &&
     link.revoked_at &&
-    hasValidAccessCookie(req, "data_room", dataRoomId, linkId),
+    hasValidAccessCookie(
+      req,
+      "data_room",
+      dataRoomId,
+      linkId,
+      link.password_hash,
+    ),
   );
   if (link.revoked_at && !hasConsumedOpenOnceAccess) {
     return NextResponse.json(
@@ -1963,8 +1986,14 @@ const resolveDataRoomDocument = async ({
     public_language: publicLanguage,
   });
 
-  setAccessCookie(response, "document", documentId, linkId);
-  setAccessCookie(response, "data_room", dataRoomId, linkId);
+  setAccessCookie(response, "document", documentId, linkId, link.password_hash);
+  setAccessCookie(
+    response,
+    "data_room",
+    dataRoomId,
+    linkId,
+    link.password_hash,
+  );
   if (document.storage_path) {
     setVersionCookie(
       response,
