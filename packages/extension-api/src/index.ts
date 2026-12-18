@@ -138,20 +138,37 @@ export type ClientExtensionScreen = {
 // ---------------------------------------------------------------------------
 // 3. Slots: controls inside existing screens
 
+/**
+ * The audit screen's scope. A document inside a data room is shown with the
+ * room as well (`dataRoomId`): entries must match both, as on the screen.
+ * Maps to `p_document_id` / `p_data_room_id` of `list_audit_events`.
+ */
 export type AuditLogScope =
-  | { kind: "document"; documentId: string }
+  | { kind: "document"; documentId: string; dataRoomId?: string | null }
   | { kind: "data_room"; dataRoomId: string };
+
+/**
+ * One actor of the actor filter, exactly as `list_audit_actors` returns it.
+ * Maps to `p_actor_type`, `p_actor_user_id`, `p_actor_ref` and
+ * `p_actor_email` (`email` counts for viewers only).
+ */
+export type AuditLogActorFilter = {
+  type: "member" | "viewer" | "key" | "agent" | "system" | "unknown";
+  userId: string | null;
+  ref: string | null;
+  email: string | null;
+};
 
 /** The audit screen's filters, as the screen currently applies them. */
 export type AuditLogFilters = {
-  /** ISO timestamp, inclusive. */
+  /** ISO timestamp, inclusive (`p_from`). */
   from: string | null;
-  /** ISO timestamp, exclusive. */
+  /** ISO timestamp, exclusive (`p_to`). */
   to: string | null;
-  /** Action key, for example `document.uploaded`. */
-  action: string | null;
-  /** The screen's actor filter value. */
-  actor: string | null;
+  /** Action keys, for example `document.uploaded` (`p_actions`); empty means every action. */
+  actions: readonly string[];
+  /** The actor filter, or null for every actor. */
+  actor: AuditLogActorFilter | null;
 };
 
 export type AuditLogActionsSlotContext = {
