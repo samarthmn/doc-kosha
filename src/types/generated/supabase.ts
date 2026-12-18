@@ -4556,6 +4556,7 @@ export type Database = {
       }
       room_zip_jobs: {
         Row: {
+          access_fingerprint: string | null
           archive_name: string | null
           created_at: string
           data_room_id: string
@@ -4577,11 +4578,13 @@ export type Database = {
           total_files: number | null
           updated_at: string
           viewer_email: string | null
+          viewer_email_key: string | null
           viewer_key: string | null
           workspace_id: string
           writer_state: Json | null
         }
         Insert: {
+          access_fingerprint?: string | null
           archive_name?: string | null
           created_at?: string
           data_room_id: string
@@ -4603,11 +4606,13 @@ export type Database = {
           total_files?: number | null
           updated_at?: string
           viewer_email?: string | null
+          viewer_email_key?: string | null
           viewer_key?: string | null
           workspace_id: string
           writer_state?: Json | null
         }
         Update: {
+          access_fingerprint?: string | null
           archive_name?: string | null
           created_at?: string
           data_room_id?: string
@@ -4629,6 +4634,7 @@ export type Database = {
           total_files?: number | null
           updated_at?: string
           viewer_email?: string | null
+          viewer_email_key?: string | null
           viewer_key?: string | null
           workspace_id?: string
           writer_state?: Json | null
