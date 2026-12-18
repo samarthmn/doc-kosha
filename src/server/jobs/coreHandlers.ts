@@ -1,14 +1,17 @@
 import { documentConvertJobHandler } from "@/server/jobs/documentConvert";
 import { registerJobHandler } from "@/server/jobs/registry";
+import {
+  roomZipCleanupJobHandler,
+  roomZipJobHandler,
+} from "@/server/jobs/roomZip";
 
 let registered = false;
 
-/**
- * Registers every core job handler once. Add a core job type here
- * (`room.zip` and `room.zip.cleanup` arrive with the background room ZIP).
- */
+/** Registers every core job handler once. Add a core job type here. */
 export const registerCoreJobHandlers = (): void => {
   if (registered) return;
   registered = true;
   registerJobHandler(documentConvertJobHandler);
+  registerJobHandler(roomZipJobHandler);
+  registerJobHandler(roomZipCleanupJobHandler);
 };
