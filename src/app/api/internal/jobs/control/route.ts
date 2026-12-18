@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { installJobExtensionBridge } from "@/extensions/jobBridge";
 import { BACKGROUND_JOB_STEP_TIME_BUDGET_MS } from "@/lib/constants";
 import { getDeploymentEnv } from "@/lib/deployment";
 import {
@@ -115,6 +116,7 @@ export async function POST(req: Request) {
     // A waiting job becomes due now; a running job whose lease expired is
     // due already. Either way the tick below claims only this job.
     if (body.jobId) await makeJobDueNow(body.jobId);
+    installJobExtensionBridge();
     const result = await processDueJobs({
       budgetMs: body.budgetMs ?? BACKGROUND_JOB_STEP_TIME_BUDGET_MS,
       jobId: body.jobId,

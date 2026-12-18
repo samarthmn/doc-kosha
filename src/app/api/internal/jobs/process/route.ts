@@ -1,5 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { installJobExtensionBridge } from "@/extensions/jobBridge";
 import { BACKGROUND_JOB_STEP_TIME_BUDGET_MS } from "@/lib/constants";
 import { backgroundJobsEnabled } from "@/lib/featureSwitches";
 import { isLifecycleProcessorAuthorizationHeader } from "@/modules/lifecycle-email/server";
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest) {
   }
 
   const budgetMs = parsed.data.budgetMs ?? BACKGROUND_JOB_STEP_TIME_BUDGET_MS;
+  installJobExtensionBridge();
 
   if (parsed.data.wait) {
     try {
