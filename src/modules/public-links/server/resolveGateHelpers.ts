@@ -136,6 +136,12 @@ const fetchWorkspaceName = async (
   return data?.name || "";
 };
 
+/**
+ * The NDA gate answer. `coveredName` (the document's title or the room's
+ * name, as the signed PDF will print it) goes out as `covered_name` only
+ * when the caller passes one: the shared path does so once the email is
+ * verified and every other check passes; the legacy path never does.
+ */
 export const buildNdaGateResponse = async (
   supabase: ServiceClient,
   link: Pick<Tables<"links">, "workspace_id" | "nda_template_snapshot_html">,
@@ -143,6 +149,7 @@ export const buildNdaGateResponse = async (
   code: "NDA_SIGN_REQUIRED" | "NDA_PDF_PENDING" = "NDA_SIGN_REQUIRED",
   publicLanguage?: PublicLanguage,
   verifiedEmail?: string | null,
+  coveredName?: string | null,
 ): Promise<NextResponse> => {
   const workspaceName = await fetchWorkspaceName(supabase, link.workspace_id);
   return NextResponse.json(
@@ -154,6 +161,7 @@ export const buildNdaGateResponse = async (
       verified_email: verifiedEmail ?? null,
       nda_template_snapshot_html: link.nda_template_snapshot_html ?? null,
       public_language: publicLanguage,
+      ...(coveredName ? { covered_name: coveredName } : {}),
     },
     { status: 403 },
   );

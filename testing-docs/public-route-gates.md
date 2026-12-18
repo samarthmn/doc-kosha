@@ -169,8 +169,11 @@ path differs only here:
   the 404 body.
 - `resolve`: when the NDA step refuses, the shared decision also reports
   whether every other required check passed (`nda.otherChecksPass` on the
-  denial). Task 18 uses it to decide whether the NDA screen may name the
-  covered document or room. The response body is the same on both paths.
+  denial). When the email is verified and every other check passes
+  (`nda.coveredNameAllowed`), the 403 body also carries `covered_name`: the
+  document's title, or the room's name when the request names a room (the
+  name the signed PDF prints). The legacy path never sends `covered_name`;
+  otherwise the body is the same on both paths (task 18).
 
 ## Comment routes (variant (a))
 

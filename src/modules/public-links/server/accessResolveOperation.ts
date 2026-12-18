@@ -231,11 +231,49 @@ const bandwidthGate: Gate<ResolveCtx> = {
   },
 };
 
+/** A name worth showing, or null so the browser keeps its placeholder. */
+const nonEmptyName = (value: string | null | undefined): string | null =>
+  typeof value === "string" && value.trim() ? value : null;
+
+/**
+ * The name the signed PDF will print as the covered document: the room's
+ * name when the request names a room (a document opened inside a room link
+ * signs the room's NDA), otherwise the document's title. It reads the same
+ * rows the sign step reads, scoped to the link's workspace.
+ */
+const loadCoveredName = async (ctx: ResolveCtx): Promise<string | null> => {
+  const link = linkOf(ctx);
+  if (ctx.dataRoomId) {
+    const status = await loadRoomStatus(
+      ctx.supabase,
+      ctx.dataRoomId,
+      link.workspace_id,
+    );
+    return status.ok ? nonEmptyName(status.room.name) : null;
+  }
+  if (!ctx.documentId) return null;
+  const { data, error } = await ctx.supabase
+    .from("documents")
+    .select("title, workspace_id")
+    .eq("id", ctx.documentId)
+    .maybeSingle();
+  if (error) {
+    console.error("[public-link-access] Covered name lookup failed", {
+      linkId: ctx.linkId,
+      error,
+    });
+    return null;
+  }
+  if (!data || data.workspace_id !== link.workspace_id) return null;
+  return nonEmptyName(data.title);
+};
+
 /**
  * The NDA step. When it answers, it also reports whether every other check
- * this link requires passes for this request (`otherChecksPass`), so the
- * gate answer may name the covered document or room (task 18). The answer
- * body itself is today's.
+ * this link requires passes for this request (`otherChecksPass`). Only when
+ * the email is verified and those checks pass does the answer name the
+ * covered document or room (`covered_name`, task 18); otherwise the body is
+ * today's.
  */
 const ndaGate = (
   emailOf: (ctx: ResolveCtx) => string | null,
@@ -252,6 +290,10 @@ const ndaGate = (
     ): Promise<PublicLinkAccessDenied> => {
       const emailVerified = Boolean(email);
       const othersPass = emailVerified ? await otherChecksPass(ctx) : false;
+      const coveredNameAllowed = emailVerified && othersPass;
+      const coveredName = coveredNameAllowed
+        ? await loadCoveredName(ctx)
+        : null;
       const response = await buildNdaGateResponse(
         ctx.supabase,
         link,
@@ -259,6 +301,7 @@ const ndaGate = (
         code,
         ctx.publicLanguage,
         email,
+        coveredName,
       );
       return {
         ...denyResponse(response, { code, error: message }),
@@ -266,7 +309,7 @@ const ndaGate = (
           code,
           emailVerified,
           otherChecksPass: othersPass,
-          coveredNameAllowed: emailVerified && othersPass,
+          coveredNameAllowed,
         },
       };
     };
