@@ -15,3 +15,4 @@
 /src/types/generated
 /src/app/**/policy.html
 pnpm-lock.yaml
+/.premium

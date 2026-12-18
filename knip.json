@@ -4,7 +4,12 @@
     "src/modules/advanced-analytics/index.ts",
     "src/modules/custom-domains/index.ts",
     "src/modules/user-groups/index.ts",
-    "tests/e2e/helpers/run-document-processing-job.ts"
+    "tests/e2e/helpers/run-document-processing-job.ts",
+    "src/extensions/server.ts",
+    "src/extensions/client.tsx",
+    "src/extensions/none/*.ts",
+    "tests/fixtures/sample-addon/src/*.{ts,tsx}",
+    "tests/fixtures/sample-addon/prebuilt/*.js"
   ],
   "project": [
     "src/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",

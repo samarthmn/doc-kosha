@@ -9,6 +9,7 @@ const eslintConfig = tseslint.config(
     ignores: [
       "node_modules/**",
       ".next/**",
+      ".premium/**",
       "out/**",
       "build/**",
       "test-results/**",
