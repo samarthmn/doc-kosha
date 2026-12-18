@@ -7,6 +7,9 @@ export type CommentAnchor = {
   quote?: string;
 };
 
+/** Shared: everyone on the link. Private: only you and the team. */
+export type CommentThreadVisibility = "shared" | "private";
+
 export type CommentThreadSummary = {
   id: string;
   page_number: number;
@@ -15,6 +18,7 @@ export type CommentThreadSummary = {
   resolved_at: string | null;
   created_at: string;
   updated_at: string;
+  visibility?: CommentThreadVisibility;
   message_count: number;
   last_message_preview: string | null;
 };
@@ -38,6 +42,7 @@ export type CommentThreadDetail = {
     resolved_at: string | null;
     created_at: string;
     updated_at: string;
+    visibility?: CommentThreadVisibility;
   };
   messages: CommentMessage[];
 };
@@ -73,7 +78,11 @@ export const usePublicComments = () => {
     async (args: {
       linkId: string;
       documentId: string;
-    }): Promise<{ threads: CommentThreadSummary[] }> => {
+    }): Promise<{
+      threads: CommentThreadSummary[];
+      /** The link's option now: new threads take this mode. */
+      visibility: CommentThreadVisibility;
+    }> => {
       const res = await fetch(
         withQuery("/api/public/comments/threads", {
           linkId: args.linkId,
@@ -90,9 +99,11 @@ export const usePublicComments = () => {
 
       const payload = (await res.json()) as {
         threads?: CommentThreadSummary[];
+        visibility?: unknown;
       };
       return {
         threads: Array.isArray(payload.threads) ? payload.threads : [],
+        visibility: payload.visibility === "private" ? "private" : "shared",
       };
     },
     [],
