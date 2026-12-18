@@ -55,6 +55,84 @@ It provides the validated PDF and Office conversion, merge, watermark, page
 count, and redaction operations. Work outside its documented envelope returns a
 typed failure and never falls back to a lower-fidelity converter.
 
+## Optional add-on
+
+DocKosha builds and runs on its own. Paid features live in a separate,
+optional add-on, and the public app reaches it only through one seam: the
+types in `packages/extension-api` (`@dockosha/extension-api`) and the
+registry in `src/extensions/`.
+
+The app imports two entry points, `@dockosha/premium/server` and
+`@dockosha/premium/client`. Each exports one `manifest`.
+
+- **No add-on.** Both names resolve to an empty stub in
+  `src/extensions/none/` whose `manifest` is `null`. Every extension point is
+  empty: no routes, no screens, nothing in a slot. A public checkout has no
+  unresolved import and shows no button that leads nowhere.
+- **Add-on linked.** Both names resolve to the add-on's built files in
+  `.premium/` at the repository root. The folder is gitignored, holds built
+  JavaScript only, and is never part of the public source: the manifest and
+  export checks reject `.premium/` and any `doc-kosha-premium` path.
+
+`next.config.ts` picks the target once, at start, for webpack (`pnpm build`)
+and Turbopack (`pnpm dev`): `.premium/` when it holds `dockosha-addon.json`,
+`server.js` and `client.js`, otherwise the stub. `tsconfig.json` maps the
+same names to `.premium/` first and the stub second.
+
+The registry checks the manifest before using any of it. When `apiVersion`
+differs from `EXTENSION_API_VERSION`, or anything else is malformed, it logs
+the reason once and the app behaves as if no add-on were linked.
+
+### The seven extension points
+
+| Point        | Where in the app                                                                       | Without an add-on |
+| ------------ | -------------------------------------------------------------------------------------- | ----------------- |
+| Routes       | `src/app/api/x/[...path]/route.ts` serves `/api/x/<path>`                              | 404               |
+| Screens      | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members | not found         |
+| Slots        | `<ExtensionSlot id="audit-log.actions" />` inside existing screens                     | renders nothing   |
+| Server hooks | `runExtensionHook("dataRoom.created" \| "document.uploadFinished" \| "job.dead", …)`   | does nothing      |
+| Job handlers | `getExtensionJobHandler(type)`; the app's own job types come first                     | none              |
+| Emails       | `getExtensionEmail(id)`, or the host's `sendEmail`                                     | none              |
+| Viewer text  | `viewerMessages` in English, French, Spanish and German                                | empty             |
+
+`src/extensions/server.ts` holds the server side and
+`src/extensions/client.tsx` the browser side. A hook that throws or takes
+longer than five seconds is logged and Core carries on; a route that throws
+answers 500; a slot or screen that fails to render is replaced by nothing or by
+an error message. Add-on routes and screens get a host object from the app
+(signed-in user, database clients, paid-feature check, email), so an add-on
+never imports app code. The host's paid-feature check fails closed.
+
+Workspace names that would produce the share-link prefix `x` get another
+prefix, because `/x/` belongs to add-on screens.
+
+### Linking and unlinking
+
+Like `engine:local`, these commands never change `package.json` or
+`pnpm-lock.yaml`:
+
+```bash
+pnpm premium:link                    # build ../doc-kosha-premium and copy its dist/ into .premium/
+pnpm premium:link --path <dir>       # another checkout, or a folder of built files
+pnpm premium:link --no-build         # copy the checkout's existing dist/ without building
+pnpm premium:status                  # "standalone", or the linked id, revision and API version
+pnpm premium:unlink                  # delete .premium/; the app is standalone again
+```
+
+Restart `pnpm dev`, or rebuild, after linking or unlinking. `premium:link`
+refuses a build made for another API version and leaves the current state
+as it was. After `premium:unlink`, `git status` is clean.
+`tests/fixtures/sample-addon/` is a public example add-on that uses all seven
+points; link it with
+`pnpm premium:link --path tests/fixtures/sample-addon/prebuilt`.
+
+### Pairing rule
+
+An app branch pairs with the add-on branch of the same name: app `staging`
+with add-on `staging`, app `main` with add-on `main`. Build an add-on against
+the app branch it will run with, and link it again after any change to
+`packages/extension-api`.
+
 ## Public-link request path
 
 1. A route loads the public resource and renders the viewer shell.
