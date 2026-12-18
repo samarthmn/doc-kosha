@@ -675,6 +675,18 @@ test.describe("Ground floor: the same public-link rules on every route @ground-f
     // The resolve itself still refuses both links.
     expect(results["revoked resolve"]).toMatch(/^(403|410)/);
     expect(results["expired resolve"]).toMatch(/^(403|410)/);
+    // B7: signing is refused too, nothing is stored, and an expired link
+    // that is extended asks for a new signature. (The code request is the
+    // owner's open question 2 and stays a recorded fact.)
+    expect(results["revoked nda/sign"]).toBe("410 REVOKED");
+    expect(results["expired nda/sign"]).toBe("410 EXPIRED");
+    expect(results["revoked signature rows"]).toBe("0");
+    expect(results["expired signature rows"]).toBe("0");
+    expect(results["extended nda/status hasSigned"]).toBe("false");
+    expect(results["extended resolve"]).toBe("403 NDA_SIGN_REQUIRED");
+    // No access cookie was ever given, so the file answers 401 (no access)
+    // or 403; either way the bytes stay closed.
+    expect(results["extended file"]).toMatch(/^40[13]/);
   });
 
   test("comments on an NDA link: all six operations need the signature, and the email where required (decision 5)", async ({

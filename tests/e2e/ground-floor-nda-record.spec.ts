@@ -245,9 +245,19 @@ test.describe("Ground floor: the NDA preview matches the signed record @ground-f
           );
           const preview = flat(await page.locator("body").innerText());
 
-          // The preview: the verified viewer sees the covered name, and the
-          // dates read as the UTC notice in the link's language.
-          expect(preview, "covered name in the preview").toContain(coveredName);
+          // The preview: on the shared path the verified viewer sees the
+          // covered name; the legacy path never sends it, so the preview
+          // keeps the placeholder there. The dates read as the UTC notice in
+          // the link's language on both.
+          if (process.env.PUBLIC_LINK_ACCESS_DECISION === "legacy") {
+            expect(preview, "no covered name on the legacy path").not.toContain(
+              coveredName,
+            );
+          } else {
+            expect(preview, "covered name in the preview").toContain(
+              coveredName,
+            );
+          }
           expect(preview).toContain(flat(messages.nda.signingTimeNotice));
           if (language !== "en") {
             expect(preview, "no English fallback in the preview").not.toContain(
