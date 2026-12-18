@@ -29,6 +29,7 @@ import {
   engineFailureSchema,
   toPublicEngineErrorResponse,
 } from "@/server/engineErrors";
+import { directZipTooLargeResponse } from "@/modules/room-zip/server/directZip";
 
 export const maxDuration = 300;
 
@@ -169,11 +170,8 @@ export async function POST(req: NextRequest) {
     });
 
     if (entries.length > DATA_ROOM_ZIP_MAX_DOCUMENTS) {
-      return NextResponse.json(
-        {
-          error: `Too many documents to zip (max ${DATA_ROOM_ZIP_MAX_DOCUMENTS})`,
-        },
-        { status: 413 },
+      return directZipTooLargeResponse(
+        `Too many documents to zip (max ${DATA_ROOM_ZIP_MAX_DOCUMENTS})`,
       );
     }
 
@@ -235,11 +233,8 @@ export async function POST(req: NextRequest) {
 
       totalBytes += result.size;
       if (totalBytes > DATA_ROOM_ZIP_MAX_INPUT_BYTES) {
-        return NextResponse.json(
-          {
-            error: `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
-          },
-          { status: 413 },
+        return directZipTooLargeResponse(
+          `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
         );
       }
 
@@ -284,11 +279,8 @@ export async function POST(req: NextRequest) {
         totalBytes + missingNoteBytes.byteLength >
         DATA_ROOM_ZIP_MAX_INPUT_BYTES
       ) {
-        return NextResponse.json(
-          {
-            error: `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
-          },
-          { status: 413 },
+        return directZipTooLargeResponse(
+          `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
         );
       }
       totalBytes += missingNoteBytes.byteLength;

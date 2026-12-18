@@ -63,6 +63,7 @@ import {
   type EngineFailureResult,
 } from "@/server/engineErrors";
 import { signLinkAccessCookie } from "@/server/linkAccessCookie";
+import { directZipTooLargeResponse } from "@/modules/room-zip/server/directZip";
 import type {
   PublicLinkViewer,
   RouteGate,
@@ -444,11 +445,9 @@ export const handleZipDownload = async (
       );
     }
     if (entries.length > DATA_ROOM_ZIP_MAX_DOCUMENTS) {
-      return NextResponse.json(
-        {
-          error: `Too many documents to zip (max ${DATA_ROOM_ZIP_MAX_DOCUMENTS})`,
-        },
-        { status: 413 },
+      return directZipTooLargeResponse(
+        `Too many documents to zip (max ${DATA_ROOM_ZIP_MAX_DOCUMENTS})`,
+        link,
       );
     }
 
@@ -725,21 +724,16 @@ export const handleZipDownload = async (
 
         totalBytes += watermarked.value.byteLength;
         if (totalBytes > DATA_ROOM_ZIP_MAX_INPUT_BYTES) {
-          return NextResponse.json(
-            {
-              error: `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
-            },
-            { status: 413 },
+          return directZipTooLargeResponse(
+            `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
+            link,
           );
         }
         stagedTransformBytes += watermarked.value.byteLength;
         if (stagedTransformBytes > DATA_ROOM_ZIP_MAX_STAGED_TRANSFORM_BYTES) {
-          return NextResponse.json(
-            {
-              error:
-                "Secure ZIP transforms are too large to prepare safely (max 450 MiB)",
-            },
-            { status: 413 },
+          return directZipTooLargeResponse(
+            "Secure ZIP transforms are too large to prepare safely (max 450 MiB)",
+            link,
           );
         }
 
@@ -766,11 +760,9 @@ export const handleZipDownload = async (
 
       totalBytes += result.estimatedBytes;
       if (totalBytes > DATA_ROOM_ZIP_MAX_INPUT_BYTES) {
-        return NextResponse.json(
-          {
-            error: `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
-          },
-          { status: 413 },
+        return directZipTooLargeResponse(
+          `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
+          link,
         );
       }
 
@@ -817,11 +809,9 @@ export const handleZipDownload = async (
         totalBytes + missingNoteBytes.byteLength >
         DATA_ROOM_ZIP_MAX_INPUT_BYTES
       ) {
-        return NextResponse.json(
-          {
-            error: `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
-          },
-          { status: 413 },
+        return directZipTooLargeResponse(
+          `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
+          link,
         );
       }
       totalBytes += missingNoteBytes.byteLength;
