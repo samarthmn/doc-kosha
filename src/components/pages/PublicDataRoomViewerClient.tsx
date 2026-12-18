@@ -70,6 +70,13 @@ import PublicNdaGate, {
 import { createTypedNdaSignatureImage } from "@/components/public/ndaSignatureImage";
 import { PublicRoomListFailure } from "@/components/public/PublicRoomListFailure";
 import { LIST_INCOMPLETE_CODE } from "@/lib/pagedQuery";
+import { RoomZipPanel } from "@/components/data-rooms/RoomZipPanel";
+import {
+  readBackgroundZipAvailability,
+  useRoomZipJob,
+  type RoomZipEndpoints,
+} from "@/hooks/useRoomZipJob";
+import { DIRECT_ZIP_TOO_LARGE_CODE } from "@/modules/room-zip/types";
 import {
   formatPublicFileSize,
   getPublicMessages,
@@ -100,6 +107,12 @@ type PublicDataRoomViewerContentProps = Omit<
   "initialLanguage"
 > & {
   onLanguageResolved: (language: PublicLanguage) => void;
+};
+
+const PUBLIC_ROOM_ZIP_ENDPOINTS: RoomZipEndpoints = {
+  request: "/api/public/links/room-zip/request",
+  status: "/api/public/links/room-zip/status",
+  file: "/api/public/links/room-zip/file",
 };
 
 const NDA_EMAIL_MAX_LENGTH = 254;
@@ -213,6 +226,17 @@ const PublicDataRoomViewerContent: React.FC<
   const [ndaResendCooldownSec, setNdaResendCooldownSec] = useState<number>(0);
   const publicLanguage = usePublicLanguage();
   const messages = usePublicMessages();
+  const roomZipBody = useMemo(
+    () => ({ linkId, dataRoomId }),
+    [linkId, dataRoomId],
+  );
+  // A large room prepared as one ZIP in the background (task 16).
+  const roomZip = useRoomZipJob({
+    endpoints: PUBLIC_ROOM_ZIP_ENDPOINTS,
+    body: roomZipBody,
+    resumeOnMount: Boolean(room && linkSettings?.can_download && !error),
+  });
+  const offerRoomZip = roomZip.offer;
 
   const clearNdaSignatureState = () => {
     setNdaDrawnSignature(null);
@@ -589,6 +613,18 @@ const PublicDataRoomViewerContent: React.FC<
 
         if (!res.ok) {
           const payload = await res.json().catch(() => null);
+          // Over 100 files or 500 MiB: offer one background ZIP instead.
+          if (
+            res.status === 413 &&
+            payload?.code === DIRECT_ZIP_TOO_LARGE_CODE
+          ) {
+            offerRoomZip(
+              scope,
+              folderId,
+              readBackgroundZipAvailability(payload),
+            );
+            return;
+          }
           // V4: the room's list could not load in full, so no ZIP was made.
           showInfo(
             payload?.code === LIST_INCOMPLETE_CODE
@@ -634,6 +670,7 @@ const PublicDataRoomViewerContent: React.FC<
       messages.dataRoom.noFolderSelectedForDownload,
       messages.dataRoom.unableToDownloadZip,
       messages.messages.roomListFailed,
+      offerRoomZip,
       publicLanguage,
       room?.name,
     ],
@@ -1550,6 +1587,18 @@ const PublicDataRoomViewerContent: React.FC<
           className="ph-no-capture mx-auto flex w-full max-w-6xl flex-col gap-6 px-3 py-5 sm:px-5 sm:py-7 lg:py-9"
           data-ph-no-capture
         >
+          <RoomZipPanel
+            state={roomZip.state}
+            messages={messages.roomZip}
+            closeLabel={messages.common.close}
+            downloadFailedText={messages.dataRoom.unableToDownloadZip}
+            onRequest={(scope, folderId) =>
+              void roomZip.request(scope, folderId)
+            }
+            onRetry={roomZip.retry}
+            onDownload={() => void roomZip.download()}
+            onDismiss={roomZip.dismiss}
+          />
           <SurfaceCard className="relative overflow-hidden border-border/70 bg-card/35">
             <div
               className="absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-primary/70 to-transparent"
