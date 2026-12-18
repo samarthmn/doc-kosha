@@ -638,6 +638,35 @@ test.describe("Ground floor: the same public-link rules on every route @ground-f
           db().from("nda_signatures").select("id").eq("link_id", link.id),
         );
         results[`${ending} signature rows`] = String(signatures.length);
+        if (ending === "expired") {
+          // Owner question: the owner extends the link again. A revoked link
+          // cannot be brought back in the product, so only expiry is tried.
+          await updateLink(link.id, {
+            expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+          });
+          const status = await post(
+            viewer.request,
+            "/api/public/links/nda/status",
+            { linkId: link.id, documentId: document.id },
+          );
+          const again = await post(
+            viewer.request,
+            "/api/public/links/resolve",
+            { linkId: link.id, documentId: document.id },
+          );
+          const file = await answer(
+            await viewer.request.get(
+              `/api/public/links/file?${new URLSearchParams({ linkId: link.id, documentId: document.id })}`,
+              { maxRedirects: 0 },
+            ),
+          );
+          results["extended nda/status hasSigned"] = String(
+            (status.body as { hasSigned?: unknown }).hasSigned,
+          );
+          results["extended resolve"] =
+            `${again.status} ${again.code ?? ""}`.trim();
+          results["extended file"] = `${file.status} ${file.code ?? ""}`.trim();
+        }
       } finally {
         await viewer.close();
       }

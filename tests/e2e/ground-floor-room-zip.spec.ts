@@ -83,6 +83,7 @@ const runJobsUntilSettled = async (
   request: APIRequestContext,
   jobId: string,
   timeoutMs = 180_000,
+  tickBudgetMs = 20_000,
 ): Promise<{ status: string; ticks: number }> => {
   const secrets = processorSecrets();
   let authorization: string | null = null;
@@ -105,7 +106,7 @@ const runJobsUntilSettled = async (
         ticks += 1;
         await request.post("/api/internal/jobs/process", {
           headers: { authorization: authorization! },
-          data: { wait: true, budgetMs: 20_000 },
+          data: { wait: true, budgetMs: tickBudgetMs },
         });
         const { data } = await db()
           .from("background_jobs" as never)
@@ -173,8 +174,9 @@ const post = async (
   request: APIRequestContext,
   path: string,
   data: object,
+  timeout?: number,
 ): Promise<Answer> => {
-  const res = await request.post(path, { data, maxRedirects: 0 });
+  const res = await request.post(path, { data, maxRedirects: 0, timeout });
   const text = await res.text();
   let body: Record<string, unknown> = {};
   try {
@@ -399,7 +401,7 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
       BACKGROUND_JOBS_OFF,
       "BACKGROUND_JOBS=off makes no background ZIP",
     );
-    test.setTimeout(600_000);
+    test.setTimeout(900_000);
     const viewer = await browser.newContext();
     const jobs: string[] = [];
     try {
@@ -449,20 +451,42 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
         "/api/public/links/download-zip",
         { linkId: atLimit.link.id, dataRoomId: atLimit.room.id, scope: "room" },
       );
+      // The team's own room ZIP routes, signed in as the owner.
+      // The route may run for up to 300 s (its maxDuration); the time it
+      // takes to refuse is recorded.
+      const memberStarted = Date.now();
+      const memberDirect = await post(
+        ownerContext!.request,
+        "/api/data-rooms/download-zip",
+        { dataRoomId: atLimit.room.id, scope: "room" },
+        300_000,
+      );
+      console.log(
+        `[fact] team direct ZIP of 20,001 files answered ${memberDirect.status} after ${Math.round((Date.now() - memberStarted) / 1000)} s`,
+      );
+      const memberBackground = await post(
+        ownerContext!.request,
+        "/api/data-rooms/room-zip/request",
+        { dataRoomId: atLimit.room.id, scope: "room" },
+      );
+      const memberJob = memberBackground.body.job as
+        { jobId?: string } | undefined;
+      if (memberJob?.jobId) jobs.push(memberJob.jobId);
       const newViewer = await browser.newContext();
+      let resolved: Answer;
+      let viewerRoomPage: Answer;
       try {
-        const resolved = await post(
-          newViewer.request,
-          "/api/public/links/resolve",
-          { linkId: atLimit.link.id, dataRoomId: atLimit.room.id },
-        );
-        const memberRoomPage = await post(
+        resolved = await post(newViewer.request, "/api/public/links/resolve", {
+          linkId: atLimit.link.id,
+          dataRoomId: atLimit.room.id,
+        });
+        viewerRoomPage = await post(
           viewer.request,
           "/api/public/links/resolve",
           { linkId: atLimit.link.id, dataRoomId: atLimit.room.id },
         );
         console.log(
-          `[fact] 20,001 files: background ${refused.status} ${refused.code ?? ""}; direct ${directOver.status} ${directOver.code ?? ""}; new viewer resolve ${resolved.status} ${resolved.code ?? ""}; signed-in viewer resolve ${memberRoomPage.status} ${memberRoomPage.code ?? ""}`,
+          `[fact] 20,001 files: background ${refused.status} ${refused.code ?? ""}; direct ${directOver.status} ${directOver.code ?? ""} ${String(directOver.body.backgroundZip)}; new viewer resolve ${resolved.status} ${resolved.code ?? ""}; signed-in viewer resolve ${viewerRoomPage.status} ${viewerRoomPage.code ?? ""}; member direct ${memberDirect.status} ${memberDirect.code ?? ""} ${String(memberDirect.body.backgroundZip)}; member background ${memberBackground.status} ${memberBackground.code ?? ""}`,
         );
       } finally {
         await newViewer.close();
@@ -472,10 +496,28 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
         "ROOM_ZIP_TOO_MANY_FILES",
       ]);
       expect(refused.body.maxFiles).toBe(BACKGROUND_MAX_FILES);
-      // The viewer is told the direct ZIP is too large, not shown an error.
+      // The viewer is told the direct ZIP is too large, not shown an error,
+      // and why a background ZIP cannot help (fix B3).
       expect([directOver.status, directOver.code]).toEqual([
         413,
         "ZIP_TOO_LARGE",
+      ]);
+      expect(directOver.body.backgroundZip).toBe("too_many_files");
+      expect(directOver.body.maxFiles).toBe(BACKGROUND_MAX_FILES);
+      expect(directOver.body.error).toBe(refused.body.error);
+      // The room itself still opens, for a new viewer and one already in.
+      expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
+      expect(viewerRoomPage.status, JSON.stringify(viewerRoomPage.body)).toBe(
+        200,
+      );
+      // The team's routes give the same answers.
+      expect([memberDirect.status, memberDirect.body.backgroundZip]).toEqual([
+        413,
+        "too_many_files",
+      ]);
+      expect([memberBackground.status, memberBackground.code]).toEqual([
+        413,
+        "ROOM_ZIP_TOO_MANY_FILES",
       ]);
     } finally {
       await viewer.close();
@@ -754,6 +796,126 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
       await viewer.close();
     }
   });
+  // Task 10 and 16: a long job resumes from saved progress. Short ticks make
+  // the writer stop and save part-way several times; the archive must still
+  // be complete and byte-exact.
+  test("a ZIP written across several short steps resumes from saved progress (tasks 10 and 16)", async ({
+    browser,
+  }, testInfo) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    test.setTimeout(600_000);
+    const fileMiB = 90;
+    // Six files of 90 MiB: over 500 MiB, so the direct ZIP is refused.
+    const count = 6;
+    const fileBytes = randomBytes(fileMiB * 1024 * 1024);
+    const fileHash = createHash("sha256").update(fileBytes).digest("hex");
+    const bigPath = `${workspaceId}/ground-floor-zip/resume-${randomUUID()}.bin`;
+    await putTestObject(
+      { logicalBucket: DATA_ROOM_STORAGE_BUCKET_NAME, path: bigPath },
+      fileBytes,
+    );
+    const room = await insertDataRoom({
+      workspaceId,
+      userId: ownerId,
+      name: uniqueName("Resume room"),
+    });
+    await insertDocumentRows({
+      workspaceId,
+      ownerId,
+      dataRoomId: room.id,
+      storagePath: bigPath,
+      count,
+      sizeBytes: () => fileBytes.byteLength,
+    });
+    const link = await insertLink({
+      workspace_id: workspaceId,
+      data_room_id: room.id,
+      created_by: ownerId,
+      name: uniqueName("Resume link"),
+      apply_watermark: false,
+      can_download: true,
+    });
+    const viewer = await browser.newContext();
+    const archivePath = testInfo.outputPath("resume.zip");
+    try {
+      await enterRoom(viewer.request, link.id, room.id);
+      const requested = await post(
+        viewer.request,
+        "/api/public/links/room-zip/request",
+        { linkId: link.id, dataRoomId: room.id, scope: "room" },
+      );
+      expect(requested.status, JSON.stringify(requested.body)).toBeLessThan(
+        300,
+      );
+      const jobId = (requested.body.job as { jobId: string }).jobId;
+      // A 9 s tick leaves about 1 s of writing after the 8 s save reserve.
+      const run = await runJobsUntilSettled(
+        viewer.request,
+        jobId,
+        540_000,
+        9_000,
+      );
+      const { data: jobRow } = await db()
+        .from("background_jobs" as never)
+        .select("status, steps, attempts, last_error_code")
+        .eq("id", jobId)
+        .single();
+      const job = jobRow as unknown as {
+        status: string;
+        steps: number;
+        attempts: number;
+        last_error_code: string | null;
+      };
+      console.log(
+        `[fact] resumed ZIP: ${count} x ${fileMiB} MiB, ${run.ticks} ticks, job steps ${job.steps}, attempts ${job.attempts}, last error ${job.last_error_code ?? "none"}`,
+      );
+      expect(run.status).toBe("succeeded");
+      expect(
+        job.steps,
+        "the archive was written in more than one step",
+      ).toBeGreaterThan(1);
+      const file = await post(
+        viewer.request,
+        "/api/public/links/room-zip/file",
+        { linkId: link.id, dataRoomId: room.id, jobId },
+      );
+      expect(file.status, JSON.stringify(file.body)).toBe(200);
+      const response = await fetch(String(file.body.url));
+      expect(response.status).toBe(200);
+      await pipeline(
+        Readable.fromWeb(response.body as unknown as WebReadableStream),
+        createWriteStream(archivePath),
+      );
+      const check = JSON.parse(
+        execFileSync("python3", ["-I", "-c", ZIP_CHECK, archivePath], {
+          encoding: "utf8",
+          maxBuffer: 1024 * 1024,
+        }),
+      ) as { bad: string | null; files: number; sizes: number[] };
+      expect([check.bad, check.files, check.sizes]).toEqual([
+        null,
+        count,
+        [fileBytes.byteLength],
+      ]);
+      const hashes = execFileSync(
+        "python3",
+        [
+          "-I",
+          "-c",
+          "import hashlib,sys,zipfile\nz=zipfile.ZipFile(sys.argv[1])\nprint(' '.join(sorted({hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if not n.endswith('/')})))",
+          archivePath,
+        ],
+        { encoding: "utf8" },
+      ).trim();
+      expect(hashes, "every entry matches the stored file").toBe(fileHash);
+    } finally {
+      rmSync(archivePath, { force: true });
+      await viewer.close();
+    }
+  });
   // A ready archive was made under the rules of its time. Fetching it later
   // must still respect the rules that hold now (task 16: lost access or a
   // required watermark cannot yield an unauthorized archive).
@@ -836,6 +998,20 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
     return { room, link, folders, alice, viewer, jobId, fetchFile };
   };
 
+  // A ready ZIP that no longer matches is refused with a clear answer (or
+  // replaced by a fresh archive that matches); a server error is neither.
+  const expectClearAnswer = (answer: Answer) => {
+    expect(
+      [200, 403, 404, 409, 410],
+      `a clear answer, not ${answer.status} ${JSON.stringify(answer.body)}`,
+    ).toContain(answer.status);
+    if (answer.status !== 200) {
+      expect(typeof answer.body.error, JSON.stringify(answer.body)).toBe(
+        "string",
+      );
+    }
+  };
+
   const archiveNames = async (url: string) => {
     const response = await fetch(url);
     return Object.keys(unzipSync(new Uint8Array(await response.arrayBuffer())))
@@ -863,6 +1039,7 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
       console.log(
         `[fact] ready ZIP after folder B was removed: ${after.status} ${after.code ?? ""} ${JSON.stringify(names)}`,
       );
+      expectClearAnswer(after);
       expect(
         names.filter((name) => name.includes("in-B")),
         "the archive handed over still holds folder B",
@@ -890,6 +1067,7 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
       console.log(
         `[fact] ready ZIP after a watermark became required: ${after.status} ${after.code ?? ""}`,
       );
+      expectClearAnswer(after);
       expect(
         after.status,
         "the unmarked archive is handed over after a watermark became required",
@@ -930,10 +1108,64 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
       console.log(
         `[fact] Alice's ready ZIP fetched after Bob verified in the same browser: ${after.status} ${after.code ?? ""} ${JSON.stringify(names)}`,
       );
+      expectClearAnswer(after);
       expect(
         names.filter((name) => name.includes("in-B")),
         "Bob receives Alice's archive with folder B",
       ).toEqual([]);
+    } finally {
+      await ready.viewer.close();
+    }
+  });
+  test("a ready ZIP is not handed over once the link stops allowing downloads (task 16)", async ({
+    browser,
+  }) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    const ready = await preparedRoom(browser);
+    try {
+      await db()
+        .from("links")
+        .update({ can_download: false })
+        .eq("id", ready.link.id);
+      const after = await ready.fetchFile();
+      console.log(
+        `[fact] ready ZIP after downloads were turned off: ${after.status} ${after.code ?? ""}`,
+      );
+      expectClearAnswer(after);
+      expect(
+        after.status,
+        "the archive is handed over without downloads",
+      ).not.toBe(200);
+    } finally {
+      await ready.viewer.close();
+    }
+  });
+
+  test("a ready ZIP is not handed over once the room is disabled (task 16)", async ({
+    browser,
+  }) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    const ready = await preparedRoom(browser);
+    try {
+      await db()
+        .from("data_rooms")
+        .update({ is_disabled: true })
+        .eq("id", ready.room.id);
+      const after = await ready.fetchFile();
+      console.log(
+        `[fact] ready ZIP after the room was disabled: ${after.status} ${after.code ?? ""}`,
+      );
+      expectClearAnswer(after);
+      expect(
+        after.status,
+        "the archive is handed over from a disabled room",
+      ).not.toBe(200);
     } finally {
       await ready.viewer.close();
     }

@@ -137,6 +137,37 @@ test.describe("Ground floor: the audit log pages and filters @ground-floor", () 
       ).toBe(1);
     }
 
+    // With a filter applied the export holds exactly the filtered entries.
+    await filters.getByRole("button", { name: /Action/ }).click();
+    await page.getByRole("checkbox").first().check();
+    await page.keyboard.press("Escape");
+    const filteredSummary = page.getByText(
+      /^Showing \d+ entr(y|ies) · No older entries$/,
+    );
+    for (let guard = 0; guard < 20; guard += 1) {
+      if (await filteredSummary.isVisible()) break;
+      if (await loadMore.isVisible()) await loadMore.click();
+      await expect(page.getByText("Loading…", { exact: true })).toBeHidden();
+    }
+    const filteredCount = Number(
+      ((await filteredSummary.innerText()).match(/\d+/) ?? ["NaN"])[0],
+    );
+    expect(filteredCount).toBeGreaterThan(0);
+    expect(filteredCount).toBeLessThan(Number(total));
+    const [filteredDownload] = await Promise.all([
+      page.waitForEvent("download"),
+      exportButton.click(),
+    ]);
+    const filteredLines = readFileSync(await filteredDownload.path(), "utf8")
+      .replace(/^\uFEFF/u, "")
+      .split("\n")
+      .filter(Boolean);
+    console.log(
+      `[fact] filtered export: ${filteredLines.length - 1} rows for ${filteredCount} filtered entries`,
+    );
+    expect(filteredLines.length).toBe(filteredCount + 1);
+    await filters.getByRole("button", { name: "Clear filters" }).click();
+
     // On Free the owner sees why, and can dismiss it and keep using Core.
     await db()
       .from("workspace_subscriptions")
@@ -152,5 +183,269 @@ test.describe("Ground floor: the audit log pages and filters @ground-floor", () 
     await expect(
       page.getByText(/^Showing \d+ entr(y|ies)( · No older entries)?$/),
     ).toBeVisible();
+  });
+  // Tasks 4 and 5, paired build only: the browser follows the server for
+  // every plan. Entitled owners (Essential, Plus, Max, an active Essential
+  // trial) export with no prompt; Free and an ended trial see the reason,
+  // "See plans" and "Not now"; a forged "entitled" answer in the browser
+  // still gets no file.
+  test("export follows the plan in the browser for every plan, and a forged answer gets no file", async ({
+    page,
+  }) => {
+    test.skip(!PAIRED, "needs the add-on linked (pnpm premium:link)");
+    test.setTimeout(240_000);
+    const workspace = await provisionCoreWorkspace(page);
+    const ownerId = await getAuthUserIdByEmail(workspace.email);
+    const room = await insertDataRoom({
+      workspaceId: workspace.workspaceId,
+      userId: ownerId,
+      name: uniqueName("Plan room"),
+    });
+    const day = 24 * 60 * 60 * 1000;
+    const plans: {
+      label: string;
+      row: Record<string, unknown>;
+      entitled: boolean;
+    }[] = [
+      {
+        label: "Essential",
+        row: { plan_id: "essential", status: "active" },
+        entitled: true,
+      },
+      {
+        label: "Plus",
+        row: { plan_id: "plus", status: "active" },
+        entitled: true,
+      },
+      {
+        label: "Max",
+        row: { plan_id: "max", status: "active" },
+        entitled: true,
+      },
+      {
+        label: "active Essential trial",
+        row: {
+          plan_id: "essential",
+          status: "trialing",
+          trial_started_at: new Date(Date.now() - day).toISOString(),
+          trial_ends_at: new Date(Date.now() + 13 * day).toISOString(),
+        },
+        entitled: true,
+      },
+      {
+        label: "Free",
+        row: { plan_id: "free", status: "active" },
+        entitled: false,
+      },
+      {
+        label: "ended Essential trial",
+        row: {
+          plan_id: "essential",
+          status: "trialing",
+          trial_started_at: new Date(Date.now() - 15 * day).toISOString(),
+          trial_ends_at: new Date(Date.now() - 60_000).toISOString(),
+        },
+        entitled: false,
+      },
+    ];
+    const list = page.getByRole("list", { name: "Audit entries" });
+    const exportButton = page.getByRole("button", { name: /export/i });
+    const prompt = page.getByText("Export your audit log", { exact: true });
+    for (const plan of plans) {
+      const { error } = await db()
+        .from("workspace_subscriptions")
+        .update({
+          trial_started_at: null,
+          trial_ends_at: null,
+          current_period_ends_at: new Date(Date.now() + 20 * day).toISOString(),
+          ...plan.row,
+        })
+        .eq("workspace_id", workspace.workspaceId);
+      expect(error).toBeNull();
+      const features = page.waitForResponse((res) =>
+        res.url().includes("/api/billing/features"),
+      );
+      await page.goto(`/data-rooms/${room.id}/audit-log`);
+      const answer = (await (await features).json()) as {
+        features: Record<string, { entitled: boolean }>;
+      };
+      const planDialog = page.getByRole("dialog", { name: "Manage Plan" });
+      await expect(list.or(planDialog).first()).toBeVisible({
+        timeout: 30_000,
+      });
+      expect(answer.features.audit_export.entitled, plan.label).toBe(
+        plan.entitled,
+      );
+      if (await planDialog.isVisible()) {
+        // An ended trial: the app asks the owner to choose a plan before
+        // anything else (existing behaviour). The choice lists the export.
+        console.log(
+          `[fact] ${plan.label}: the owner must choose a plan first (Manage Plan dialog), before the audit log`,
+        );
+        expect(plan.entitled, plan.label).toBe(false);
+        await expect(
+          planDialog.getByText("Audit log export").first(),
+        ).toBeVisible();
+        continue;
+      }
+      if (plan.entitled) {
+        await expect(exportButton, plan.label).toBeVisible();
+        await expect(prompt, plan.label).toHaveCount(0);
+        const [download] = await Promise.all([
+          page.waitForEvent("download"),
+          exportButton.click(),
+        ]);
+        const csv = readFileSync(await download.path(), "utf8");
+        expect(
+          csv.split("\n").filter(Boolean).length,
+          plan.label,
+        ).toBeGreaterThan(1);
+      } else {
+        await expect(exportButton, plan.label).toHaveCount(0);
+        await expect(prompt, plan.label).toBeVisible();
+        await expect(
+          page.getByRole("link", { name: "See plans" }),
+          plan.label,
+        ).toHaveAttribute("href", "/settings?tab=subscription&planPicker=1");
+      }
+    }
+
+    // The upgrade path leads to the plan picker.
+    await db()
+      .from("workspace_subscriptions")
+      .update({ plan_id: "free", status: "active", trial_ends_at: null })
+      .eq("workspace_id", workspace.workspaceId);
+    await page.goto(`/data-rooms/${room.id}/audit-log`);
+    await expect(list).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("link", { name: "See plans" }).click();
+    await page.waitForURL(/planPicker=1/);
+    await expect(page.getByRole("dialog", { name: "Manage Plan" })).toBeVisible(
+      {
+        timeout: 30_000,
+      },
+    );
+
+    // A forged answer: the browser is told Free may export. The control
+    // appears, but the server refuses and no file arrives.
+    await db()
+      .from("workspace_subscriptions")
+      .update({ plan_id: "free", status: "active", trial_ends_at: null })
+      .eq("workspace_id", workspace.workspaceId);
+    await page.route("**/api/billing/features**", async (route) => {
+      const res = await route.fetch();
+      const body = (await res.json()) as {
+        features: Record<string, { entitled: boolean }>;
+      };
+      for (const key of Object.keys(body.features)) {
+        body.features[key].entitled = true;
+      }
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.goto(`/data-rooms/${room.id}/audit-log`);
+    await expect(list).toBeVisible({ timeout: 30_000 });
+    await expect(exportButton).toBeVisible();
+    let downloaded = false;
+    page.on("download", () => {
+      downloaded = true;
+    });
+    const refused = page.waitForResponse(
+      (res) =>
+        res.request().method() === "POST" && res.url().includes("/api/x/"),
+    );
+    await exportButton.click();
+    const refusal = await refused;
+    console.log(
+      `[fact] forged entitled answer on Free: export answered ${refusal.status()}`,
+    );
+    expect(refusal.status()).toBeGreaterThanOrEqual(400);
+    await expect(
+      page.getByRole("alert").or(page.getByRole("status")).first(),
+    ).toBeVisible();
+    expect(downloaded).toBe(false);
+    await page.unroute("**/api/billing/features**");
+  });
+  // Task 13: entries made by a key, an agent, the system and an unknown
+  // actor are shown as what they are, never as a member, on the screen and
+  // (paired build) in the export.
+  test("keys, agents, the system and unknown actors are named honestly on the screen and in the export", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const workspace = await provisionCoreWorkspace(page);
+    const ownerId = await getAuthUserIdByEmail(workspace.email);
+    const room = await insertDataRoom({
+      workspaceId: workspace.workspaceId,
+      userId: ownerId,
+      name: uniqueName("Actor room"),
+    });
+    const tag = uniqueName("GF Actor").replace(/\s+/g, "-");
+    const actors = [
+      { type: "key", ref: `key:${tag}`, label: "API key" },
+      { type: "agent", ref: `agent:${tag}`, label: "Agent" },
+      { type: "system", ref: `system:${tag}`, label: "System" },
+      { type: "unknown", ref: null, label: "Unknown actor" },
+    ] as const;
+    const { error } = await db()
+      .from("audit_events")
+      .insert(
+        actors.map((actor, index) => ({
+          workspace_id: workspace.workspaceId,
+          actor_user_id: null,
+          actor_type: actor.type,
+          actor_ref: actor.ref,
+          event_type: "update",
+          resource_type: "links",
+          resource_id: crypto.randomUUID(),
+          data_room_id: room.id,
+          metadata: {
+            table: "links",
+            operation: "UPDATE",
+            new: { name: `${tag} entry ${index}` },
+          },
+          created_at: new Date(
+            Date.UTC(2026, 0, 2) + index * 60_000,
+          ).toISOString(),
+        })) as never,
+      );
+    expect(error).toBeNull();
+
+    await page.goto(`/data-rooms/${room.id}/audit-log`);
+    const list = page.getByRole("list", { name: "Audit entries" });
+    await expect(list).toBeVisible({ timeout: 30_000 });
+    for (const [index, actor] of actors.entries()) {
+      const item = list
+        .getByRole("listitem")
+        .filter({ hasText: `${tag} entry ${index}` });
+      await expect(item, actor.type).toHaveCount(1);
+      const text = await item.innerText();
+      console.log(
+        `[fact] ${actor.type} entry on screen: ${text.replace(/\s+/g, " ")}`,
+      );
+      if (actor.ref) {
+        expect(text).toContain(actor.ref);
+        expect(text.toLowerCase()).toContain(actor.label.toLowerCase());
+      } else {
+        expect(text).toContain(actor.label);
+      }
+      expect(text, "never shown as a member").not.toContain(workspace.email);
+    }
+    if (!PAIRED) return;
+
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: /export/i }).click(),
+    ]);
+    const lines = readFileSync(await download.path(), "utf8")
+      .replace(/^\uFEFF/u, "")
+      .split("\n")
+      .filter(Boolean);
+    console.log(`[fact] export header: ${lines[0]}`);
+    for (const [index, actor] of actors.entries()) {
+      const line = lines.find((row) => row.includes(`${tag} entry ${index}`));
+      console.log(`[fact] ${actor.type} entry in export: ${line}`);
+      expect(line, actor.type).toBeTruthy();
+      if (actor.ref) expect(line).toContain(actor.ref);
+      expect(line).not.toContain(workspace.email);
+    }
   });
 });

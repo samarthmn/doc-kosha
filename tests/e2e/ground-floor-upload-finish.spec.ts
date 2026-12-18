@@ -68,8 +68,17 @@ const finish = async (
   const res = await request.post("/api/documents/finish-upload", {
     data: body,
   });
-  const json = (await res.json().catch(() => ({}))) as { code?: string };
-  return { status: res.status(), code: json.code };
+  const json = (await res.json().catch(() => ({}))) as {
+    code?: string;
+    conversionStarted?: boolean;
+    repeated?: boolean;
+  };
+  return {
+    status: res.status(),
+    code: json.code,
+    conversionStarted: json.conversionStarted,
+    repeated: json.repeated,
+  };
 };
 
 const documentsAt = async (storagePath: string) => {
@@ -101,7 +110,10 @@ test.describe("Ground floor: the server finishes uploads @ground-floor", () => {
     };
     const first = await finish(request, finishBody);
     if (CLIENT_MODE) {
-      expect(first).toEqual({ status: 409, code: "UPLOAD_FINISH_CLIENT_MODE" });
+      expect(first).toMatchObject({
+        status: 409,
+        code: "UPLOAD_FINISH_CLIENT_MODE",
+      });
       expect(await documentsAt(valid.storagePath)).toBe(0);
       return;
     }
@@ -111,6 +123,13 @@ test.describe("Ground floor: the server finishes uploads @ground-floor", () => {
       `[fact] finish twice: ${first.status}, then ${again.status} ${again.code ?? ""}`,
     );
     expect(await documentsAt(valid.storagePath)).toBe(1);
+    // One conversion: the first finish starts it, the repeat does not.
+    console.log(
+      `[fact] conversions started: first ${first.conversionStarted}, repeat ${again.conversionStarted} (repeated ${again.repeated})`,
+    );
+    expect(first.conversionStarted).toBe(true);
+    expect(again.repeated).toBe(true);
+    expect(again.conversionStarted).toBe(false);
 
     // Text bytes named .pdf: the stored content decides.
     const text = Buffer.alloc(bytes.byteLength, "not a pdf ");
