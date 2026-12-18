@@ -241,6 +241,9 @@ begin
       and (p_data_room_id is null or e.data_room_id = p_data_room_id)
       and (p_from is null or e.created_at >= p_from)
       and (p_to is null or e.created_at < p_to)
+      -- The plain bound lets the index skip newer rows; the row comparison
+      -- decides ties on created_at by id.
+      and (p_cursor_created_at is null or e.created_at <= p_cursor_created_at)
       and (
         p_cursor_created_at is null
         or (e.created_at, e.id) < (p_cursor_created_at, p_cursor_id)
