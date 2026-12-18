@@ -1,0 +1,76 @@
+---
+title: "Keep viewer comments private"
+description: "Make comments on a DocKosha document link private, so each verified viewer sees only their own conversation with your team, and understand what viewers and the team see."
+---
+
+By default, everyone who opens a document link with comments can read every thread on it. Private comments change that for one link: each viewer gets a one-to-one conversation with your team, and no viewer sees another viewer's comments.
+
+Private comments are part of DocKosha's open-source core. They are a per-link setting and are off by default.
+
+## Turn private comments on
+
+1. Open the settings for a **document** link.
+2. Turn on **Allow comments**.
+3. Under **Who sees comments**, choose **Private**.
+4. Save.
+
+The two choices are:
+
+| Choice               | Who reads a thread                                                                                                                     |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| **Shared** (default) | Everyone who opens this link reads every thread.                                                                                       |
+| **Private**          | Each verified viewer sees only the threads they started and your team's replies. Threads your team starts on this link stay team-only. |
+
+The link's settings summary and its entry in the link list then show **Private comments** instead of **Comments**. A [link preset](/docs/guides/link-presets-and-custom-slugs) saves the choice too; a preset saved before private comments existed applies **Shared**.
+
+## What a viewer sees
+
+On a link with private comments, the viewer reads these messages in the link's language (English, French, Spanish or German):
+
+- Above the comments: "Your comments here are private. Only you and the document’s team can see this conversation."
+- Before they have verified their email: "Verify your email to see or start your private conversation.", with a button to verify.
+- When they have no thread yet: "No comments yet. Start a private conversation with the document’s team."
+- On each private thread and in the comment box: "Only you and the team can see this thread".
+
+A viewer's private threads belong to the email address they verified **on that link**. The same person on another link, or with another verified address, starts a separate conversation.
+
+A viewer never sees another viewer's private threads: not their text, their author, how many there are, or any email about them. Asking for another viewer's thread directly, including to reply to it, resolve it or delete a message in it, is answered as if the thread did not exist. A viewer who has not verified their email sees no private thread at all.
+
+## What your team sees
+
+Workspace members read and answer private threads in the same place as shared ones: open the document and go to **Comments**.
+
+- Each private thread carries a **Private** badge. Its label says who can see it: _Private · viewer@example.com and team_ for a viewer's thread, or _Private · Team only_ for a thread your team started.
+- When a member replies, the viewer who started the thread sees the reply.
+- When a member starts a thread on a private link, the comment box says: "This link keeps comments private. A thread you start here is visible to your team only."
+- When you choose the link for a new thread, a private link is marked _(private)_.
+
+Email follows the same boundary. A viewer comment emails the workspace owner as before. A member's reply emails the viewer who started the thread only when that thread is theirs. See [notifications](/docs/guides/notifications).
+
+## Changing the setting later
+
+Every thread keeps the mode it was started in. Changing the setting affects new threads only.
+
+- **Private to shared.** Earlier private threads stay private. Switching never shows them to other viewers.
+- **Shared to private.** Earlier shared threads stay shared, so every viewer of the link can still read them. New threads are private.
+
+## Gates still apply to comments
+
+Comments, whether shared or private, follow the link's identity gates for every action, reading included:
+
+- If the link requires email verification, a viewer who has not verified sees "Verify your email to use comments on this document."
+- If the link requires an NDA, a viewer who has not signed it sees "Sign the NDA to use comments on this document."
+
+Posting a comment always needs a verified email, even on a link without an email gate. See [email verification](/docs/guides/gate-email-otp) and [NDA gates](/docs/guides/nda-gates).
+
+## Limits
+
+- Comments, and so private comments, are available on document links. Data room links have no comments.
+- A private thread is private between one verified address and your team. Anyone in your workspace who can open the document's **Comments** can read it.
+- Private comments are recorded in the [audit log](/docs/guides/audit-log) like any other comment activity, with a short preview of the message.
+
+## Related
+
+- [Q&A, feedback, and comments](/docs/guides/qa-feedback-and-comments)
+- [Create and share links](/docs/guides/create-and-share-links)
+- [Notifications](/docs/guides/notifications)
