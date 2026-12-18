@@ -31,6 +31,8 @@ const RESERVED_WORKSPACE_SEGMENTS = new Set<string>([
   "settings",
   "sitemap.xml",
   "terms",
+  // Add-on screens live under /x/ (src/app/(authenticated)/x/).
+  "x",
 ]);
 
 const stripDiacritics = (value: string): string =>
