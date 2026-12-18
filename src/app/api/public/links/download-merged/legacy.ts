@@ -25,7 +25,7 @@ import {
 
 /**
  * The legacy gate stage of `POST /api/public/links/download-merged`: the
- * route's checks before Sprint 3, unchanged, plus the room-status gate. It
+ * route's checks before Sprint 3, plus the room-status and NDA gates. It
  * runs when `PUBLIC_LINK_ACCESS_DECISION=legacy`.
  */
 export const legacyMergedDownloadGate: MergedDownloadGate = async ({
@@ -145,6 +145,36 @@ export const legacyMergedDownloadGate: MergedDownloadGate = async ({
     }
     verifiedEmail =
       allowlistStatus.normalizedEmail ?? emailPayload.email ?? null;
+  }
+
+  // NDA (Sprint 3): the same step as `download` — a signature with a ready
+  // PDF for this link and the verified email, checked on every request.
+  if (link.nda_gate) {
+    if (!verifiedEmail) {
+      return NextResponse.json(
+        { error: "Email verification required" },
+        { status: 401 },
+      );
+    }
+    const { data: signature } = await supabase
+      .from("nda_signatures")
+      .select("id, signed_pdf_path")
+      .eq("link_id", linkId)
+      .eq("email", verifiedEmail)
+      .maybeSingle();
+
+    if (!signature) {
+      return NextResponse.json(
+        { error: "NDA signature required" },
+        { status: 403 },
+      );
+    }
+    if (!signature.signed_pdf_path) {
+      return NextResponse.json(
+        { error: "Signed NDA is being prepared", code: "NDA_PDF_PENDING" },
+        { status: 403 },
+      );
+    }
   }
 
   // Room status (Sprint 3): a disabled room returns no merged PDF.

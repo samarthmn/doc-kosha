@@ -741,8 +741,9 @@ export const CONTENT_GATES: Record<
     documentInRoomGate,
     documentPermissionsGate("json"),
   ],
-  // No NDA step: today's merged and ZIP downloads have none (see the gate
-  // table). The access cookie they need is issued only after the NDA.
+  // The NDA step sits where `download` has it: a signature with a ready PDF
+  // for this link and the verified email, checked on every request rather
+  // than trusted from the access cookie.
   "download-merged": [
     linkGate,
     availabilityGate,
@@ -750,6 +751,7 @@ export const CONTENT_GATES: Record<
     canDownloadGate,
     accessCookieGate("Access confirmation required"),
     verifiedEmailGate(ROOM_DOWNLOAD_EMAIL_RULE),
+    ndaGate("verified"),
     roomStatusGate,
     mergedDocumentsGate,
   ],
@@ -760,11 +762,12 @@ export const CONTENT_GATES: Record<
     canDownloadGate,
     accessCookieGate("Access confirmation required"),
     verifiedEmailGate(ROOM_DOWNLOAD_EMAIL_RULE),
+    ndaGate("verified"),
     roomStatusGate,
     zipListsGate,
   ],
-  // The background ZIP is new, so it also gets the NDA step that the direct
-  // ZIP lacks. Request, status and file each repeat the whole list.
+  // The background ZIP has the same NDA step as the direct downloads.
+  // Request, status and file each repeat the whole list.
   "room-zip.request": [
     linkGate,
     availabilityGate,
