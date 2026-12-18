@@ -154,6 +154,11 @@ select is(
     where n.nspname = 'public'
       and p.prosecdef
       and has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      -- Add-on functions carry this generic marker and are pinned by the
+      -- add-on's own tests. Core migrations never use it (unit test
+      -- core-migrations-addon-marker). The PUBLIC and anon checks above stay
+      -- unfiltered.
+      and coalesce(obj_description(p.oid, 'pg_proc'), '') not like 'dockosha-addon:%'
     order by p.oid
   ),
   array(
