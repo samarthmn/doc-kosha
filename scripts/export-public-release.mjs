@@ -19,6 +19,7 @@ import { inventorySource } from "./source-inventory.mjs";
 const SOURCE_ROOT = path.resolve(process.cwd());
 const KNOWN_PRIVATE_SIBLING_ROOTS = new Set([
   "doc-kosha-private",
+  "doc-kosha-premium",
   "doc-yantra",
 ]);
 
