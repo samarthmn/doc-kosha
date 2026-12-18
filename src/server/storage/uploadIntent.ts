@@ -33,9 +33,9 @@ const SingleUploadIntentPayloadSchema = z.object({
   currentDocumentSizeBytes: z.number().int().nonnegative().nullable(),
 });
 
-export type SingleUploadAssetKind = z.infer<typeof SingleUploadAssetKindSchema>;
+type SingleUploadAssetKind = z.infer<typeof SingleUploadAssetKindSchema>;
 
-export type SingleUploadIntent = {
+type SingleUploadIntent = {
   userId: string;
   workspaceId: string;
   assetKind: SingleUploadAssetKind;

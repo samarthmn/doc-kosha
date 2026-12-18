@@ -10,7 +10,7 @@ const CLIENT_MODE_CODE = "UPLOAD_FINISH_CLIENT_MODE";
 
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 
-export type ServerUploadFinish =
+type ServerUploadFinish =
   | {
       kind: "finished";
       documentId: string;

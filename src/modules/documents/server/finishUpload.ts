@@ -48,9 +48,9 @@ import {
 // `UPLOAD_FINISH_CLIENT_MODE` before reading anything, and the browser runs
 // its previous path unchanged.
 
-export const UPLOAD_FINISH_CLIENT_MODE_CODE = "UPLOAD_FINISH_CLIENT_MODE";
+const UPLOAD_FINISH_CLIENT_MODE_CODE = "UPLOAD_FINISH_CLIENT_MODE";
 
-export const finishUploadRequestSchema = z.object({
+const finishUploadRequestSchema = z.object({
   workspaceId: z.string().uuid(),
   storagePath: z.string().trim().min(1).max(2048),
   intentToken: z.string().min(1).max(8192),
@@ -63,14 +63,14 @@ export const finishUploadRequestSchema = z.object({
   numPages: z.number().int().positive().max(100_000).nullable().optional(),
 });
 
-export type FinishUploadRequest = z.infer<typeof finishUploadRequestSchema>;
+type FinishUploadRequest = z.infer<typeof finishUploadRequestSchema>;
 
-export type FinishUploadResponse = {
+type FinishUploadResponse = {
   status: number;
   body: Record<string, unknown>;
 };
 
-export type FinishUploadDependencies = {
+type FinishUploadDependencies = {
   /** Runs work after the response is sent (Next's `after`). */
   runAfterResponse: (task: () => Promise<void>) => void;
 };

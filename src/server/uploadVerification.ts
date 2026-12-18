@@ -41,7 +41,7 @@ export type DocumentUploadIntent = {
   currentDocumentSizeBytes: number | null;
 };
 
-export type UploadIntentCheck =
+type UploadIntentCheck =
   | { ok: true; intent: DocumentUploadIntent }
   | { ok: false; status: number; code: string; message: string };
 
@@ -200,9 +200,9 @@ export const parseDocumentUploadPath = (
 // ---------------------------------------------------------------------------
 
 /** How many leading bytes the type check reads. */
-export const UPLOAD_SNIFF_BYTES = 4096;
+const UPLOAD_SNIFF_BYTES = 4096;
 
-export type SniffedFileKind =
+type SniffedFileKind =
   | "pdf"
   | "zip"
   | "jpeg"
@@ -254,7 +254,7 @@ const looksLikeText = (bytes: Uint8Array): boolean => {
 };
 
 /** Names the container or format the leading bytes belong to. */
-export const sniffFileKind = (bytes: Uint8Array): SniffedFileKind => {
+const sniffFileKind = (bytes: Uint8Array): SniffedFileKind => {
   if (startsWith(bytes, ascii("%PDF-"))) return "pdf";
   // Some PDF writers put a few bytes before the header; PDF readers accept
   // the header within the first 1024 bytes.
@@ -339,7 +339,7 @@ export const fileExtensionOf = (filename: string): string => {
 };
 
 /** True when the leading bytes fit the file's extension. */
-export const fileContentMatchesExtension = (
+const fileContentMatchesExtension = (
   extension: string,
   bytes: Uint8Array,
 ): boolean => {
@@ -354,7 +354,7 @@ export const fileContentMatchesExtension = (
 // Stored object
 // ---------------------------------------------------------------------------
 
-export type StoredUploadCheck =
+type StoredUploadCheck =
   | { ok: true; sizeBytes: number; sniffedKind: SniffedFileKind }
   | {
       ok: false;

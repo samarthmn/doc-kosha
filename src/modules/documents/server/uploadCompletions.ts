@@ -80,7 +80,7 @@ const completionsClient = (): SupabaseClient<UploadCompletionsDatabase> =>
  */
 const STALE_CLAIM_MS = 5 * 60 * 1000;
 
-export type UploadCompletionClaim =
+type UploadCompletionClaim =
   | { kind: "claimed"; claimToken: string }
   | { kind: "completed"; documentId: string | null }
   | { kind: "busy" };
