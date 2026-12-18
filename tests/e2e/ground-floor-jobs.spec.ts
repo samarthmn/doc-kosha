@@ -406,4 +406,69 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
       page.getByText("Preview failed").filter({ visible: true }).first(),
     ).toBeVisible();
   });
+  test("a conversion whose worker keeps stopping ends failed with a safe reason, not converting forever", async () => {
+    test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no retries");
+    test.setTimeout(120_000);
+    // A worker that stops mid-step (a function timeout, a crash) leaves its
+    // lease to run out. After the last allowed attempt the job goes dead
+    // as lease_expired; the document must then show a safe reason too.
+    const storagePath = `${workspaceId}/ground-floor-jobs/${randomUUID()}.pdf`;
+    await putTestObject(
+      { logicalBucket: STORAGE_BUCKET_NAME, path: storagePath },
+      await makePdf(1),
+    );
+    const { data: document, error } = await db()
+      .from("documents")
+      .insert({
+        workspace_id: workspaceId,
+        created_by: ownerId,
+        title: `Stopped ${randomUUID().slice(0, 8)}.pdf`,
+        file_type: "pdf",
+        size_bytes: 1024,
+        storage_path: storagePath,
+        conversion_status: "pending",
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+    const id = await enqueue({
+      type: "document.convert",
+      workspaceId,
+      payload: { documentId: document.id, workspaceId, storagePath },
+      maxAttempts: 2,
+    });
+    // The last allowed attempt was claimed and its worker stopped.
+    const { error: stopError } = await db()
+      .from("background_jobs" as never)
+      .update({
+        status: "running",
+        attempts: 2,
+        lease_token: randomUUID(),
+        lease_until: new Date(Date.now() - 60_000).toISOString(),
+      } as never)
+      .eq("id", id);
+    if (stopError) throw new Error(stopError.message);
+    await expect
+      .poll(
+        async () => {
+          await tick(5_000);
+          return (await jobRow(id)).status;
+        },
+        { timeout: 60_000 },
+      )
+      .toBe("dead");
+    const job = await jobRow(id);
+    const { data: after } = await db()
+      .from("documents")
+      .select("conversion_status, conversion_fallback_reason")
+      .eq("id", document.id)
+      .single();
+    console.log(
+      `[fact] worker kept stopping: job ${job.status} (${job.last_error_code}); document ${after?.conversion_status} (${after?.conversion_fallback_reason ?? "no reason"})`,
+    );
+    expect(after?.conversion_status, "no longer shown as converting").toBe(
+      "failed",
+    );
+    expect(after?.conversion_fallback_reason).toEqual(expect.any(String));
+  });
 });
