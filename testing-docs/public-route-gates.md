@@ -1,0 +1,176 @@
+# Public route gates
+
+This table lists the checks ("gates") that every public viewer route runs
+before it returns a file, a URL, a page or a list. Task 15 tests every row.
+
+The shared decision lives in
+`src/modules/public-links/server/accessDecision.ts`. Each route under
+`src/app/api/public/links/` and `src/app/api/public/events/` has:
+
+- `route.ts`: picks the gate stage with `usesSharedPublicLinkAccessDecision()`
+  (`src/lib/featureSwitches.ts`, environment variable
+  `PUBLIC_LINK_ACCESS_DECISION`, default `shared`).
+- `legacy.ts`: the route's checks from before Sprint 3, unchanged, plus the
+  room-status gate where it was missing. Used when the switch is `legacy`.
+- `handler.ts`: request parsing and the serve code, unchanged, used by both
+  paths.
+
+Both paths run the same gates in the same order and give the same answers,
+except where "Differences between the paths" says otherwise. Test every row
+under both switch values.
+
+## Gate order per operation
+
+Gates run top to bottom. The first gate that refuses gives the answer.
+Names match `PUBLIC_LINK_GATE_ORDER` in `accessDecision.ts`.
+
+| Route                                                 | Operation                                                                                                    | Gates, in order                                                                                                                                                                                                                                                                         |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/public/links/resolve` (document link)      | `resolve`                                                                                                    | link, language, entitlement, host, email verification + allow list, NDA, password, bandwidth. Revocation, expiry and open-once are judged by the `resolve_public_link` RPC after the gates.                                                                                             |
+| `POST /api/public/links/resolve` (room link)          | `resolve`                                                                                                    | link, language, entitlement, link-room match, availability (revoked, expired), host, password, email verification + allow/block lists, room permissions, NDA, bandwidth, room status.                                                                                                   |
+| `POST /api/public/links/resolve` (document in a room) | `resolve`                                                                                                    | link, language, entitlement, host, password (document or room cookie), availability (a spent open-once link is accepted only with this viewer's room cookie), document in room, room status, email verification + allow/block lists, room permissions (nested folders), NDA, bandwidth. |
+| `GET`/`HEAD /api/public/links/file`                   | `file`                                                                                                       | link, availability, entitlement, access cookie, email verification + lists, NDA, room status, document lookup, bandwidth, document in room, room permissions (nested folders). Required watermarks are applied while serving.                                                           |
+| `POST /api/public/links/signed-url`                   | `signed-url`                                                                                                 | link, availability, entitlement, downloads allowed, access cookie, email verification + lists, NDA, room status, document lookup, watermark requirement, document in room, room permissions.                                                                                            |
+| `POST /api/public/links/download`                     | `download`                                                                                                   | link, availability, entitlement, downloads allowed, access cookie, email verification + lists, NDA, room status, document lookup, document in room, room permissions. Required watermarks are applied while serving.                                                                    |
+| `POST /api/public/links/download-merged`              | `download-merged`                                                                                            | link, availability, entitlement, downloads allowed, access cookie, email verification + lists, room status, room file list + room permissions per file.                                                                                                                                 |
+| `POST /api/public/links/download-zip`                 | `download-zip`                                                                                               | link, availability, entitlement, downloads allowed, access cookie, email verification + lists, room status, room folder and file lists + room permissions per file.                                                                                                                     |
+| `POST /api/public/links/watermark`                    | `watermark`                                                                                                  | access cookie present, link, access cookie valid, link found, availability, entitlement, room status, watermark requirement, document in room (room links), room permissions (room links).                                                                                              |
+| `POST /api/public/links/otp`                          | `otp`                                                                                                        | link, language, entitlement, allow/block lists.                                                                                                                                                                                                                                         |
+| `POST /api/public/links/nda/status`                   | `nda.status`                                                                                                 | link, language, entitlement, email cookie, block list + room permissions (room links).                                                                                                                                                                                                  |
+| `POST /api/public/links/nda/sign`                     | `nda.sign`                                                                                                   | email cookie, link, language, entitlement, NDA template, block list + room permissions (room links), resource (document or room, workspace, disabled room).                                                                                                                             |
+| `POST /api/public/events` (document)                  | `events`                                                                                                     | link, availability, document lookup, document matches the link, entitlement, access cookie, email verification + allow list, NDA (when an email is verified), room status (room links).                                                                                                 |
+| `POST /api/public/events` (room)                      | `events`                                                                                                     | link, availability, room lookup, entitlement, access cookie, email verification + allow list, room status.                                                                                                                                                                              |
+| Public comment routes                                 | `comments.list`, `comments.read`, `comments.create`, `comments.reply`, `comments.resolve`, `comments.delete` | link, availability, entitlement, comments option, access cookie, allow list, email verification, NDA signature with a ready PDF, room status. Variant (a).                                                                                                                              |
+| Background room ZIP (added by task 16)                | `room-zip.request`                                                                                           | link, availability, entitlement, downloads allowed, access cookie, email verification + lists, NDA, room status, room permissions (applied per file by the job).                                                                                                                        |
+| Background room ZIP (added by task 16)                | `room-zip.status`                                                                                            | Same as `room-zip.request`.                                                                                                                                                                                                                                                             |
+| Background room ZIP (added by task 16)                | `room-zip.file`                                                                                              | Same as `room-zip.request`.                                                                                                                                                                                                                                                             |
+| `POST /api/public/links/clear-session`                | none                                                                                                         | Exempt: see below.                                                                                                                                                                                                                                                                      |
+
+## Gate table
+
+"Yes" means the gate runs on that operation. "Via cookie" means the access
+cookie carries the result: `resolve` issues it only after the password (and,
+on a document link, the NDA) step, and it stops working when the link's
+password changes. "Exempt" rows have a reason under "Exemptions".
+
+Column meanings:
+
+- **Password**: the password step, or an access cookie bound to the current
+  password hash.
+- **Email**: a verified email where the link requires one.
+- **OTP**: the verified-email cookie's own expiry is checked by the route.
+- **NDA**: a signature with a ready PDF where the link has an NDA.
+- **Lists**: allow list and block list.
+- **Expiry / Revocation**: the link's `expires_at` / `revoked_at`.
+- **Open-once**: a spent open-once link opens no new session.
+- **Room status**: the room exists and is not disabled.
+- **Permissions**: per-viewer room permissions, nested folders included.
+- **Download rules**: the link's "Allow downloads" switch.
+- **Watermark**: the required watermark is enforced.
+
+| Operation               | Password   | Email        | OTP              | NDA            | Lists                   | Expiry    | Revocation | Open-once  | Room status      | Permissions             | Download rules | Watermark          |
+| ----------------------- | ---------- | ------------ | ---------------- | -------------- | ----------------------- | --------- | ---------- | ---------- | ---------------- | ----------------------- | -------------- | ------------------ |
+| `resolve` document      | Yes        | Yes          | No               | Yes            | Allow list              | Yes (RPC) | Yes (RPC)  | Yes        | Exempt (no room) | Exempt (no room)        | n/a            | n/a                |
+| `resolve` room          | Yes        | Yes          | No               | Yes            | Yes                     | Yes       | Yes        | Yes        | Yes              | Yes (listing filtered)  | n/a            | n/a                |
+| `resolve` room document | Yes        | Yes          | No               | Yes            | Yes                     | Yes       | Yes        | Yes        | Yes              | Yes                     | n/a            | n/a                |
+| `file`                  | Via cookie | Yes          | Yes              | Yes            | Yes                     | Yes       | Yes        | Via cookie | Yes              | Yes                     | n/a (viewing)  | Yes (applied)      |
+| `signed-url`            | Via cookie | Yes          | No               | Yes            | Yes                     | Yes       | Yes        | Via cookie | Yes              | Yes                     | Yes            | Yes (refused, 403) |
+| `download`              | Via cookie | Yes          | Yes              | Yes            | Yes                     | Yes       | Yes        | Via cookie | Yes              | Yes                     | Yes            | Yes (applied)      |
+| `download-merged`       | Via cookie | Yes          | Yes              | Via cookie     | Yes                     | Yes       | Yes        | Via cookie | Yes              | Yes (per file)          | Yes            | Yes (applied)      |
+| `download-zip`          | Via cookie | Yes          | Yes              | Via cookie     | Yes                     | Yes       | Yes        | Via cookie | Yes              | Yes (per file)          | Yes            | Yes (applied)      |
+| `watermark`             | Via cookie | Exempt       | Yes (room rules) | Exempt         | Block list (room rules) | Yes       | Yes        | Via cookie | Yes              | Yes                     | n/a            | Yes                |
+| `otp`                   | Exempt     | Exempt       | Exempt           | Exempt         | Yes                     | Exempt    | Exempt     | Exempt     | Exempt           | Exempt                  | n/a            | n/a                |
+| `nda.status`            | Exempt     | Yes (cookie) | No               | n/a            | Block list (room rules) | Exempt    | Exempt     | Exempt     | Exempt           | Yes (any rule)          | n/a            | n/a                |
+| `nda.sign`              | Exempt     | Yes (cookie) | No               | n/a            | Block list (room rules) | Exempt    | Exempt     | Exempt     | Yes (already)    | Yes (any rule)          | n/a            | n/a                |
+| `events`                | Via cookie | Yes          | No               | Yes (document) | Allow list              | Yes       | Yes        | Via cookie | Yes              | Exempt                  | n/a            | n/a                |
+| `comments.*`            | Via cookie | Yes          | No               | Yes            | Yes                     | Yes       | Yes        | Via cookie | Yes              | Exempt (document links) | n/a            | n/a                |
+| `room-zip.*` (task 16)  | Via cookie | Yes          | Yes              | Yes            | Yes                     | Yes       | Yes        | Via cookie | Yes              | Yes (per file)          | Yes            | Yes (applied)      |
+| `clear-session`         | Exempt     | Exempt       | Exempt           | Exempt         | Exempt                  | Exempt    | Exempt     | Exempt     | Exempt           | Exempt                  | Exempt         | Exempt             |
+
+## Exemptions
+
+- **`otp`: no password, email, NDA, expiry, revocation or room-status gate.**
+  The viewer asks for a code before they are verified, and the answer holds no
+  content: only "sent" or the email cookie. The allow and block lists still
+  refuse a barred address (403 `EMAIL_NOT_ALLOWED`).
+- **`nda.status`: no expiry, revocation or room-status gate.** It reports the
+  viewer's own signature state and returns no content.
+- **`nda.sign`: no expiry or revocation gate.** This is today's behaviour and
+  is not changed by task 9. It records a signature and returns no content. It
+  already refuses a disabled room (410 `ROOM_DISABLED`, error
+  "Data room disabled").
+- **`download-merged` and `download-zip`: no NDA step of their own.** This is
+  today's behaviour, kept as is. The access cookie they require is issued by
+  `resolve` only after the NDA step, so the NDA holds "via cookie". If an NDA
+  is switched on or a signature removed while a cookie is still valid (up to
+  one hour), these two downloads still work until the cookie expires. The
+  background ZIP (`room-zip.*`) has its own NDA step.
+- **`watermark`: no email or NDA step.** It returns only the watermark
+  settings for the viewer's own session (`{ apply: false }` when there is
+  nothing to draw). On a room link with room permissions it checks the email
+  cookie, its expiry and the block list.
+- **`resolve` on a document link: no room status or room permissions.** A
+  document link does not belong to a room.
+- **`events` and `comments.*`: no room permissions.** Events record what the
+  viewer already opened. Comments work on document links only.
+- **`clear-session`: no gates.** It only clears this link's cookies.
+
+## Nested room documents
+
+For an operation on one document through a room link (`resolve` room
+document, `file`, `signed-url`, `download`, `watermark`):
+
+1. The document exists and its `data_room_id` is the link's room. Otherwise
+   each route's current answer (for example 403 "Document not part of data
+   room", or 404 "Document not found" on `resolve`).
+2. The room is enabled (room-status gate).
+3. Without per-viewer room permissions, the document is allowed at any folder
+   depth.
+4. With them, the document is allowed by a rule on the document or on any
+   ancestor folder. Ancestors are judged on the room's whole folder tree,
+   loaded in pages (`isDocumentAllowedForRoomLink`).
+5. If the rules cannot be loaded, the shared path answers 503
+   `ACCESS_EVALUATION_UNAVAILABLE`. If the folder tree cannot be loaded, the
+   answer is the paged-list failure (503 "This room's files couldn't load.",
+   or 500 past 20,000 rows). Never "allowed".
+
+`download-merged`, `download-zip` and the background ZIP apply the same rule
+to every file and leave out the files that are not allowed.
+
+## Room-status answers
+
+| Case                      | Answer                                                                                                                                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Room disabled             | 410 `{ "error": "Link unavailable", "code": "ROOM_DISABLED" }` (`resolve` adds `public_language`; `events` and comments use their `{ error, code }` shape with the same values) |
+| Room missing              | 404 `{ "error": "Data room not found", "code": "NOT_FOUND" }` (`events`: `DATA_ROOM_NOT_FOUND`)                                                                                 |
+| `nda.sign`, room disabled | 410 `{ "error": "Data room disabled", "code": "ROOM_DISABLED" }` (unchanged)                                                                                                    |
+
+## Differences between the paths
+
+The legacy path keeps each route's answers from before Sprint 3. The shared
+path differs only here:
+
+- When the room permissions cannot be loaded, `file`, `signed-url`,
+  `download`, `download-merged`, `download-zip`, `watermark` and `resolve` on
+  a room document answer 503 `ACCESS_EVALUATION_UNAVAILABLE` (the legacy path
+  answers 403 `ALC_NOT_ALLOWED`, as before; `file` already answered 503). The
+  room listing (`resolve` on a room link), `nda.status` and `nda.sign` keep
+  403 on both paths.
+- `download-zip`, missing room: the shared path adds `"code": "NOT_FOUND"` to
+  the 404 body.
+- `resolve`: when the NDA step refuses, the shared decision also reports
+  whether every other required check passed (`nda.otherChecksPass` on the
+  denial). Task 18 uses it to decide whether the NDA screen may name the
+  covered document or room. The response body is the same on both paths.
+
+## Comment routes (variant (a))
+
+The six comment operations get the email and NDA gates on both paths
+(task 14 wires them in `src/modules/comments/server/service.ts`):
+
+| Case                                            | Answer                                                           |
+| ----------------------------------------------- | ---------------------------------------------------------------- |
+| Link requires a verified email, viewer has none | 401 `EMAIL_VERIFICATION_REQUIRED`, "Email verification required" |
+| NDA link, no signature                          | 403 `NDA_SIGNATURE_REQUIRED`, "NDA signature required"           |
+| NDA link, signature recorded, PDF not ready     | 403 `NDA_PDF_PENDING`, "Signed NDA is being prepared"            |
+| Room disabled                                   | 410 `ROOM_DISABLED`, "Link unavailable"                          |
