@@ -133,6 +133,60 @@ with add-on `staging`, app `main` with add-on `main`. Build an add-on against
 the app branch it will run with, and link it again after any change to
 `packages/extension-api`.
 
+### Paired builds
+
+`pnpm build`, `pnpm build:staging` and `pnpm build:production` first run
+`node scripts/premium.mjs prebuild`, then `next build`. Without any of the
+settings below that step only prints that the build is standalone, so a
+public clone builds as before. The hosted builds use the same commands, so
+running one locally with the same settings reproduces it. If a hosting
+project overrides its build command, the override must still run one of
+these commands.
+
+| Setting                     | Meaning                                                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `DOCKOSHA_PREMIUM_REQUIRED` | `1`: stop the build unless `.premium/` holds a usable add-on at `DOCKOSHA_PREMIUM_REF`. `0` or unset: allowed. |
+| `DOCKOSHA_PREMIUM_REF`      | The add-on branch, tag or commit the build must include.                                                       |
+| `DOCKOSHA_PREMIUM_REPO`     | Where to fetch the add-on from: a Git URL, or a local Git checkout path for local testing. Unset: no fetch.    |
+| `DOCKOSHA_PREMIUM_TOKEN`    | Read-only token for a private repository over HTTPS. Never printed or written to disk.                         |
+
+The step runs two commands, which also work on their own:
+
+```bash
+pnpm premium:fetch    # clone DOCKOSHA_PREMIUM_REPO at DOCKOSHA_PREMIUM_REF, build it, install it into .premium/
+pnpm premium:verify   # with DOCKOSHA_PREMIUM_REQUIRED=1, fail unless .premium/ matches
+```
+
+- **Fetch** runs only when `DOCKOSHA_PREMIUM_REPO` is set. It clones the ref
+  into `tmp/premium-fetch/`, runs `pnpm install --frozen-lockfile` and
+  `pnpm run build` there with `DOCKOSHA_APP_DIR` pointing at this checkout,
+  and installs the built files into `.premium/` the way `premium:link` does.
+  It records the ref and the commit it resolved to, refuses a build whose
+  revision is not that commit, and always deletes the clone. The token goes
+  to Git through the environment, for the repository's host only.
+- **Verify** with `DOCKOSHA_PREMIUM_REQUIRED=1` stops the build, with a
+  readable reason and what to do, when `DOCKOSHA_PREMIUM_REF` is unset, no
+  add-on is linked, the linked one is unusable, it was built for another
+  extension API version, or its revision is not the one `DOCKOSHA_PREMIUM_REF`
+  names. A commit id matches the same commit (or one it starts with); a
+  branch or tag matches only the commit `premium:fetch` resolved it to.
+  `pnpm premium:status` then shows the linked revision.
+
+To reproduce a hosted build locally with a local Git remote as the source:
+
+```bash
+DOCKOSHA_PREMIUM_REQUIRED=1 \
+DOCKOSHA_PREMIUM_REPO=../doc-kosha-premium \
+DOCKOSHA_PREMIUM_REF=staging \
+pnpm build:staging
+pnpm premium:status   # the revision staging resolved to
+pnpm premium:unlink   # back to standalone; package.json and pnpm-lock.yaml are unchanged
+```
+
+`build:staging` and `build:production` also read the four settings from
+`.env.staging` and `.env.production`, whose values win over the shell's.
+`pnpm build` reads them from the shell only, not from `.env.local`.
+
 ## Public-link request path
 
 1. A route loads the public resource and renders the viewer shell.
