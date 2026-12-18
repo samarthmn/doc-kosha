@@ -67,7 +67,17 @@ export function parseArgs(argv, spec) {
       throw new UsageError(`Unexpected argument: ${arg}`);
     }
     if (spec.flags.includes(key)) {
-      out[key] = true;
+      // A bare flag means true. An inline value must say what it means:
+      // "--allow-remote=false" turns the flag off, never on.
+      if (inline === undefined || inline === "true" || inline === "1") {
+        out[key] = true;
+      } else if (inline === "false" || inline === "0") {
+        out[key] = false;
+      } else {
+        throw new UsageError(
+          `--${key} takes no value, or one of true, false, 1, 0 (got "${inline}")`,
+        );
+      }
     } else if (spec.values.includes(key)) {
       const value = inline ?? argv[(i += 1)];
       if (value === undefined || value === "") {
