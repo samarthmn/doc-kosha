@@ -602,6 +602,82 @@ test.describe(`Ground floor: nda/sign runs the link's checks first (B7, ${MODE})
     return { context, page: await context.newPage() };
   };
 
+  test("the remaining steps: room host and email cookie, and a link without its NDA text", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const room = await insertDataRoom({
+      workspaceId,
+      userId: ownerId,
+      name: uniqueName("B7 room remaining"),
+    });
+    const document = await insertDocumentFixture({
+      workspaceId,
+      createdBy: ownerId,
+      title: uniqueName("B7 remaining"),
+      storagePath: pdfPath,
+    });
+    const results: Record<string, string> = {};
+    const roomLink = await ndaLink({ data_room_id: room.id });
+    const bare = await browser.newContext();
+    try {
+      results["room: unknown host, no cookie"] = said(
+        await sign(
+          bare.request,
+          { linkId: roomLink.id, dataRoomId: room.id },
+          {},
+          {
+            "x-forwarded-host": "not-a-dockosha-host.example",
+            "x-dockosha-cloudflare-origin-secret": "not-the-secret",
+          },
+        ),
+      );
+      results["room: no email cookie"] = said(
+        await sign(bare.request, { linkId: roomLink.id, dataRoomId: room.id }),
+      );
+    } finally {
+      await bare.close();
+    }
+
+    // A link that asks for an NDA but holds no NDA text: refused after the
+    // email and list checks, before anything is stored or sent.
+    const noText = await ndaLink({
+      document_id: document.id,
+      nda_template_snapshot_html: "",
+    });
+    const email = uniqueEmail("b7-no-text");
+    const viewer = await browser.newContext();
+    try {
+      await verifyPublicDocumentEmail({
+        request: viewer.request,
+        linkId: noText.id,
+        documentId: document.id,
+        email,
+      });
+      results["document: no NDA text"] = said(
+        await sign(viewer.request, {
+          linkId: noText.id,
+          documentId: document.id,
+        }),
+      );
+    } finally {
+      await viewer.close();
+    }
+    const stored = [
+      await signatureRows(roomLink.id),
+      await signatureRows(noText.id),
+    ];
+    const mailed = await ndaEmailsTo(email);
+    console.log(
+      `[fact] B7 remaining steps (${MODE}): ${JSON.stringify(results)}; signatures [${stored.join(",")}], NDA emails ${mailed}`,
+    );
+    expect(results["room: unknown host, no cookie"]).toBe("400 INVALID_HOST");
+    expect(results["room: no email cookie"]).toBe("401");
+    expect(results["document: no NDA text"]).toBe("400");
+    expect(stored).toEqual([0, 0]);
+    expect(mailed).toBe(0);
+  });
+
   test("a password-protected room link still signs in the browser", async ({
     browser,
   }) => {
