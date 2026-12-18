@@ -2,6 +2,7 @@ import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import type {
   InputFor,
   PublicLinkAccessDecision,
+  PublicLinkAccessDenied,
   PublicLinkGateName,
   PublicLinkOperation,
 } from "./accessDecisionTypes";
@@ -94,6 +95,19 @@ export {
   ROOM_DISABLED_ERROR,
   ROOM_DISABLED_STATUS,
 } from "./accessGates";
+
+/**
+ * A route's gate stage, on either path: what the route serves from, or the
+ * route's own answer. `legacy.ts` beside each route holds the legacy stage.
+ */
+export type RouteGate<Input, Access> = (
+  input: Input,
+) => Promise<Response | Access>;
+
+/** The decision as a gate-stage answer: the access, or the ready response. */
+export const accessOrResponse = <Allowed extends { allowed: true }>(
+  decision: Allowed | PublicLinkAccessDenied,
+): Allowed | Response => (decision.allowed ? decision : decision.response);
 
 const names = (gates: readonly { name: PublicLinkGateName }[]) =>
   gates.map((gate) => gate.name);
