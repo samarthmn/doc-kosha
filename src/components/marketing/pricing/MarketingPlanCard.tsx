@@ -9,6 +9,7 @@ import { getPlanLimitLabels } from "@/modules/billing/entitlements";
 import { getFreePlanMarketingFacts } from "@/modules/billing/marketingFacts";
 import { PriceViewModel } from "@/modules/billing/priceHelpers";
 import { Check, Minus } from "@phosphor-icons/react/ssr";
+import type { ListedPaidFeature } from "@/components/billing/paidFeatureListing";
 
 interface MarketingPlanCardProps {
   planId: PlanId;
@@ -18,6 +19,8 @@ interface MarketingPlanCardProps {
   ctaHref: string;
   ctaLabel?: string;
   isPopular?: boolean;
+  /** Paid features this plan includes whose add-on is installed. */
+  paidFeatures?: readonly ListedPaidFeature[];
   index?: number;
 }
 
@@ -28,6 +31,7 @@ const MarketingPlanCard: React.FC<MarketingPlanCardProps> = ({
   ctaHref,
   ctaLabel,
   isPopular,
+  paidFeatures = [],
   index = 0,
 }) => {
   const plan = PLAN_CATALOG[planId];
@@ -295,6 +299,31 @@ const MarketingPlanCard: React.FC<MarketingPlanCardProps> = ({
                       </li>
                     </>
                   ) : null}
+                  {paidFeatures.map((feature) => (
+                    <li
+                      key={feature.key}
+                      className="flex items-start gap-3 text-left"
+                    >
+                      <div
+                        className={cn(
+                          "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+                          isPopular
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted-foreground/20 text-muted-foreground",
+                        )}
+                      >
+                        <Check aria-hidden className="h-3 w-3" weight="bold" />
+                      </div>
+                      <span className="min-w-0 leading-snug">
+                        {feature.name}
+                        {feature.trialNote ? (
+                          <span className="mt-0.5 block text-xs text-muted-foreground">
+                            {feature.trialNote}
+                          </span>
+                        ) : null}
+                      </span>
+                    </li>
+                  ))}
                 </ul>
 
                 <div className="mt-4 border-t border-border/50 pt-4">

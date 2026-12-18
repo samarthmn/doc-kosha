@@ -6,12 +6,14 @@ import { ArrowLeft, SpinnerGap } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { BillingIntervalToggle } from "@/components/billing/BillingIntervalToggle";
 import { PlanCard } from "@/components/billing/PlanCard";
+import { listedPaidFeatures } from "@/components/billing/paidFeatureListing";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { showError, showSuccess } from "@/lib/toast";
 import { trackLinkedInWorkspacePlanSelection } from "@/lib/analytics/linkedin";
 import { trackProductEvent } from "@/lib/analytics/productEvents";
 import { useGlobalStore } from "@/providers/globalStoreProvider";
+import { useInstalledPaidFeatures } from "@/hooks/useInstalledPaidFeatures";
 import { mapWorkspaceSubscriptionRow } from "@/modules/billing/subscriptionMapper";
 import { hasEntitlementNow } from "@/modules/billing/entitlements";
 import {
@@ -132,6 +134,11 @@ export const PlanPickerSection: React.FC<PlanPickerSectionProps> = ({
   );
   const [planPrices, setPlanPrices] = useState<DisplayPrices | null>(null);
   const [isLoadingPrices, setIsLoadingPrices] = useState(true);
+  // Paid features are listed only when the server reports their add-on
+  // installed, so no plan advertises something this build cannot serve.
+  const { installed: installedPaidFeatures, isLoading: isLoadingPaidFeatures } =
+    useInstalledPaidFeatures(workspaceId);
+  const isLoadingPlans = isLoadingPrices || isLoadingPaidFeatures;
   const [savingPlanId, setSavingPlanId] = useState<PlanId | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -460,6 +467,7 @@ export const PlanPickerSection: React.FC<PlanPickerSectionProps> = ({
         changeDirection={changeDirection}
         isLoading={savingPlanId === planId}
         disabledReason={disabledReason}
+        paidFeatures={listedPaidFeatures(planId, installedPaidFeatures)}
         onSelect={handlePlanSelection}
       />
     );
@@ -530,7 +538,7 @@ export const PlanPickerSection: React.FC<PlanPickerSectionProps> = ({
         </div>
       )}
 
-      {isLoadingPrices ? (
+      {isLoadingPlans ? (
         <div className={cn(isSettingsContext ? "space-y-4" : "space-y-6")}>
           <div
             className={cn(
