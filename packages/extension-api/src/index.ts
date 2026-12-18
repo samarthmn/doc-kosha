@@ -43,10 +43,52 @@ export type ExtensionLogger = {
   error: (message: string, context?: Record<string, unknown>) => void;
 };
 
+/** The actor fields of an audit entry, as `list_audit_events` returns them. */
+export type ExtensionAuditActorFields = {
+  type: string | null | undefined;
+  name?: string | null;
+  email?: string | null;
+  ref?: string | null;
+};
+
+/**
+ * The app's display text for audit entries. These are the functions the
+ * audit screen itself calls, so text an add-on builds with them (an export,
+ * for example) equals what the screen shows.
+ */
+export type ExtensionAuditText = {
+  /** Text for an action key such as `document.uploaded`. */
+  actionLabel: (action: string) => string;
+  /** Text for a resource kind such as `document`; null for an unknown kind. */
+  resourceKindLabel: (kind: string | null | undefined) => string | null;
+  /** The resource's name, or "Deleted <kind>" when the name is empty. */
+  resourceLabel: (
+    kind: string | null | undefined,
+    name: string | null | undefined,
+  ) => string;
+  /** The actor's name, or an honest fallback for its type. */
+  actorLabel: (actor: ExtensionAuditActorFields) => string;
+  /** The actor type's short text, for example "Viewer". */
+  actorTypeLabel: (type: string | null | undefined) => string;
+};
+
+/** Text helpers the app shares, so add-on output matches the app's own. */
+export type ExtensionTextHelpers = {
+  audit: ExtensionAuditText;
+  /**
+   * One CSV line, ending in a line feed, written the way the app writes CSV:
+   * every cell quoted, quotes doubled, and a cell that starts like a formula
+   * neutralised with a leading `'`.
+   */
+  csvRow: (cells: readonly unknown[]) => string;
+};
+
 /** What the app lends an add-on outside a request (hooks and jobs). */
 export type ExtensionBackgroundHost = {
   readonly apiVersion: ExtensionApiVersion;
   readonly log: ExtensionLogger;
+  /** The app's text helpers (audit labels, CSV). */
+  readonly text: ExtensionTextHelpers;
   /** Service-role client. Bypasses row-level security: check access first. */
   createServiceDatabaseClient: () => SupabaseClient;
   /** Whether the workspace's plan includes the feature. Fails closed. */

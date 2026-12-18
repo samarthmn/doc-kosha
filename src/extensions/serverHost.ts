@@ -6,10 +6,18 @@ import {
   type ExtensionEmailContent,
   type ExtensionLogger,
   type ExtensionRequestHost,
+  type ExtensionTextHelpers,
   type ExtensionViewerLanguage,
 } from "@dockosha/extension-api";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import {
+  auditActionLabel,
+  auditResourceKindLabel,
+  auditResourceLabel,
+} from "@/lib/auditActions";
+import { auditActorLabel, auditActorTypeLabel } from "@/lib/auditActors";
+import { toCsv } from "@/lib/csv";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { isPaidFeature } from "@/modules/billing/features";
@@ -60,6 +68,19 @@ export const renderExtensionEmailById = async (
   return EmailContentSchema.parse(content);
 };
 
+// The same functions the audit screen and the app's CSV exports use, so an
+// add-on's output carries the app's text and the app's CSV safety.
+const extensionTextHelpers: ExtensionTextHelpers = {
+  audit: {
+    actionLabel: auditActionLabel,
+    resourceKindLabel: auditResourceKindLabel,
+    resourceLabel: auditResourceLabel,
+    actorLabel: auditActorLabel,
+    actorTypeLabel: auditActorTypeLabel,
+  },
+  csvRow: (cells) => toCsv([[...cells]]),
+};
+
 // The generated Database type is the app's; the add-on sees an untyped client.
 const asUntypedClient = (client: unknown): SupabaseClient =>
   client as SupabaseClient;
@@ -69,6 +90,7 @@ export const createExtensionBackgroundHost = (
 ): ExtensionBackgroundHost => ({
   apiVersion: EXTENSION_API_VERSION,
   log: extensionLogger(addonId),
+  text: extensionTextHelpers,
   createServiceDatabaseClient: () =>
     asUntypedClient(createSupabaseServiceClient()),
   // The app's own paid-feature decision. Fails closed: an unknown feature, a

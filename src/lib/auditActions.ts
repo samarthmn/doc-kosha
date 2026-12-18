@@ -91,6 +91,12 @@ const DELETED_RESOURCE_LABELS: Record<AuditResourceKind, string> = {
 const isResourceKind = (kind: string): kind is AuditResourceKind =>
   (AUDIT_RESOURCE_KINDS as readonly string[]).includes(kind);
 
+/** Text for a resource kind, for example "Data room"; null for an unknown kind. */
+export const auditResourceKindLabel = (
+  kind: string | null | undefined,
+): string | null =>
+  kind && isResourceKind(kind) ? AUDIT_RESOURCE_KIND_LABELS[kind] : null;
+
 /**
  * Text for the affected resource: its name, or "Deleted <kind>" when the
  * database returned no name. Never a guess. Empty for entries without a kind.
