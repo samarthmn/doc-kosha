@@ -1949,6 +1949,8 @@ export type Database = {
         Row: {
           actor_email: string | null
           actor_name: string | null
+          actor_ref: string | null
+          actor_type: string
           actor_user_id: string | null
           created_at: string
           data_room_id: string | null
@@ -1963,6 +1965,8 @@ export type Database = {
         Insert: {
           actor_email?: string | null
           actor_name?: string | null
+          actor_ref?: string | null
+          actor_type?: string
           actor_user_id?: string | null
           created_at?: string
           data_room_id?: string | null
@@ -1977,6 +1981,8 @@ export type Database = {
         Update: {
           actor_email?: string | null
           actor_name?: string | null
+          actor_ref?: string | null
+          actor_type?: string
           actor_user_id?: string | null
           created_at?: string
           data_room_id?: string | null
@@ -2005,6 +2011,98 @@ export type Database = {
           },
           {
             foreignKeyName: "audit_events_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      background_job_clock: {
+        Row: {
+          id: boolean
+          offset_ms: number
+          updated_at: string
+        }
+        Insert: {
+          id?: boolean
+          offset_ms?: number
+          updated_at?: string
+        }
+        Update: {
+          id?: boolean
+          offset_ms?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      background_jobs: {
+        Row: {
+          actor: Json
+          attempts: number
+          created_at: string
+          finished_at: string | null
+          id: string
+          idempotency_key: string
+          last_error_code: string | null
+          last_run_at: string | null
+          lease_token: string | null
+          lease_until: string | null
+          max_attempts: number
+          payload: Json
+          progress: Json | null
+          run_after: string
+          status: string
+          steps: number
+          type: string
+          updated_at: string
+          workspace_id: string | null
+        }
+        Insert: {
+          actor?: Json
+          attempts?: number
+          created_at?: string
+          finished_at?: string | null
+          id?: string
+          idempotency_key: string
+          last_error_code?: string | null
+          last_run_at?: string | null
+          lease_token?: string | null
+          lease_until?: string | null
+          max_attempts?: number
+          payload?: Json
+          progress?: Json | null
+          run_after?: string
+          status?: string
+          steps?: number
+          type: string
+          updated_at?: string
+          workspace_id?: string | null
+        }
+        Update: {
+          actor?: Json
+          attempts?: number
+          created_at?: string
+          finished_at?: string | null
+          id?: string
+          idempotency_key?: string
+          last_error_code?: string | null
+          last_run_at?: string | null
+          lease_token?: string | null
+          lease_until?: string | null
+          max_attempts?: number
+          payload?: Json
+          progress?: Json | null
+          run_after?: string
+          status?: string
+          steps?: number
+          type?: string
+          updated_at?: string
+          workspace_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "background_jobs_workspace_id_fkey"
             columns: ["workspace_id"]
             isOneToOne: false
             referencedRelation: "workspaces"
@@ -2206,9 +2304,11 @@ export type Database = {
           id: string
           link_id: string
           page_number: number
+          party_key: string | null
           resolved_at: string | null
           state: string
           updated_at: string
+          visibility: string
           workspace_id: string
         }
         Insert: {
@@ -2218,9 +2318,11 @@ export type Database = {
           id?: string
           link_id: string
           page_number: number
+          party_key?: string | null
           resolved_at?: string | null
           state?: string
           updated_at?: string
+          visibility?: string
           workspace_id: string
         }
         Update: {
@@ -2230,9 +2332,11 @@ export type Database = {
           id?: string
           link_id?: string
           page_number?: number
+          party_key?: string | null
           resolved_at?: string | null
           state?: string
           updated_at?: string
+          visibility?: string
           workspace_id?: string
         }
         Relationships: [
@@ -2296,6 +2400,51 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "custom_domains_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      data_room_create_requests: {
+        Row: {
+          actor_user_id: string
+          created_at: string
+          data_room_id: string | null
+          folder_keys: Json
+          request_fingerprint: string
+          request_key: string
+          workspace_id: string
+        }
+        Insert: {
+          actor_user_id: string
+          created_at?: string
+          data_room_id?: string | null
+          folder_keys?: Json
+          request_fingerprint: string
+          request_key: string
+          workspace_id: string
+        }
+        Update: {
+          actor_user_id?: string
+          created_at?: string
+          data_room_id?: string | null
+          folder_keys?: Json
+          request_fingerprint?: string
+          request_key?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "data_room_create_requests_data_room_id_fkey"
+            columns: ["data_room_id"]
+            isOneToOne: false
+            referencedRelation: "data_rooms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "data_room_create_requests_workspace_id_fkey"
             columns: ["workspace_id"]
             isOneToOne: false
             referencedRelation: "workspaces"
@@ -3907,6 +4056,7 @@ export type Database = {
           can_download: boolean
           collect_email_for_analytics: boolean
           comments_enabled: boolean
+          comments_visibility: string
           created_at: string
           created_by: string
           curated_qas: Json
@@ -3943,6 +4093,7 @@ export type Database = {
           can_download?: boolean
           collect_email_for_analytics?: boolean
           comments_enabled?: boolean
+          comments_visibility?: string
           created_at?: string
           created_by: string
           curated_qas?: Json
@@ -3979,6 +4130,7 @@ export type Database = {
           can_download?: boolean
           collect_email_for_analytics?: boolean
           comments_enabled?: boolean
+          comments_visibility?: string
           created_at?: string
           created_by?: string
           curated_qas?: Json
@@ -4279,6 +4431,24 @@ export type Database = {
           },
         ]
       }
+      plan_features: {
+        Row: {
+          created_at: string
+          feature: string
+          plan_id: string
+        }
+        Insert: {
+          created_at?: string
+          feature: string
+          plan_id: string
+        }
+        Update: {
+          created_at?: string
+          feature?: string
+          plan_id?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           company: string | null
@@ -4384,6 +4554,116 @@ export type Database = {
         }
         Relationships: []
       }
+      room_zip_jobs: {
+        Row: {
+          archive_name: string | null
+          created_at: string
+          data_room_id: string
+          expires_at: string | null
+          file_count: number | null
+          folder_id: string | null
+          job_id: string
+          link_id: string | null
+          link_password_stamp: string | null
+          ready_at: string | null
+          requester_kind: string
+          requester_user_id: string | null
+          run_id: string
+          scope: string
+          size_bytes: number | null
+          state_version: number
+          status: string
+          storage_key: string | null
+          total_files: number | null
+          updated_at: string
+          viewer_email: string | null
+          viewer_key: string | null
+          workspace_id: string
+          writer_state: Json | null
+        }
+        Insert: {
+          archive_name?: string | null
+          created_at?: string
+          data_room_id: string
+          expires_at?: string | null
+          file_count?: number | null
+          folder_id?: string | null
+          job_id: string
+          link_id?: string | null
+          link_password_stamp?: string | null
+          ready_at?: string | null
+          requester_kind: string
+          requester_user_id?: string | null
+          run_id: string
+          scope: string
+          size_bytes?: number | null
+          state_version?: number
+          status?: string
+          storage_key?: string | null
+          total_files?: number | null
+          updated_at?: string
+          viewer_email?: string | null
+          viewer_key?: string | null
+          workspace_id: string
+          writer_state?: Json | null
+        }
+        Update: {
+          archive_name?: string | null
+          created_at?: string
+          data_room_id?: string
+          expires_at?: string | null
+          file_count?: number | null
+          folder_id?: string | null
+          job_id?: string
+          link_id?: string | null
+          link_password_stamp?: string | null
+          ready_at?: string | null
+          requester_kind?: string
+          requester_user_id?: string | null
+          run_id?: string
+          scope?: string
+          size_bytes?: number | null
+          state_version?: number
+          status?: string
+          storage_key?: string | null
+          total_files?: number | null
+          updated_at?: string
+          viewer_email?: string | null
+          viewer_key?: string | null
+          workspace_id?: string
+          writer_state?: Json | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "room_zip_jobs_data_room_id_fkey"
+            columns: ["data_room_id"]
+            isOneToOne: false
+            referencedRelation: "data_rooms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_zip_jobs_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: true
+            referencedRelation: "background_jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_zip_jobs_link_id_fkey"
+            columns: ["link_id"]
+            isOneToOne: false
+            referencedRelation: "links"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "room_zip_jobs_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       testimonials: {
         Row: {
           company: string
@@ -4424,6 +4704,57 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "testimonials_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      upload_completions: {
+        Row: {
+          claim_token: string
+          claimed_at: string
+          completed_at: string | null
+          document_id: string | null
+          kind: string
+          status: string
+          storage_path: string
+          user_id: string
+          workspace_id: string
+        }
+        Insert: {
+          claim_token: string
+          claimed_at?: string
+          completed_at?: string | null
+          document_id?: string | null
+          kind: string
+          status?: string
+          storage_path: string
+          user_id: string
+          workspace_id: string
+        }
+        Update: {
+          claim_token?: string
+          claimed_at?: string
+          completed_at?: string | null
+          document_id?: string | null
+          kind?: string
+          status?: string
+          storage_path?: string
+          user_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "upload_completions_document_id_fkey"
+            columns: ["document_id"]
+            isOneToOne: false
+            referencedRelation: "documents"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "upload_completions_workspace_id_fkey"
             columns: ["workspace_id"]
             isOneToOne: false
             referencedRelation: "workspaces"
@@ -5157,7 +5488,41 @@ export type Database = {
         Args: { p_delta: number; p_workspace_id: string }
         Returns: undefined
       }
+      audit_event_action: {
+        Args: {
+          p_event_type: string
+          p_metadata: Json
+          p_resource_type: string
+        }
+        Returns: string
+      }
+      audit_event_is_listed: {
+        Args: {
+          p_data_room_id: string
+          p_event_type: string
+          p_metadata: Json
+          p_resource_type: string
+        }
+        Returns: boolean
+      }
+      audit_event_resource: {
+        Args: {
+          p_data_room_id: string
+          p_document_id: string
+          p_event_type: string
+          p_metadata: Json
+          p_resource_id: string
+          p_resource_type: string
+          p_workspace_id: string
+        }
+        Returns: {
+          resource_id: string
+          resource_kind: string
+          resource_name: string
+        }[]
+      }
       auth_user_id_by_email: { Args: { p_email: string }; Returns: string }
+      background_jobs_now: { Args: never; Returns: string }
       begin_document_artifact_upload: {
         Args: { p_candidate_token: string }
         Returns: Json
@@ -5173,6 +5538,10 @@ export type Database = {
         Returns: boolean
       }
       can_edit_workspace_documents: { Args: { ws: string }; Returns: boolean }
+      claim_background_job: {
+        Args: { p_job_id?: string; p_lease_ms: number }
+        Returns: Json
+      }
       claim_email_delivery: {
         Args: {
           p_claim_timeout?: string
@@ -5218,6 +5587,25 @@ export type Database = {
         Args: { p_at: string; p_last_seen_at: string; p_visit_id: string }
         Returns: string
       }
+      create_data_room_with_tree: {
+        Args: {
+          p_actor: Json
+          p_description: string
+          p_folders: Json
+          p_name: string
+          p_request_key: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      data_room_tree_result: {
+        Args: {
+          p_data_room_id: string
+          p_folder_keys: Json
+          p_replayed: boolean
+        }
+        Returns: Json
+      }
       delete_data_room_cascade: {
         Args: { p_data_room_id: string; p_workspace_id: string }
         Returns: {
@@ -5249,6 +5637,19 @@ export type Database = {
         }
         Returns: Json
       }
+      enqueue_background_job: {
+        Args: {
+          p_actor: Json
+          p_idempotency_key: string
+          p_max_attempts?: number
+          p_payload: Json
+          p_restart_finished?: boolean
+          p_run_after?: string
+          p_type: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       enqueue_lifecycle_email_job: {
         Args: {
           p_dedupe_key?: string
@@ -5269,6 +5670,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      fail_background_job: {
+        Args: { p_error_code: string; p_job_id: string; p_lease_token: string }
+        Returns: boolean
+      }
       feedback_data_room_id: {
         Args: { f: Database["public"]["Tables"]["feedback"]["Row"] }
         Returns: string
@@ -5277,10 +5682,15 @@ export type Database = {
         Args: { p_job_id: string; p_reason?: string; p_status: string }
         Returns: undefined
       }
+      finish_background_job: {
+        Args: { p_job_id: string; p_lease_token: string; p_progress?: Json }
+        Returns: boolean
+      }
       finish_document_artifact_upload: {
         Args: { p_candidate_token: string }
         Returns: Json
       }
+      get_background_job: { Args: { p_job_id: string }; Returns: Json }
       get_dashboard_kpis: {
         Args: { p_workspace_id: string }
         Returns: {
@@ -5580,6 +5990,63 @@ export type Database = {
       }
       invoke_lifecycle_email_worker: { Args: never; Returns: number }
       is_workspace_member: { Args: { ws: string }; Returns: boolean }
+      list_audit_actors: {
+        Args: {
+          p_data_room_id?: string
+          p_document_id?: string
+          p_workspace_id: string
+        }
+        Returns: {
+          actor_email: string
+          actor_name: string
+          actor_ref: string
+          actor_type: string
+          actor_user_id: string
+          event_count: number
+          last_event_at: string
+        }[]
+      }
+      list_audit_events: {
+        Args: {
+          p_actions?: string[]
+          p_actor_email?: string
+          p_actor_ref?: string
+          p_actor_type?: string
+          p_actor_user_id?: string
+          p_cursor_created_at?: string
+          p_cursor_id?: string
+          p_data_room_id?: string
+          p_document_id?: string
+          p_from?: string
+          p_limit?: number
+          p_to?: string
+          p_workspace_id: string
+        }
+        Returns: {
+          action: string
+          actor_email: string
+          actor_name: string
+          actor_ref: string
+          actor_type: string
+          actor_user_id: string
+          created_at: string
+          data_room_id: string
+          data_room_name: string
+          document_id: string
+          document_name: string
+          event_type: string
+          id: string
+          metadata: Json
+          resource_id: string
+          resource_kind: string
+          resource_name: string
+          resource_type: string
+        }[]
+      }
+      list_dead_background_jobs: {
+        Args: { p_limit?: number; p_type?: string }
+        Returns: Json
+      }
       list_due_founder_help_candidates: {
         Args: { p_cutoff: string; p_limit?: number; p_now?: string }
         Returns: {
@@ -5852,6 +6319,23 @@ export type Database = {
         Args: { _link_id: string; _resource_id: string }
         Returns: string
       }
+      retry_background_job: {
+        Args: {
+          p_base_ms: number
+          p_error_code: string
+          p_job_id: string
+          p_lease_token: string
+          p_max_ms: number
+        }
+        Returns: string
+      }
+      run_background_job_now: { Args: { p_job_id: string }; Returns: boolean }
+      save_background_job_progress: {
+        Args: { p_job_id: string; p_lease_token: string; p_progress: Json }
+        Returns: boolean
+      }
+      set_audit_actor: { Args: { actor: Json }; Returns: undefined }
+      set_background_job_clock: { Args: { p_now: string }; Returns: Json }
       update_workspace_user_group_atomic: {
         Args: {
           p_emails?: string[]
@@ -5879,6 +6363,10 @@ export type Database = {
       workspace_allows_new_member: { Args: { ws: string }; Returns: boolean }
       workspace_effective_plan_id: { Args: { ws: string }; Returns: string }
       workspace_has_entitlement: { Args: { ws: string }; Returns: boolean }
+      workspace_has_feature: {
+        Args: { feature: string; ws: string }
+        Returns: boolean
+      }
       workspace_name_available: {
         Args: { target_name: string }
         Returns: boolean
