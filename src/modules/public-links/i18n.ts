@@ -558,6 +558,8 @@ export type PublicMessages = {
     accessLost: string;
     downloadsDisabled: string;
     expired: string;
+    /** A ready ZIP no longer matches the viewer's access or watermark. */
+    outOfDate: string;
     failureReasons: Record<PublicJobFailureReason, string>;
   };
   /** The analytics consent banner, which follows `<html lang>`. */
@@ -1496,6 +1498,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
         "You no longer have access to this room, so the ZIP can’t be prepared or downloaded.",
       downloadsDisabled: "Downloads are turned off for this link.",
       expired: "This ZIP has expired. Prepare a new one to download the room.",
+      outOfDate:
+        "This room or your access to it has changed since this ZIP was prepared. Prepare a new one to download the room.",
       failureReasons: {
         generic:
           "Something went wrong while preparing the ZIP. Please try again.",
@@ -2042,6 +2046,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       downloadsDisabled: "Les téléchargements sont désactivés pour ce lien.",
       expired:
         "Ce ZIP a expiré. Préparez-en un nouveau pour télécharger la data room.",
+      outOfDate:
+        "Cette data room ou votre accès a changé depuis la préparation de ce ZIP. Préparez-en un nouveau pour télécharger la data room.",
       failureReasons: {
         generic:
           "Un problème est survenu pendant la préparation du ZIP. Veuillez réessayer.",
@@ -2587,6 +2593,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       downloadsDisabled: "Las descargas están desactivadas para este enlace.",
       expired:
         "Este ZIP ha caducado. Prepara uno nuevo para descargar el data room.",
+      outOfDate:
+        "Este data room o tu acceso han cambiado desde que se preparó este ZIP. Prepara uno nuevo para descargar el data room.",
       failureReasons: {
         generic: "Algo salió mal al preparar el ZIP. Inténtalo de nuevo.",
         sourceMissing:
@@ -3136,6 +3144,8 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       downloadsDisabled: "Downloads sind für diesen Link deaktiviert.",
       expired:
         "Diese ZIP-Datei ist abgelaufen. Bereite eine neue vor, um den Datenraum herunterzuladen.",
+      outOfDate:
+        "Dieser Datenraum oder dein Zugriff hat sich geändert, seit diese ZIP-Datei vorbereitet wurde. Bereite eine neue vor, um den Datenraum herunterzuladen.",
       failureReasons: {
         generic:
           "Beim Vorbereiten der ZIP-Datei ist etwas schiefgelaufen. Bitte versuche es erneut.",

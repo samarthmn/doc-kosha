@@ -26,6 +26,8 @@ type RoomZipRow = {
   viewer_key: string | null;
   viewer_email: string | null;
   link_password_stamp: string | null;
+  viewer_email_key: string | null;
+  access_fingerprint: string | null;
   run_id: string;
   status: RoomZipRecordStatus;
   storage_key: string | null;
@@ -84,6 +86,8 @@ const rowSchema = z.object({
   viewer_key: z.string().nullable(),
   viewer_email: z.string().nullable(),
   link_password_stamp: z.string().nullable(),
+  viewer_email_key: z.string().nullable(),
+  access_fingerprint: z.string().nullable(),
   run_id: idSchema,
   status: z.enum(["preparing", "ready", "failed", "expired"]),
   storage_key: z.string().nullable(),
@@ -102,7 +106,7 @@ const rowSchema = z.object({
 export type RoomZipRecord = z.infer<typeof rowSchema>;
 
 const COLUMNS =
-  "job_id, workspace_id, data_room_id, scope, folder_id, requester_kind, requester_user_id, link_id, viewer_key, viewer_email, link_password_stamp, run_id, status, storage_key, archive_name, size_bytes, file_count, total_files, writer_state, state_version, ready_at, expires_at, created_at, updated_at";
+  "job_id, workspace_id, data_room_id, scope, folder_id, requester_kind, requester_user_id, link_id, viewer_key, viewer_email, link_password_stamp, viewer_email_key, access_fingerprint, run_id, status, storage_key, archive_name, size_bytes, file_count, total_files, writer_state, state_version, ready_at, expires_at, created_at, updated_at";
 
 const parseRow = (row: unknown): RoomZipRecord | null => {
   const parsed = rowSchema.safeParse(row);
@@ -127,10 +131,18 @@ export const getRoomZipRecord = async (
   return data ? parseRow(data) : null;
 };
 
-/** Who asked, as the archive record stores it. */
+/**
+ * Who asked, as the archive record stores it. A link viewer is the browser
+ * (`viewerKey`) and the verified email it asked with (`viewerEmailKey`).
+ */
 export type RoomZipRecordRequester =
   | { kind: "member"; userId: string }
-  | { kind: "link"; linkId: string; viewerKey: string };
+  | {
+      kind: "link";
+      linkId: string;
+      viewerKey: string;
+      viewerEmailKey: string;
+    };
 
 /**
  * The requester's latest archive for this room that is still being prepared
@@ -153,7 +165,8 @@ export const findLatestRoomZipRecord = async (params: {
       : query
           .eq("requester_kind", "link")
           .eq("link_id", params.requester.linkId)
-          .eq("viewer_key", params.requester.viewerKey);
+          .eq("viewer_key", params.requester.viewerKey)
+          .eq("viewer_email_key", params.requester.viewerEmailKey);
   const { data } = await query
     .order("updated_at", { ascending: false })
     .limit(1)
@@ -198,6 +211,11 @@ export const startRoomZipRecordRun = async (input: {
           input.requester.kind === "link" ? input.requester.viewerKey : null,
         viewer_email: isLink ? input.viewerEmail : null,
         link_password_stamp: isLink ? input.linkPasswordStamp : null,
+        viewer_email_key:
+          input.requester.kind === "link"
+            ? input.requester.viewerEmailKey
+            : null,
+        access_fingerprint: null,
         run_id: input.runId,
         status: "preparing",
         storage_key: null,
@@ -217,6 +235,7 @@ export const startRoomZipRecordRun = async (input: {
 /**
  * Saves the writer state of a run, only if nobody saved since `version` was
  * read. Returns false when another worker got there first or the run changed.
+ * The first save also stores the access fingerprint of the listed files.
  */
 export const saveRoomZipWriterState = async (params: {
   jobId: string;
@@ -224,6 +243,7 @@ export const saveRoomZipWriterState = async (params: {
   version: number;
   writerState: Json;
   totalFiles?: number;
+  accessFingerprint?: string;
 }): Promise<boolean> => {
   const { data } = await recordsClient()
     .from("room_zip_jobs")
@@ -233,6 +253,9 @@ export const saveRoomZipWriterState = async (params: {
       ...(params.totalFiles === undefined
         ? {}
         : { total_files: params.totalFiles }),
+      ...(params.accessFingerprint === undefined
+        ? {}
+        : { access_fingerprint: params.accessFingerprint }),
       updated_at: new Date().toISOString(),
     })
     .eq("job_id", params.jobId)
@@ -246,7 +269,9 @@ export const saveRoomZipWriterState = async (params: {
 
 /**
  * The archive is complete. Clears what only the steps needed (the viewer's
- * email, the password stamp and the writer state).
+ * email, the password stamp and the writer state). Keeps, until the archive
+ * expires, the two digests the file route checks before handing it out: the
+ * viewer's email key and the access fingerprint.
  */
 export const markRoomZipReady = async (params: {
   jobId: string;
@@ -297,6 +322,8 @@ export const markRoomZipFailed = async (params: {
       storage_key: null,
       viewer_email: null,
       link_password_stamp: null,
+      viewer_email_key: null,
+      access_fingerprint: null,
       writer_state: null,
       expires_at: null,
       updated_at: new Date().toISOString(),
@@ -319,6 +346,8 @@ export const markRoomZipExpired = async (params: {
       storage_key: null,
       viewer_email: null,
       link_password_stamp: null,
+      viewer_email_key: null,
+      access_fingerprint: null,
       writer_state: null,
       updated_at: new Date().toISOString(),
     })

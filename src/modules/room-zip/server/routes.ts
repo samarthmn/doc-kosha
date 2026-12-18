@@ -27,7 +27,11 @@ import {
   type RoomZipRecordRequester,
 } from "@/server/jobs/roomZipRecords";
 import { linkPasswordStamp } from "@/server/linkAccessCookie";
-import { headRoomZipArchive, presignRoomZipArchive } from "@/server/storage";
+import {
+  deleteRoomZipRunObjects,
+  headRoomZipArchive,
+  presignRoomZipArchive,
+} from "@/server/storage";
 import {
   evaluateWorkspaceBandwidthLimit,
   trackWorkspaceBandwidth,
@@ -39,11 +43,15 @@ import {
 } from "@/modules/public-links/server/accessDecision";
 import {
   linkWatermarkNeedsViewerIp,
+  memberRoomAccess,
   newRoomZipRequesterToken,
   readRoomZipRequesterToken,
   ROOM_ZIP_REQUESTER_COOKIE_TTL_SECONDS,
+  roomZipAccessFingerprint,
   roomZipRequesterCookieName,
+  roomZipViewerEmailKey,
   roomZipViewerKey,
+  type RoomZipWatermarkSettings,
 } from "@/modules/room-zip/server/access";
 import { loadRoomZipSelection } from "@/modules/room-zip/server/selection";
 import { roomZipJobView } from "@/modules/room-zip/server/view";
@@ -59,7 +67,10 @@ import {
  * (`/api/data-rooms/room-zip/*`) and link viewers
  * (`/api/public/links/room-zip/*`): request, status and file. Every call
  * repeats the requester's access check; status and file answer only the
- * requester who asked.
+ * requester who asked (a link viewer: the same browser and the same verified
+ * email). The file route also hands a ready archive out only while it still
+ * matches the requester's current access (`roomZipAccessFingerprint`):
+ * otherwise 409 `ROOM_ZIP_OUT_OF_DATE`, and asking again prepares a new one.
  */
 
 // English answers. Viewers get the same refusals by `code` and read the
@@ -107,7 +118,8 @@ const backgroundUnavailable = () =>
 // --- Request ---------------------------------------------------------------
 
 type Selected =
-  { ok: true; totalFiles: number } | { ok: false; response: Response };
+  | { ok: true; totalFiles: number; fingerprint: string }
+  | { ok: false; response: Response };
 
 /** The selection and both ceilings, checked before any job is made. */
 const selectWithinCeilings = async (params: {
@@ -116,11 +128,17 @@ const selectWithinCeilings = async (params: {
   scope: RoomZipScope;
   folderId: string | null;
   permissions: RoomLinkPermissions;
-  applyWatermark: boolean;
+  /** The link's watermark settings (members: null). */
+  watermark: RoomZipWatermarkSettings | null;
 }): Promise<Selected> => {
   const result = await loadRoomZipSelection({
     supabase: createSupabaseServiceClient(),
-    ...params,
+    dataRoomId: params.dataRoomId,
+    roomName: params.roomName,
+    scope: params.scope,
+    folderId: params.folderId,
+    permissions: params.permissions,
+    applyWatermark: Boolean(params.watermark?.apply_watermark),
   });
   if (!result.ok) {
     switch (result.reason) {
@@ -178,7 +196,16 @@ const selectWithinCeilings = async (params: {
       ),
     };
   }
-  return { ok: true, totalFiles: entries.length };
+  return {
+    ok: true,
+    totalFiles: entries.length,
+    fingerprint: roomZipAccessFingerprint({
+      scope: params.scope,
+      folderId: params.folderId,
+      entries,
+      watermark: params.watermark,
+    }),
+  };
 };
 
 const tooManyFiles = () =>
@@ -219,9 +246,25 @@ const isExpired = (record: RoomZipRecord | null, now: Date): boolean =>
   !record.expires_at ||
   new Date(record.expires_at) <= now;
 
+/** The requester as the job's payload names it (ids and the browser key). */
+const payloadRequester = (
+  requester: RoomZipRecordRequester,
+): RoomZipPayload["requester"] =>
+  requester.kind === "member"
+    ? { kind: "member", userId: requester.userId }
+    : {
+        kind: "link",
+        linkId: requester.linkId,
+        viewerKey: requester.viewerKey,
+      };
+
 /**
  * Starts the requester's job for this selection, or returns the one that
- * is already being prepared or ready. A failed or expired one starts again.
+ * is already being prepared or ready. A failed or expired one starts again,
+ * and so does a ready one made for another verified email in this browser or
+ * that no longer matches the requester's access (`fingerprint`); its archive
+ * is deleted first. Null while another verified email's job of this browser
+ * is still being prepared.
  */
 const startJob = async (params: {
   requester: RoomZipRecordRequester;
@@ -230,10 +273,11 @@ const startJob = async (params: {
   scope: RoomZipScope;
   folderId: string | null;
   totalFiles: number;
+  fingerprint: string;
   viewerEmail: string | null;
   linkPasswordStamp: string | null;
   audience: "member" | "viewer";
-}): Promise<RoomZipJobResponse> => {
+}): Promise<RoomZipJobResponse | null> => {
   const folderId = params.scope === "folder" ? params.folderId : null;
   const payload: RoomZipPayload = {
     runId: randomUUID(),
@@ -241,7 +285,7 @@ const startJob = async (params: {
     dataRoomId: params.dataRoomId,
     scope: params.scope,
     folderId,
-    requester: params.requester,
+    requester: payloadRequester(params.requester),
     requestedAt: new Date().toISOString(),
   };
   const enqueueInput = {
@@ -260,11 +304,38 @@ const startJob = async (params: {
   if (!result.created) {
     const existing = await getRoomZipRecord(result.id);
     const now = await jobsNow();
+    // The job key names the browser; the record also names the verified
+    // email it was made for.
+    const sameViewer =
+      params.requester.kind === "member" ||
+      existing?.viewer_email_key === params.requester.viewerEmailKey;
+    const outOfDate =
+      result.status === "succeeded" &&
+      existing !== null &&
+      !isExpired(existing, now) &&
+      (!sameViewer || existing.access_fingerprint !== params.fingerprint);
+    if (outOfDate && existing) {
+      // The ready archive no longer matches this access: never kept for it.
+      const deleted = await deleteRoomZipRunObjects(
+        existing.workspace_id,
+        existing.job_id,
+        existing.run_id,
+      );
+      if (!deleted.ok) {
+        console.warn("[room-zip] an out-of-date archive was not deleted", {
+          jobId: existing.job_id,
+          status: deleted.status,
+        });
+      }
+    }
     if (
       result.status === "dead" ||
-      (result.status === "succeeded" && isExpired(existing, now))
+      (result.status === "succeeded" && isExpired(existing, now)) ||
+      outOfDate
     ) {
       result = await enqueueJob({ ...enqueueInput, restartFinished: true });
+    } else if (!sameViewer) {
+      return null;
     }
   }
   if (result.created || result.restarted) {
@@ -309,16 +380,81 @@ const ownedRecord = async (params: {
       ? record
       : null;
   }
+  // The verified email the viewer asked with must be the current one. Once
+  // a failed or expired archive drops its key, only its state is left to see.
+  const sameEmail = record.viewer_email_key
+    ? record.viewer_email_key === params.requester.viewerEmailKey
+    : record.status === "failed" || record.status === "expired";
   return record.requester_kind === "link" &&
     record.link_id === params.requester.linkId &&
-    record.viewer_key === params.requester.viewerKey
+    record.viewer_key === params.requester.viewerKey &&
+    sameEmail
     ? record
     : null;
 };
 
-/** A ready archive's download URL, or the refusal. */
+/** Another verified email's ZIP is still being prepared in this browser. */
+const anotherViewersZip = () =>
+  json(
+    {
+      error: "Another ZIP is being prepared in this browser. Try again later.",
+      code: ROOM_ZIP_REFUSAL_CODES.notReady,
+    },
+    409,
+  );
+
+const outOfDateResponse = () =>
+  json({ error: EN.outOfDate, code: ROOM_ZIP_REFUSAL_CODES.outOfDate }, 409);
+
+/**
+ * Null when the ready archive still holds exactly what the requester's
+ * current access gives (same scope, same files and versions, same required
+ * watermark); otherwise the refusal.
+ */
+const archiveStillMatches = async (
+  record: RoomZipRecord,
+  access: {
+    permissions: RoomLinkPermissions;
+    watermark: RoomZipWatermarkSettings | null;
+  },
+): Promise<Response | null> => {
+  if (!record.access_fingerprint) return outOfDateResponse();
+  const result = await loadRoomZipSelection({
+    supabase: createSupabaseServiceClient(),
+    dataRoomId: record.data_room_id,
+    roomName: null,
+    scope: record.scope,
+    folderId: record.folder_id,
+    permissions: access.permissions,
+    applyWatermark: Boolean(access.watermark?.apply_watermark),
+  });
+  if (!result.ok) {
+    if (result.reason !== "unavailable") return outOfDateResponse();
+    console.error("[room-zip] room lists did not load for a ready archive", {
+      jobId: record.job_id,
+      reason: result.detail,
+    });
+    return json(
+      { error: "This room's files couldn't load.", code: LIST_INCOMPLETE_CODE },
+      503,
+    );
+  }
+  const current = roomZipAccessFingerprint({
+    scope: record.scope,
+    folderId: record.folder_id,
+    entries: result.selection.entries,
+    watermark: access.watermark,
+  });
+  return current === record.access_fingerprint ? null : outOfDateResponse();
+};
+
+/**
+ * A ready archive's download URL, or the refusal. `stillMatches` runs once
+ * the archive is known to be ready and not expired, before any URL is made.
+ */
 const archiveUrl = async (
   record: RoomZipRecord,
+  stillMatches: () => Promise<Response | null>,
 ): Promise<
   | { ok: true; url: string; fileName: string; sizeBytes: number }
   | { ok: false; response: Response }
@@ -346,6 +482,8 @@ const archiveUrl = async (
       ),
     };
   }
+  const refused = await stillMatches();
+  if (refused) return { ok: false, response: refused };
   const head = await headRoomZipArchive(record.storage_key);
   if (!head.ok) {
     return {
@@ -435,7 +573,7 @@ export const handleMemberRoomZipRequest = (req: NextRequest) =>
       scope: body.scope,
       folderId,
       permissions: { restricted: false },
-      applyWatermark: false,
+      watermark: null,
     });
     if (!selected.ok) return selected.response;
 
@@ -446,11 +584,12 @@ export const handleMemberRoomZipRequest = (req: NextRequest) =>
       scope: body.scope,
       folderId,
       totalFiles: selected.totalFiles,
+      fingerprint: selected.fingerprint,
       viewerEmail: null,
       linkPasswordStamp: null,
       audience: "member",
     });
-    return json(response, 202);
+    return response ? json(response, 202) : anotherViewersZip();
   });
 
 /** `POST /api/data-rooms/room-zip/status` */
@@ -488,7 +627,24 @@ export const handleMemberRoomZipFile = (req: NextRequest) =>
       requester: { kind: "member", userId: member.userId },
     });
     if (!record) return notFound();
-    const archive = await archiveUrl(record);
+    const archive = await archiveUrl(record, async () => {
+      // The member's room access, as every step of the job checks it.
+      const access = await memberRoomAccess({
+        userId: member.userId,
+        workspaceId: member.room.workspace_id,
+        dataRoomId: member.room.id,
+      });
+      if (access === "unavailable") {
+        return json({ error: "Access could not be checked" }, 503);
+      }
+      if (access === "denied") {
+        return json({ error: EN.accessLost }, 403);
+      }
+      return archiveStillMatches(record, {
+        permissions: { restricted: false },
+        watermark: null,
+      });
+    });
     if (!archive.ok) return archive.response;
     return json(
       {
@@ -561,7 +717,7 @@ export const handlePublicRoomZipRequest = (req: NextRequest) =>
       scope: body.scope,
       folderId,
       permissions,
-      applyWatermark: Boolean(link.apply_watermark),
+      watermark: link,
     });
     if (!selected.ok) return selected.response;
 
@@ -573,16 +729,22 @@ export const handlePublicRoomZipRequest = (req: NextRequest) =>
         kind: "link",
         linkId: body.linkId,
         viewerKey: roomZipViewerKey(body.linkId, token),
+        viewerEmailKey: roomZipViewerEmailKey(
+          body.linkId,
+          viewer.verifiedEmail,
+        ),
       },
       workspaceId: link.workspace_id,
       dataRoomId: room.id,
       scope: body.scope,
       folderId,
       totalFiles: selected.totalFiles,
+      fingerprint: selected.fingerprint,
       viewerEmail: viewer.verifiedEmail,
       linkPasswordStamp: linkPasswordStamp(link.password_hash),
       audience: "viewer",
     });
+    if (!result) return anotherViewersZip();
     const response = json(result, 202);
     setRequesterCookie(response, body.dataRoomId, body.linkId, token);
     return response;
@@ -607,6 +769,10 @@ export const handlePublicRoomZipStatus = (req: NextRequest) =>
       kind: "link" as const,
       linkId: body.linkId,
       viewerKey: roomZipViewerKey(body.linkId, token),
+      viewerEmailKey: roomZipViewerEmailKey(
+        body.linkId,
+        decision.viewer.verifiedEmail,
+      ),
     };
     const record = body.jobId
       ? await ownedRecord({
@@ -634,7 +800,7 @@ export const handlePublicRoomZipFile = (req: NextRequest) =>
       dataRoomId: body.dataRoomId,
     });
     if (!decision.allowed) return decision.response;
-    const { link } = decision;
+    const { link, permissions, viewer } = decision;
     if (linkWatermarkNeedsViewerIp(link)) {
       // The watermark now needs the viewer's IP: the archive lacks it.
       return json(
@@ -655,10 +821,18 @@ export const handlePublicRoomZipFile = (req: NextRequest) =>
         kind: "link",
         linkId: body.linkId,
         viewerKey: roomZipViewerKey(body.linkId, token),
+        viewerEmailKey: roomZipViewerEmailKey(
+          body.linkId,
+          viewer.verifiedEmail,
+        ),
       },
     });
     if (!record) return notFound();
-    const archive = await archiveUrl(record);
+    // The access decided above, on this request's own cookies, must still
+    // give exactly what the archive holds.
+    const archive = await archiveUrl(record, () =>
+      archiveStillMatches(record, { permissions, watermark: link }),
+    );
     if (!archive.ok) return archive.response;
 
     const bandwidth = await evaluateWorkspaceBandwidthLimit(

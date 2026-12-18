@@ -43,8 +43,8 @@ Names match `PUBLIC_LINK_GATE_ORDER` in `accessDecision.ts`.
 | Public comment routes                                 | `comments.list`, `comments.read`, `comments.create`, `comments.reply`, `comments.resolve`, `comments.delete` | link, availability, entitlement, comments option, access cookie, allow list, email verification, NDA signature with a ready PDF, room status. Variant (a).                                                                                                                              |
 | `POST /api/public/links/room-zip/request`             | `room-zip.request`                                                                                           | link, availability, entitlement, downloads allowed, access cookie, email verification + lists, NDA, room status, room permissions (applied per file by the job). Then: background jobs on, no IP in the required watermark, bandwidth, the two ceilings.                                |
 | `room.zip` job, every step                            | `room-zip.request`                                                                                           | Same gates, on the viewer's stored link, email and password stamp; then per file: still in the room, same version, room permissions (nested folders), no IP in the required watermark. Any refusal fails the whole job.                                                                 |
-| `POST /api/public/links/room-zip/status`              | `room-zip.status`                                                                                            | Same as `room-zip.request`, then the requester cookie (only the browser that asked sees the job).                                                                                                                                                                                       |
-| `POST /api/public/links/room-zip/file`                | `room-zip.file`                                                                                              | Same as `room-zip.request`, then no IP in the required watermark, the requester cookie, archive ready and not expired, bandwidth.                                                                                                                                                       |
+| `POST /api/public/links/room-zip/status`              | `room-zip.status`                                                                                            | Same as `room-zip.request`, then the requester (only the browser that asked, with the same verified email, sees the job).                                                                                                                                                               |
+| `POST /api/public/links/room-zip/file`                | `room-zip.file`                                                                                              | Same as `room-zip.request`, then no IP in the required watermark, the requester (browser and verified email), archive ready and not expired, the archive still matches the viewer's current access (409 `ROOM_ZIP_OUT_OF_DATE` otherwise), bandwidth.                                   |
 | `POST /api/public/links/clear-session`                | none                                                                                                         | Exempt: see below.                                                                                                                                                                                                                                                                      |
 
 ## Gate table
@@ -114,6 +114,20 @@ Column meanings:
   includes the viewer's IP address gets no background ZIP (409
   `ROOM_ZIP_IP_WATERMARK`), because a job runs later and DocKosha never
   stores IP addresses. Its direct downloads are unchanged.
+- **`room-zip.file`: a ready archive is checked again.** The decision runs on
+  the request's own cookies. The archive goes only to the viewer it was made
+  for: the same browser (requester cookie) and the same verified email (a
+  keyed digest of it, kept with the job until the archive expires). Another
+  viewer, even in the same browser, gets 404 `ROOM_ZIP_NOT_FOUND`; when they
+  ask for a ZIP themselves, the browser's job starts again for them (409
+  `ROOM_ZIP_NOT_READY` while the other one is still being prepared). Then the
+  files the viewer may take now (ids and versions, watermarked or not), the
+  scope and the required watermark settings must give the same keyed digest
+  the job stored when it listed the files. Lost folder access, a new or
+  removed file, or a watermark that became required answers 409
+  `ROOM_ZIP_OUT_OF_DATE`; asking again deletes that archive and prepares a
+  new one. Members get the same check, with their room access re-checked
+  (403 when it is gone).
 - **Rooms over 20,000 files.** `resolve` on a room link, the member's room
   page and the direct ZIPs load room lists of up to 100,000 rows
   (`ROOM_LIST_MAX_ROWS`), so such a room opens. A direct ZIP over the

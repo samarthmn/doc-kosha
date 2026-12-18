@@ -31,6 +31,11 @@ export const ROOM_ZIP_REFUSAL_CODES = {
   notFound: "ROOM_ZIP_NOT_FOUND",
   notReady: "ROOM_ZIP_NOT_READY",
   expired: "ROOM_ZIP_EXPIRED",
+  /**
+   * A ready archive no longer matches the requester's access (files they may
+   * take, the required watermark): it is not handed out; ask for a new one.
+   */
+  outOfDate: "ROOM_ZIP_OUT_OF_DATE",
 } as const;
 
 export type RoomZipRefusalCode =

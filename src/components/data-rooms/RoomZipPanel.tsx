@@ -81,6 +81,12 @@ const refusalCopy = (
         title: m.failedTitle,
         description: m.downloadsDisabled,
       };
+    case "outOfDate":
+      return {
+        tone: "neutral",
+        title: m.requestTitle,
+        description: m.outOfDate,
+      };
     case "requestFailed":
       return {
         tone: "problem",
@@ -187,7 +193,8 @@ export const RoomZipPanel: React.FC<RoomZipPanelProps> = ({
     (state.phase === "job" &&
       ((job?.state === "failed" && job.recoverable) ||
         job?.state === "expired")) ||
-    (state.phase === "refused" && state.refusal === "requestFailed");
+    (state.phase === "refused" &&
+      (state.refusal === "requestFailed" || state.refusal === "outOfDate"));
 
   return (
     <SurfaceCard
@@ -326,7 +333,10 @@ export const RoomZipPanel: React.FC<RoomZipPanelProps> = ({
               onClick={onRetry}
             >
               <ArrowClockwise className="size-4" aria-hidden="true" />
-              {job?.state === "expired" ? m.prepareAgain : m.retry}
+              {job?.state === "expired" ||
+              (state.phase === "refused" && state.refusal === "outOfDate")
+                ? m.prepareAgain
+                : m.retry}
             </Button>
           </div>
         ) : null}

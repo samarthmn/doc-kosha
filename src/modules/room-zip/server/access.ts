@@ -73,6 +73,75 @@ export const roomZipViewerKey = (linkId: string, token: string): string =>
     .update(`room-zip-viewer:${linkId.toLowerCase()}:${token}`)
     .digest("base64url");
 
+/**
+ * The non-secret key of the verified email a link viewer asked with (or of
+ * having none), bound to the link. Stored with the job instead of the email
+ * once the archive is ready, so the archive goes only to the viewer it was
+ * made for: another viewer who verifies in the same browser has another
+ * key. Kept only on the archive record, never in the job's key or payload.
+ */
+export const roomZipViewerEmailKey = (
+  linkId: string,
+  verifiedEmail: string | null,
+): string =>
+  createHmac("sha256", serverEnv.COOKIE_SECRET)
+    .update(
+      `room-zip-viewer-email:${linkId.toLowerCase()}:${(verifiedEmail ?? "").trim().toLowerCase()}`,
+    )
+    .digest("base64url");
+
+// --- Access fingerprint ----------------------------------------------------
+
+/** The link settings that decide how an archive's files are watermarked. */
+export type RoomZipWatermarkSettings = {
+  apply_watermark: boolean | null;
+  watermark_id?: string | null;
+  dynamic_watermark_email?: boolean | null;
+  dynamic_watermark_datetime?: boolean | null;
+};
+
+/**
+ * A non-secret keyed digest of what an archive holds under the requester's
+ * access: its scope, every file (document id, file version, watermarked or
+ * not) and the link's required watermark settings (members: none). The job
+ * stores it when it lists the files; the file route computes it again from
+ * the requester's current access and hands the archive out only when both
+ * match. (An IP line in the watermark refuses the background ZIP before
+ * this, so it is not part of the digest.)
+ */
+export const roomZipAccessFingerprint = (params: {
+  scope: "room" | "folder";
+  folderId: string | null;
+  entries: readonly {
+    documentId: string;
+    storagePath: string;
+    mode: "raw" | "watermark";
+  }[];
+  watermark: RoomZipWatermarkSettings | null;
+}): string => {
+  const watermark = params.watermark?.apply_watermark
+    ? {
+        id: params.watermark.watermark_id ?? null,
+        email: Boolean(params.watermark.dynamic_watermark_email),
+        datetime: Boolean(params.watermark.dynamic_watermark_datetime),
+      }
+    : null;
+  const files = params.entries
+    .map((entry) => `${entry.documentId}|${entry.mode}|${entry.storagePath}`)
+    .sort();
+  return createHmac("sha256", serverEnv.COOKIE_SECRET)
+    .update(
+      JSON.stringify({
+        v: 1,
+        scope: params.scope,
+        folderId: params.scope === "folder" ? params.folderId : null,
+        watermark,
+        files,
+      }),
+    )
+    .digest("base64url");
+};
+
 // --- Watermark rule --------------------------------------------------------
 
 /**

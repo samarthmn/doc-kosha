@@ -55,6 +55,7 @@ import {
 } from "@/modules/public-links/server/accessDecision";
 import {
   memberRoomAccess,
+  roomZipAccessFingerprint,
   viewerStepAccess,
 } from "@/modules/room-zip/server/access";
 import {
@@ -83,7 +84,9 @@ import {
  * access, disabled downloads or room, a missing or changed file, a required
  * watermark that cannot be applied, or a ceiling crossed while running. The
  * archive is deleted `BACKGROUND_ZIP_RETENTION_MS` after it is ready by a
- * `room.zip.cleanup` job.
+ * `room.zip.cleanup` job. Step 1 also stores the access fingerprint of the
+ * listed files; the file route hands the archive out only while the
+ * requester's current access gives the same one.
  *
  * Fencing: the writer state carries a version; a step saves only over the
  * version it started from, so of two workers on one job only one step counts.
@@ -515,6 +518,15 @@ const planRun = async (
     version: record.state_version,
     writerState: state as unknown as Json,
     totalFiles: plan.length,
+    // What the archive holds under the access checked in this step; the file
+    // route hands the archive out only while the requester's access still
+    // gives the same.
+    accessFingerprint: roomZipAccessFingerprint({
+      scope: payload.scope,
+      folderId: payload.folderId,
+      entries,
+      watermark: access.link,
+    }),
   });
   if (!saved) {
     await abortRoomZipArchiveUpload({

@@ -30,6 +30,7 @@ export type RoomZipRefusal =
   | "backgroundUnavailable"
   | "accessLost"
   | "downloadsDisabled"
+  | "outOfDate"
   | "requestFailed";
 
 export type RoomZipPanelState =
@@ -76,6 +77,8 @@ const refusalFor = (status: number, body: ErrorBody | null): RoomZipRefusal => {
       return "ipWatermark";
     case ROOM_ZIP_REFUSAL_CODES.backgroundUnavailable:
       return "backgroundUnavailable";
+    case ROOM_ZIP_REFUSAL_CODES.outOfDate:
+      return "outOfDate";
     default:
       break;
   }
@@ -340,7 +343,10 @@ export const useRoomZipJob = (options: {
         );
         return;
       }
-      if ([401, 403, 410].includes(res.status)) {
+      if (
+        [401, 403, 410].includes(res.status) ||
+        errorBody?.code === ROOM_ZIP_REFUSAL_CODES.outOfDate
+      ) {
         refuse(
           refusalFor(res.status, errorBody),
           job.scope,
