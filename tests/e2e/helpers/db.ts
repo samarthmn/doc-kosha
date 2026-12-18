@@ -11,6 +11,10 @@ type DocumentVersionRow =
 type DataRoomRow = Database["public"]["Tables"]["data_rooms"]["Row"];
 type FolderRow = Database["public"]["Tables"]["folders"]["Row"];
 type NdaSignatureRow = Database["public"]["Tables"]["nda_signatures"]["Row"];
+type LinkVisitRow = Database["public"]["Tables"]["link_visits"]["Row"];
+type FeedbackRow = Database["public"]["Tables"]["feedback"]["Row"];
+type LifecycleEmailJobRow =
+  Database["public"]["Tables"]["lifecycle_email_jobs"]["Row"];
 type WorkspaceStorageCurrentRow =
   Database["public"]["Tables"]["workspace_storage_current"]["Row"];
 type WorkspaceBandwidthDailyRow =
@@ -406,6 +410,10 @@ export const insertDocumentFixture = async (args: {
   conversionClaimId?: string | null;
   folderId?: string | null;
   dataRoomId?: string | null;
+  /** Defaults to "pdf". */
+  fileType?: string;
+  /** Defaults to 64. */
+  sizeBytes?: number;
 }): Promise<DocumentRow> => {
   const { data, error } = await getServiceClient()
     .from("documents")
@@ -414,8 +422,8 @@ export const insertDocumentFixture = async (args: {
       workspace_id: args.workspaceId,
       created_by: args.createdBy,
       title: args.title,
-      file_type: "pdf",
-      size_bytes: 64,
+      file_type: args.fileType ?? "pdf",
+      size_bytes: args.sizeBytes ?? 64,
       storage_path: args.storagePath,
       converted_storage_path: args.convertedStoragePath ?? null,
       conversion_status: args.conversionClaimId ? "in_progress" : "completed",
@@ -602,6 +610,32 @@ export const setDocumentConversionState = async (args: {
   }
 };
 
+/**
+ * Marks a document's preview as failed with the engine error code the
+ * processing runner would store, without running the engine.
+ */
+export const setDocumentConversionFailure = async (args: {
+  documentId: string;
+  workspaceId: string;
+  failureCode: string;
+}): Promise<void> => {
+  const { data, error } = await getServiceClient()
+    .from("documents")
+    .update({
+      conversion_status: "failed",
+      conversion_claim_id: null,
+      conversion_fallback_reason: args.failureCode,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", args.documentId)
+    .eq("workspace_id", args.workspaceId)
+    .select("id")
+    .maybeSingle();
+  if (error || !data) {
+    throw new Error(`Failed to mark the preview failed: ${error?.message}`);
+  }
+};
+
 export const waitForPreviousVersion = async (documentId: string) => {
   const deadline = Date.now() + 60_000;
   const svc = getServiceClient();
@@ -676,6 +710,107 @@ export const insertLink = async (
   if (error || !data)
     throw new Error(`Failed to insert link: ${error?.message}`);
   return data;
+};
+
+export const setLinkEmailNotify = async (
+  linkId: string,
+  enabled: boolean,
+): Promise<void> => {
+  const { error } = await getServiceClient()
+    .from("links")
+    .update({ email_notify: enabled })
+    .eq("id", linkId);
+  if (error) {
+    throw new Error(`Failed to set link email notifications: ${error.message}`);
+  }
+};
+
+// Sets or clears a link's password, as the owner's link editor does.
+export const setLinkPasswordHash = async (
+  linkId: string,
+  passwordHash: string | null,
+): Promise<void> => {
+  const { error } = await getServiceClient()
+    .from("links")
+    .update({ password_hash: passwordHash })
+    .eq("id", linkId);
+  if (error) {
+    throw new Error(`Failed to set link password: ${error.message}`);
+  }
+};
+
+// The visits the public events route recorded for a link, oldest first.
+export const getLinkVisits = async (
+  linkId: string,
+): Promise<LinkVisitRow[]> => {
+  const { data, error } = await getServiceClient()
+    .from("link_visits")
+    .select("*")
+    .eq("link_id", linkId)
+    .order("started_at", { ascending: true });
+  if (error) throw new Error(`Failed to read link visits: ${error.message}`);
+  return data ?? [];
+};
+
+// The view-alert jobs queued for a link's visits.
+export const getViewAlertJobs = async (
+  linkId: string,
+): Promise<LifecycleEmailJobRow[]> => {
+  const { data, error } = await getServiceClient()
+    .from("lifecycle_email_jobs")
+    .select("*")
+    .eq("email_key", "view-alert")
+    .like("dedupe_key", `view-alert:${linkId}:%`);
+  if (error)
+    throw new Error(`Failed to read view-alert jobs: ${error.message}`);
+  return data ?? [];
+};
+
+// The dedupe key of the view-alert job for one visit of a session. A
+// session's first visit has the plain key; each later visit (the session's
+// next event after an alert starts one) adds its visit number.
+export const viewAlertJobKey = (
+  linkId: string,
+  sessionId: string,
+  visitNumber = 1,
+): string =>
+  visitNumber > 1
+    ? `view-alert:${linkId}:${sessionId}:${visitNumber}`
+    : `view-alert:${linkId}:${sessionId}`;
+
+// A view-alert job ends "sent" or "skipped"; the queue tries a "failed" one
+// again.
+const FINISHED_VIEW_ALERT_JOB_STATUSES: ReadonlySet<string> = new Set([
+  "sent",
+  "skipped",
+]);
+
+// Waits until the link has view-alert jobs and every one of them has
+// finished, then returns each job's status by dedupe key. From then on no
+// alert for the link is on its way, so a check for "no other alert" cannot
+// pass just by looking too early.
+export const waitForFinishedViewAlertJobs = async (
+  linkId: string,
+  options: { timeoutMs?: number } = {},
+): Promise<Record<string, string>> => {
+  const deadline = Date.now() + (options.timeoutMs ?? 150_000);
+  let statuses: Record<string, string> = {};
+  while (Date.now() <= deadline) {
+    const jobs = await getViewAlertJobs(linkId);
+    statuses = Object.fromEntries(
+      jobs.map((job) => [job.dedupe_key, job.status]),
+    );
+    if (
+      jobs.length > 0 &&
+      jobs.every((job) => FINISHED_VIEW_ALERT_JOB_STATUSES.has(job.status))
+    ) {
+      return statuses;
+    }
+    await sleep(500);
+  }
+  throw new Error(
+    `Timed out waiting for the view-alert jobs of link ${linkId} to finish: ${JSON.stringify(statuses)}`,
+  );
 };
 
 export const revokeLink = async (linkId: string): Promise<void> => {
@@ -1000,6 +1135,34 @@ export const waitForViewerAnalytics = async (args: {
   throw new Error("Timed out waiting for viewer analytics");
 };
 
+// Everything a link's views have recorded: view count, reading time and
+// per-viewer records (the visit state behind revisit counts).
+export const getLinkAnalyticsTotals = async (
+  linkId: string,
+): Promise<{ views: number; timeMs: number; viewers: number }> => {
+  const svc = getServiceClient();
+  const { data, error } = await svc
+    .from("analytics_v2_resources_daily")
+    .select("total_views, total_time_ms")
+    .eq("link_id", linkId);
+  if (error) {
+    throw new Error(`Failed to read link analytics: ${error.message}`);
+  }
+  const { count, error: viewerError } = await svc
+    .from("analytics_v2_viewer_state")
+    .select("viewer_key", { count: "exact", head: true })
+    .eq("link_id", linkId);
+  if (viewerError) {
+    throw new Error(`Failed to read link viewers: ${viewerError.message}`);
+  }
+  const rows = data ?? [];
+  return {
+    views: rows.reduce((sum, row) => sum + Number(row.total_views), 0),
+    timeMs: rows.reduce((sum, row) => sum + Number(row.total_time_ms), 0),
+    viewers: count ?? 0,
+  };
+};
+
 export const waitForFeedback = async (linkId: string) => {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
@@ -1014,18 +1177,17 @@ export const waitForFeedback = async (linkId: string) => {
   throw new Error("Timed out waiting for feedback row");
 };
 
-export const waitForQa = async (linkId: string) => {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    const { data, error } = await getServiceClient()
-      .from("qas")
-      .select("id")
-      .eq("link_id", linkId)
-      .limit(1);
-    if (!error && data?.[0]) return data[0];
-    await sleep(500);
-  }
-  throw new Error("Timed out waiting for Q&A row");
+// The feedback the events route saved for a link, oldest first.
+export const getFeedbackRows = async (
+  linkId: string,
+): Promise<FeedbackRow[]> => {
+  const { data, error } = await getServiceClient()
+    .from("feedback")
+    .select("*")
+    .eq("link_id", linkId)
+    .order("created_at", { ascending: true });
+  if (error) throw new Error(`Failed to read feedback: ${error.message}`);
+  return data ?? [];
 };
 
 export const waitForNdaSignature = async (args: {

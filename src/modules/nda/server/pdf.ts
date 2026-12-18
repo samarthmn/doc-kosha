@@ -6,7 +6,14 @@ import {
   type PDFPage,
   type PDFFont,
 } from "pdf-lib";
+import {
+  formatNdaDate,
+  formatNdaDateTime,
+  getNdaAgreementText,
+  type NdaAgreementText,
+} from "@/modules/nda/agreementText";
 import { parseNdaSignatureImageDataUrl } from "@/modules/nda/server/signaturePayload";
+import type { PublicLanguage } from "@/modules/public-links/types";
 
 type GenerateSignedNdaPdfInput = {
   workspaceName: string;
@@ -17,6 +24,8 @@ type GenerateSignedNdaPdfInput = {
   signedDateTime: Date | string | number;
   signatureDataUrl: string;
   bodyHtml: string;
+  /** The link's language for the agreement's own labels and date; English by default. */
+  language?: PublicLanguage;
 };
 
 type TextStyle = {
@@ -140,24 +149,6 @@ const toDate = (value: Date | string | number): Date => {
   }
   return parsed;
 };
-
-const formatDate = (date: Date): string =>
-  new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  }).format(date);
-
-const formatDateTime = (date: Date): string =>
-  new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: "UTC",
-    timeZoneName: "short",
-  }).format(date);
 
 const normalizeInlineText = (value: string): string =>
   value.replace(/\u00a0/g, " ").replace(/\s+/g, " ");
@@ -616,8 +607,11 @@ const measureWrappedRunsHeight = (
   width: number,
 ): number => layoutRuns(fonts, runs, fontSize, width).length * lineHeight;
 
-const drawCenteredTitle = (context: RenderContext): void => {
-  const title = "Non-Disclosure Agreement";
+const drawCenteredTitle = (
+  context: RenderContext,
+  text: NdaAgreementText,
+): void => {
+  const title = text.title;
   const width = context.fonts.bold.widthOfTextAtSize(title, TITLE_FONT_SIZE);
   const x = (context.pageWidth - width) / 2;
 
@@ -640,29 +634,34 @@ const drawMetaBox = (
     receivingPartyEmail: string;
     documentTitle: string;
     effectiveDateFormatted: string;
+    text: NdaAgreementText;
   },
 ): void => {
+  const { text } = input;
   const innerWidth =
     context.pageWidth - context.leftMargin - context.rightMargin - 40;
   const rows: RichTextRun[][] = [
     [
-      { text: "Disclosing Party: ", style: { bold: true } },
+      { text: `${text.disclosingParty}${text.colon} `, style: { bold: true } },
       { text: input.workspaceName, style: {} },
     ],
     [
-      { text: "Receiving Party: ", style: { bold: true } },
+      { text: `${text.receivingParty}${text.colon} `, style: { bold: true } },
       { text: input.receivingPartyName, style: {} },
     ],
     [
-      { text: "Receiving Party Email: ", style: { bold: true } },
+      {
+        text: `${text.receivingPartyEmail}${text.colon} `,
+        style: { bold: true },
+      },
       { text: input.receivingPartyEmail, style: {} },
     ],
     [
-      { text: "Covered Document: ", style: { bold: true } },
+      { text: `${text.coveredDocument}${text.colon} `, style: { bold: true } },
       { text: input.documentTitle, style: {} },
     ],
     [
-      { text: "Effective Date: ", style: { bold: true } },
+      { text: `${text.effectiveDate}${text.colon} `, style: { bold: true } },
       { text: input.effectiveDateFormatted, style: {} },
     ],
   ];
@@ -853,8 +852,10 @@ const drawSignatureSection = async (
     receivingPartyEmail: string;
     signedDateTimeFormatted: string;
     signatureDataUrl: string;
+    text: NdaAgreementText;
   },
 ): Promise<void> => {
+  const { text } = input;
   const sectionEstimate = 220;
   ensureSpace(context, sectionEstimate);
 
@@ -867,7 +868,7 @@ const drawSignatureSection = async (
   });
   context.cursorY -= 20;
 
-  const header = "Receiving Party Acknowledgement";
+  const header = text.acknowledgement;
   context.page.drawText(header, {
     x: context.leftMargin,
     y: context.cursorY - 14,
@@ -879,15 +880,15 @@ const drawSignatureSection = async (
 
   const details: RichTextRun[][] = [
     [
-      { text: "Name: ", style: { bold: true } },
+      { text: `${text.name}${text.colon} `, style: { bold: true } },
       { text: input.receivingPartyName, style: {} },
     ],
     [
-      { text: "Email: ", style: { bold: true } },
+      { text: `${text.email}${text.colon} `, style: { bold: true } },
       { text: input.receivingPartyEmail, style: {} },
     ],
     [
-      { text: "Date Signed: ", style: { bold: true } },
+      { text: `${text.dateSigned}${text.colon} `, style: { bold: true } },
       { text: input.signedDateTimeFormatted, style: {} },
     ],
   ];
@@ -915,7 +916,7 @@ const drawSignatureSection = async (
   });
   context.cursorY -= box.height + 18;
 
-  const footnote = `Signed electronically on ${input.signedDateTimeFormatted}`;
+  const footnote = `${text.signedElectronicallyOn} ${input.signedDateTimeFormatted}`;
   drawWrappedRuns(context, [{ text: footnote, style: {} }], {
     x: context.leftMargin,
     width: context.pageWidth - context.leftMargin - context.rightMargin,
@@ -932,17 +933,24 @@ export const generateSignedNdaPdf = async (
   const bodyBlocks = parseNdaBodyHtml(input.bodyHtml);
   const effectiveDate = toDate(input.effectiveDate);
   const signedDateTime = toDate(input.signedDateTime);
-  const effectiveDateFormatted = formatDate(effectiveDate);
-  const signedDateTimeFormatted = formatDateTime(signedDateTime);
+  const language = input.language ?? "en";
+  const text = getNdaAgreementText(language);
+  const effectiveDateFormatted = formatNdaDate(effectiveDate, language);
+  const signedDateTimeFormatted = formatNdaDateTime(
+    signedDateTime,
+    language,
+    "UTC",
+  );
 
   const context = await createRenderContext();
-  drawCenteredTitle(context);
+  drawCenteredTitle(context, text);
   drawMetaBox(context, {
     workspaceName: input.workspaceName || "The Workspace",
     receivingPartyName: input.receivingPartyName || "",
     receivingPartyEmail: input.receivingPartyEmail || "",
     documentTitle: input.documentTitle || "Document",
     effectiveDateFormatted,
+    text,
   });
   drawBodyBlocks(context, bodyBlocks);
   await drawSignatureSection(context, {
@@ -950,6 +958,7 @@ export const generateSignedNdaPdf = async (
     receivingPartyEmail: input.receivingPartyEmail || "",
     signedDateTimeFormatted,
     signatureDataUrl: input.signatureDataUrl,
+    text,
   });
 
   return await context.pdfDoc.save();

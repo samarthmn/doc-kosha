@@ -7,6 +7,7 @@ import { CaretRight, FolderSimple as Folder } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { heightExpand, layoutTween } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 
 type FolderTreeItem = {
   id: string;
@@ -41,8 +42,10 @@ const parseDragPayload = (dt: DataTransfer): FolderTreeDragPayload | null => {
   }
 };
 
-const toFolderLabel = (name: string | null | undefined): string =>
-  (name || "").trim() || "Untitled folder";
+const toFolderLabel = (
+  name: string | null | undefined,
+  untitledFolder: string,
+): string => (name || "").trim() || untitledFolder;
 
 type FolderTreeProps = {
   folders: FolderTreeItem[];
@@ -81,6 +84,9 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
   onDropPayload,
   canDropPayload,
 }) => {
+  const { dataRoom: roomMessages, viewer: viewerMessages } =
+    usePublicMessages();
+  const { untitledFolder } = roomMessages;
   const folderMap = useMemo(
     () => new Map(folders.map((f) => [f.id, f])),
     [folders],
@@ -96,14 +102,16 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
     }
     for (const [k, arr] of map.entries()) {
       arr.sort((a, b) =>
-        toFolderLabel(a.name).localeCompare(toFolderLabel(b.name), undefined, {
-          sensitivity: "base",
-        }),
+        toFolderLabel(a.name, untitledFolder).localeCompare(
+          toFolderLabel(b.name, untitledFolder),
+          undefined,
+          { sensitivity: "base" },
+        ),
       );
       map.set(k, arr);
     }
     return map;
-  }, [folders]);
+  }, [folders, untitledFolder]);
 
   const getAncestors = useCallback(
     (id: string): string[] => {
@@ -383,7 +391,7 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
             expand/collapse animate, so the movement always traces a click. */}
         <AnimatePresence initial={false}>
           {visibleRows.map(({ folder, depth }) => {
-            const label = toFolderLabel(folder.name);
+            const label = toFolderLabel(folder.name, untitledFolder);
             const childCount = (childrenByParent.get(folder.id) ?? []).length;
             const hasChildren = childCount > 0;
             const isExpanded = expanded.has(folder.id);
@@ -420,7 +428,9 @@ export const FolderTree: React.FC<FolderTreeProps> = ({
                           : "text-muted-foreground group-hover:text-foreground",
                       )}
                       aria-label={
-                        isExpanded ? `Collapse ${label}` : `Expand ${label}`
+                        isExpanded
+                          ? viewerMessages.collapseFolder(label)
+                          : viewerMessages.expandFolder(label)
                       }
                       onClick={(e) => {
                         e.stopPropagation();

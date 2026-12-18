@@ -11,3 +11,4 @@ export {
   sendWorkspaceInviteAcceptedLifecycleEmail,
 } from "./service";
 export { startLocalLifecycleEmailProcessor } from "./localProcessor";
+export type { LifecycleModuleHandlers } from "./dispatch";

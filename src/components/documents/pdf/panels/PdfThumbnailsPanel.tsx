@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
 import { cn } from "@/lib/utils";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 
 const THUMBNAIL_WIDTH = 132;
 // Roughly ±10 pages either side of a viewport-height column of thumbnails.
@@ -59,6 +60,7 @@ export const PdfThumbnailsPanel: React.FC<PdfThumbnailsPanelProps> = ({
   rotation,
   onSelectPage,
 }) => {
+  const { pdf: messages } = usePublicMessages().viewer;
   const [thumbnails, setThumbnails] = useState<ReadonlyMap<number, string>>(
     () => new Map(),
   );
@@ -173,7 +175,7 @@ export const PdfThumbnailsPanel: React.FC<PdfThumbnailsPanelProps> = ({
   if (pageCount === 0) {
     return (
       <p className="px-1 py-2 text-xs text-muted-foreground">
-        There is no page
+        {messages.noPages}
       </p>
     );
   }
@@ -189,7 +191,7 @@ export const PdfThumbnailsPanel: React.FC<PdfThumbnailsPanelProps> = ({
               type="button"
               ref={registerItem}
               data-dk-thumbnail={pageNumber}
-              aria-label={`Page ${pageNumber}`}
+              aria-label={messages.page(pageNumber)}
               aria-current={isCurrent ? "page" : undefined}
               onClick={() => onSelectPage(pageNumber)}
               className={cn(

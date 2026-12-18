@@ -61,6 +61,11 @@ const webServerEnv = {
   ...process.env,
   PLAYWRIGHT: "true",
   NEXT_PUBLIC_ENABLE_PRODUCT_GUIDES: "false",
+  // A visit's view alert waits 30 s of quiet instead of 2 minutes, so a
+  // browser visit stays open while the viewer reads: the viewer reports its
+  // reading time every 10 s and sends nothing in between. The app ignores
+  // this unless the deployment is local.
+  VIEW_ALERT_QUIET_MS: "30000",
   // Keep deterministic author hashes in e2e when local env doesn't define it.
   COMMENTS_AUTHOR_SECRET:
     process.env.COMMENTS_AUTHOR_SECRET ??
@@ -146,10 +151,23 @@ export default defineConfig({
     actionTimeout: 30_000,
     navigationTimeout: 45_000,
   },
+  // Desktop Chrome runs every test. The phone and WebKit run only the
+  // core-flow tests, tagged @promise-flow (not @core, which `pnpm e2e:core`
+  // selects on desktop Chrome).
   projects: [
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "phone",
+      use: { ...devices["Pixel 7"] },
+      grep: /@promise-flow/,
+    },
+    {
+      name: "webkit",
+      use: { ...devices["Desktop Safari"] },
+      grep: /@promise-flow/,
     },
   ],
   webServer: webServers,

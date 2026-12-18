@@ -7,7 +7,7 @@ security updates, backups, and recovery. [DocKosha Cloud](https://www.dockosha.c
 is the managed service if you would rather focus on sharing documents.
 
 This guide uses the existing Next.js application and mandatory DocYantra
-`0.0.28` packages. DocYantra runs in-process; there is no separate conversion
+`0.0.29` packages. DocYantra runs in-process; there is no separate conversion
 server, provider selector, or fallback converter. See the
 [conversion envelope](../docs-site/content/docs/how-it-works/conversion-envelope.mdx)
 for supported operations. Enterprise licensing requires a separate signed
@@ -31,26 +31,19 @@ git clone https://github.com/samarthmn/doc-kosha.git
 cd doc-kosha
 ```
 
-The four DocYantra packages are distributed through GitHub Packages:
-`@samarthmn/dockosha-provider-docyantra`, `@samarthmn/doc-yantra`,
-`@samarthmn/doc-yantra-office`, and `@samarthmn/doc-yantra-fonts`.
-GitHub requires authentication even for public npm packages. Create an expiring
-personal access token (classic) with `read:packages` access; fine-grained tokens
-are not supported for this registry. Keep it in your user-level npm configuration
-or a CI secret, never a repository file. You can open that configuration with:
-
-```bash
-npm config edit --location=user
-```
-
-Add `//npm.pkg.github.com/:_authToken=<your-token>` there. The scoped registry
-is already configured in `pnpm-workspace.yaml`. Do not paste a real token into
-a terminal command that will be saved in shell history.
+The four DocYantra packages, `@samarthmn/dockosha-provider-docyantra`,
+`@samarthmn/doc-yantra`, `@samarthmn/doc-yantra-office`, and
+`@samarthmn/doc-yantra-fonts`, are public on npmjs.com. They install with the
+other dependencies, with no token or registry login; `pnpm-workspace.yaml`
+already points their scope at npmjs.com.
 
 ```bash
 pnpm install --frozen-lockfile
 cp env.example .env.local
 ```
+
+If you set up a GitHub Packages token for an earlier DocKosha checkout, you can
+delete it from your npm configuration; nothing here uses it any more.
 
 Use the exact locked versions. Mixed adapter, engine, and font versions fail
 runtime checks. Neither a Rust toolchain nor native pdfium is needed to run
@@ -170,8 +163,9 @@ SMTP, and HTTPS. This is an operator guide, not a one-command production install
    `Content-Length`, `Content-Range`, `Accept-Ranges`, `Content-Disposition`,
    and `Content-Type`. Validate presigned upload, authenticated delivery, range
    reads, and downloads. Do not copy MinIO's anonymous-download policy.
-5. Install locked dependencies using a read-only GitHub Packages credential
-   available during installation. Build and verify the deployed engine assets:
+5. Install the locked dependencies with `pnpm install --frozen-lockfile`; they
+   all come from npmjs.com and need no registry credential. Build and verify
+   the deployed engine assets:
 
    ```bash
    pnpm build
@@ -196,8 +190,11 @@ SMTP, and HTTPS. This is an operator guide, not a one-command production install
    a persistent local processor starts only in the local application environment.
    Schedule authenticated calls to `/api/internal/lifecycle/process` with
    `Authorization: Bearer <LIFECYCLE_PROCESSOR_SECRET>` using your own scheduler
-   before relying on lifecycle email. Set a dedicated server-only processor
-   secret; do not expose it in browser configuration.
+   before relying on lifecycle email. View alerts (a link's Email notifications)
+   and feedback emails also go out only through this queue, so an install that
+   does not schedule these calls sends no view alerts and no feedback emails.
+   Set a dedicated server-only processor secret; do not expose it in browser
+   configuration.
 
 ## Upgrades, backups, and troubleshooting
 
@@ -207,8 +204,10 @@ upgrading. Deploy matching application and DocYantra versions, then verify the
 engine bundle and sharing flow again. A rollback may require restoring compatible
 data; rolling back code does not undo database migrations.
 
-- **Package installation returns 401/403:** check the scoped registry, classic
-  token expiry, `read:packages`, and package access without exposing the token.
+- **Package installation returns 401/403:** every package, DocYantra's included,
+  is public on npmjs.com and needs no token. Look for an old GitHub Packages
+  registry or token, or a proxy login, in your npm configuration without
+  exposing any token.
 - **Startup rejects configuration:** compare `.env.local` with the current Zod
   schema and configuration reference; required public fields cannot be blank.
 - **Email is missing:** distinguish Supabase Auth mail from app mail; check

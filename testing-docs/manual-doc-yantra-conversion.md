@@ -1,6 +1,6 @@
 # Manual test guide: package-only conversion and PDF processing
 
-DocKosha performs document conversion, PDF merge/watermark, page counting, and redaction in the application process. A lockstep DocYantra release owns `@samarthmn/dockosha-provider-docyantra`, `@samarthmn/doc-yantra` (`pdf-core`), `@samarthmn/doc-yantra-office` (`office-core`), and `@samarthmn/doc-yantra-fonts`. There is no HTTP conversion-processing tier or alternate provider: DocYantra is the mandatory direct `0.0.28` dependency and its validated envelope is authoritative.
+DocKosha performs document conversion, PDF merge/watermark, page counting, and redaction in the application process. A lockstep DocYantra release owns `@samarthmn/dockosha-provider-docyantra`, `@samarthmn/doc-yantra` (`pdf-core`), `@samarthmn/doc-yantra-office` (`office-core`), and `@samarthmn/doc-yantra-fonts`. There is no HTTP conversion-processing tier or alternate provider: DocYantra is the mandatory direct `0.0.29` dependency and its validated envelope is authoritative.
 
 > **Maintainer reference:** This guide documents how maintainers verify a
 > DocYantra release inside DocKosha. DocYantra is open source under
@@ -12,8 +12,8 @@ Use this guide after changing either package, a server adapter, conversion routi
 ## Prerequisites
 
 - Run the app with the normal local Supabase and R2/MinIO stack.
-- For authorized internal verification, pack the four DocYantra packages from the maintainer engine-development checkout and install those tarballs in a disposable DocKosha copy. Keep the packed core, office, fonts, and adapter versions identical; do not add them to this repository's tracked dependencies or lockfile, copy engine source into the public repository, or publish the artifacts.
-- For authorized maintainer CI, install the exact pinned packages from GitHub Packages with the protected read-only registry token.
+- To verify an unreleased DocYantra build, swap it into this checkout with `pnpm engine:local --yantra <doc-yantra checkout>` and go back with `pnpm engine:release` (see [Testing](TESTING.md#local-engine-builds)). The swap packs all four packages at one version and never changes this repository's tracked dependencies or lockfile; do not copy engine source into the public repository or publish the artifacts.
+- Maintainer CI installs the exact pinned packages from npmjs.com, with no token.
 - Use an entitled workspace for non-PDF conversion.
 - Keep the samples in the private companion’s `mock-files/` folder and use its
   private test runners. Do not copy the samples into this repository.
@@ -28,7 +28,7 @@ pnpm typecheck
 
 ## Local packed-artifact setup
 
-From the DocYantra checkout, build and pack the core, Office, and adapter packages without publishing. Record the version printed by each tarball and confirm they are lockstep. In a disposable DocKosha checkout, install those local tarballs for the direct-dependency gate, then run `pnpm test:engine`. DocYantra is mandatory; there is no provider-selection variable or fallback.
+Run `pnpm engine:local --yantra <doc-yantra checkout>`. It builds and packs the four packages with DocYantra's `scripts/pack-local.sh`, refuses a build whose version differs from the app's pin, and installs the tarballs in place of the release. `pnpm engine:status` prints `local <commit>` for each package. Then run `pnpm test:engine`, and `pnpm engine:release` when you are done. DocYantra is mandatory; there is no provider-selection variable or fallback.
 
 Install the matching fonts tarball in every scenario. Run `pnpm test:engine` and the build-artifact verification; this verifies the font manifest, checksums, and traced font files.
 
@@ -36,7 +36,7 @@ The engine runner fails closed when the provider package is absent or cannot be 
 
 ## What to inspect
 
-For `0.0.28`, confirm all four installed DocYantra packages declare
+For `0.0.29`, confirm all four installed DocYantra packages declare
 `AGPL-3.0-or-later` (the font package: `AGPL-3.0-or-later AND OFL-1.1`) and
 that `pnpm audit:licenses` passes. Conversion behavior is unchanged from
 `0.0.27`.

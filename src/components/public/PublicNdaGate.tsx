@@ -97,6 +97,7 @@ type PublicNdaGateProps = {
       fullName: string,
       resourcePlainName: string,
     ) => string;
+    workspaceFallback: string;
     templateUnavailable: string;
     agreementPreview: string;
     reviewBeforeSigning: string;
@@ -535,7 +536,7 @@ const PublicNdaGate: React.FC<PublicNdaGateProps> = ({
           <div className="rounded-lg border border-primary/20 bg-primary/5 p-4 text-sm leading-6 sm:p-5">
             <p>
               {messages.agreementBetween(
-                copy.workspaceName || "the workspace",
+                copy.workspaceName || messages.workspaceFallback,
                 fullName || "...",
                 copy.resourcePlainName,
               )}

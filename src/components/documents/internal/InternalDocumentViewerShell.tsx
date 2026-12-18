@@ -73,6 +73,7 @@ const InternalDocumentViewerShell: React.FC<
   const {
     doc,
     processingTimedOut,
+    conversionFailure,
     refreshDoc,
     requestProcessing,
     resolvePageCount,
@@ -629,6 +630,7 @@ const InternalDocumentViewerShell: React.FC<
               onRefreshStatus={refreshDoc}
               onPageCountResolved={resolvePageCount}
               processingTimedOut={processingTimedOut}
+              conversionFailure={conversionFailure}
               className={
                 usesContentHeightCanvas
                   ? "dk-document-viewer h-auto min-h-0 w-full flex-none"

@@ -25,15 +25,12 @@ import {
   type WatermarkTemplateRow,
 } from "@/lib/watermarks";
 import {
-  signCookie,
   signVerifiedEmailCookie,
-  verifyCookie,
   verifyVerifiedEmailCookie,
 } from "@/server/cookieHelper";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
 import { sanitizeFileName } from "@/server/storage/downloadUtils";
@@ -53,6 +50,7 @@ import {
 import { applyWatermarkToPdf } from "@/server/watermarkService";
 import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
 import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 import {
   downloadToBufferBounded,
   getObjectByteLength,
@@ -83,6 +81,10 @@ import {
   toPublicEngineErrorResponse,
   type EngineFailureResult,
 } from "@/server/engineErrors";
+import {
+  isLinkAccessCookieValid,
+  signLinkAccessCookie,
+} from "@/server/linkAccessCookie";
 
 export const maxDuration = 300;
 
@@ -347,7 +349,7 @@ export async function POST(req: NextRequest) {
     const { data: link } = await supabase
       .from("links")
       .select(
-        "id, workspace_id, can_download, apply_watermark, email_verification, nda_gate, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at",
+        "id, workspace_id, can_download, apply_watermark, email_verification, nda_gate, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
       )
       .eq("id", linkId)
       .eq(resourceColumn, resourceId)
@@ -391,14 +393,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const accessPayload =
-      accessCookieValue && verifyCookie<AccessCookiePayload>(accessCookieValue);
     if (
-      !accessPayload ||
-      accessPayload.resourceId !== resourceId ||
-      accessPayload.resourceType !== resourceType ||
-      accessPayload.linkId !== linkId ||
-      (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
+      !isLinkAccessCookieValid(accessCookieValue, {
+        resourceType,
+        resourceId,
+        linkId,
+        passwordHash: link.password_hash,
+      })
     ) {
       return NextResponse.json({ error: "Access expired" }, { status: 401 });
     }
@@ -478,36 +479,45 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Fetch folders and documents
-    const [foldersResult, docsResult] = await Promise.all([
-      supabase
-        .from("folders")
-        .select("id, name, parent_folder_id")
-        .eq("data_room_id", dataRoomId),
-      supabase
-        .from("documents")
-        .select(
-          "id, title, file_type, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id, folder_id",
-        )
-        .eq("data_room_id", dataRoomId),
-    ]);
+    // Fetch the room's whole folder and file lists. A ZIP is never built from
+    // part of a list: an incomplete list answers with an error instead.
+    const roomLists = await loadWholeLists(
+      Promise.all([
+        fetchAllRows<FolderRecord>((from, to) =>
+          supabase
+            .from("folders")
+            .select("id, name, parent_folder_id")
+            .eq("data_room_id", dataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        ),
+        fetchAllRows<DocumentRecord>((from, to) =>
+          supabase
+            .from("documents")
+            .select(
+              "id, title, file_type, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id, folder_id",
+            )
+            .eq("data_room_id", dataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        ),
+      ]),
+      "This room's files couldn't load.",
+    );
 
-    if (foldersResult.error) {
-      return NextResponse.json(
-        { error: "Unable to load folders" },
-        { status: 500 },
-      );
+    if (!roomLists.ok) {
+      console.error("[Public ZIP Download] Room list did not load in full", {
+        linkId,
+        dataRoomId,
+        reason: roomLists.error.reason,
+        cause: roomLists.error.cause,
+      });
+      return NextResponse.json(roomLists.failure.body, {
+        status: roomLists.failure.status,
+      });
     }
 
-    if (docsResult.error) {
-      return NextResponse.json(
-        { error: "Unable to load documents" },
-        { status: 500 },
-      );
-    }
-
-    const folders = (foldersResult.data ?? []) as FolderRecord[];
-    const documentsUnfiltered = (docsResult.data ?? []) as DocumentRecord[];
+    const [folders, documentsUnfiltered] = roomLists.lists;
 
     if (alcActive) {
       if (!verifiedEmail) {
@@ -1065,11 +1075,11 @@ export async function POST(req: NextRequest) {
     });
 
     // Refresh cookies
-    const refreshedAccessValue = signCookie({
+    const refreshedAccessValue = signLinkAccessCookie({
       resourceType,
       resourceId,
       linkId,
-      exp: Date.now() + 60 * 60 * 1000,
+      passwordHash: link.password_hash,
     });
     response.cookies.set(accessCookieName, refreshedAccessValue, {
       httpOnly: true,

@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useInternalDocumentViewer } from "@/components/documents/internal/InternalDocumentViewerContext";
 import MergedDocumentAnalyticsPanel from "@/components/analytics/MergedDocumentAnalyticsPanel";
+import FeedbackList from "@/components/analytics/FeedbackList";
 
 type AnalyticsScope = "room" | "document";
 
@@ -49,6 +50,13 @@ const InternalDocumentAnalyticsPanel: React.FC = () => {
         documentFileType={doc.file_type}
         documentStoragePath={doc.storage_path ?? ""}
         linksScope={linksScope}
+      />
+
+      {/* All of this file's feedback, whichever link it came through. */}
+      <FeedbackList
+        resourceType="document"
+        resourceId={doc.id}
+        workspaceId={workspaceId}
       />
     </div>
   );

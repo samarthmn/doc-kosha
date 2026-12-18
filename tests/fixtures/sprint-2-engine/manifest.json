@@ -1,0 +1,50 @@
+{
+  "description": "Cleared Office files for the Sprint 2 engine end-to-end spec (tests/e2e/engine-sprint-2-files.spec.ts). All five convert on the Sprint 2 engine build.",
+  "files": [
+    {
+      "kind": "chart",
+      "file": "chart-pptx-office-col.pptx",
+      "sha256": "291e190c71b536159a41c01702ed26a248d3fd730880c85d5264afdec3b64012",
+      "origin": "copied from doc-yantra tests/fixtures/office-probes/charts/chart-pptx-office-col.pptx at commit cd13e97 (squad-made by tests/failure-list/make-probe-files.py)",
+      "generator": "tests/failure-list/make-probe-files.py",
+      "licence": "AGPL-3.0-or-later (the doc-yantra repository licence; squad-made, no third-party content)",
+      "probes": "pptx clustered column chart with the XML Office writes for a default chart (text and line styling, data-label block, embedded workbook)"
+    },
+    {
+      "kind": "shapes",
+      "file": "shp-style-inserted-arrow.pptx",
+      "sha256": "cdc425e2ee00c1de4c8a15875435e7a0eac1c9b94aa39737b2d37899b42c3c68",
+      "origin": "copied from doc-yantra tests/fixtures/office-probes/shapes/shp-style-inserted-arrow.pptx at commit cd13e97 (squad-made by tests/failure-list/make-probe-files.py)",
+      "generator": "tests/failure-list/make-probe-files.py",
+      "licence": "AGPL-3.0-or-later (the doc-yantra repository licence; squad-made, no third-party content)",
+      "probes": "A right arrow as Insert > Shape writes it (p:style theme refs)"
+    },
+    {
+      "kind": "smartart",
+      "file": "sa-pptx-list-office-hostrel.pptx",
+      "sha256": "e7ce1953a3fc34a55476a560ce20b1b7232aae90bf05143f61b80acfdd6a0f7c",
+      "origin": "copied from doc-yantra tests/fixtures/office-probes/smartart/sa-pptx-list-office-hostrel.pptx at commit cd13e97 (squad-made by tests/failure-list/make-probe-files.py)",
+      "generator": "tests/failure-list/make-probe-files.py",
+      "licence": "AGPL-3.0-or-later (the doc-yantra repository licence; squad-made, no third-party content)",
+      "probes": "Office-style saved drawing with the link in the slide's relationships (closest to a real Office file)"
+    },
+    {
+      "kind": "gif-picture",
+      "file": "img-pptx-pic-gif.pptx",
+      "sha256": "f3e1822a728f06389fa2db0a1e644d216b4cbcf5d123724a5c1be5bd063bcd4f",
+      "origin": "copied from doc-yantra tests/fixtures/office-probes/images/img-pptx-pic-gif.pptx at commit cd13e97 (squad-made by tests/failure-list/make-probe-files.py)",
+      "generator": "tests/failure-list/make-probe-files.py",
+      "licence": "AGPL-3.0-or-later (the doc-yantra repository licence; squad-made, no third-party content)",
+      "probes": "pptx-pic picture: static GIF, 16 colours"
+    },
+    {
+      "kind": "tiff-picture",
+      "file": "img-pptx-pic-tif-lzw.pptx",
+      "sha256": "1c92c23492c8428e37d2c6515f5d0bcccc31a8345232509e86da8bd15e6b9e4d",
+      "origin": "copied from doc-yantra tests/fixtures/office-probes/images/img-pptx-pic-tif-lzw.pptx at commit cd13e97 (squad-made by tests/failure-list/make-probe-files.py)",
+      "generator": "tests/failure-list/make-probe-files.py",
+      "licence": "AGPL-3.0-or-later (the doc-yantra repository licence; squad-made, no third-party content)",
+      "probes": "pptx-pic picture: TIFF, RGB, LZW"
+    }
+  ]
+}

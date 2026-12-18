@@ -1,12 +1,12 @@
 import { createHmac, createHash } from "node:crypto";
 import { NextRequest } from "next/server";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
-import { verifyCookie, verifyVerifiedEmailCookie } from "@/server/cookieHelper";
+import { verifyVerifiedEmailCookie } from "@/server/cookieHelper";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
 } from "@/server/cookieConstants";
+import { isLinkAccessCookieValid } from "@/server/linkAccessCookie";
 import {
   fetchLinkAllowlistStatus,
   isLinkAllowlistAccessDenied,
@@ -30,6 +30,7 @@ type LinkForComments = Pick<
   | "open_once"
   | "revoked_at"
   | "expires_at"
+  | "password_hash"
 >;
 
 type ThreadRow = Tables<"comment_threads">;
@@ -152,19 +153,15 @@ const hasValidAccessCookie = (
   req: NextRequest,
   documentId: string,
   linkId: string,
+  passwordHash: string | null,
 ): boolean => {
   const cookieName = getAccessCookieKey("document", documentId, linkId);
-  const cookieValue = req.cookies.get(cookieName)?.value;
-  const payload = cookieValue
-    ? verifyCookie<AccessCookiePayload>(cookieValue)
-    : null;
-
-  if (!payload) return false;
-  if (payload.resourceType !== "document") return false;
-  if (payload.resourceId !== documentId) return false;
-  if (payload.linkId !== linkId) return false;
-  if (typeof payload.exp === "number" && payload.exp < Date.now()) return false;
-  return true;
+  return isLinkAccessCookieValid(req.cookies.get(cookieName)?.value, {
+    resourceType: "document",
+    resourceId: documentId,
+    linkId,
+    passwordHash,
+  });
 };
 
 const toAuthorColor = (authorKey: string): string => {
@@ -193,7 +190,7 @@ const ensureCommentsAccess = async (
   const { data: rawLink, error: linkError } = await supabase
     .from("links")
     .select(
-      "id, workspace_id, document_id, data_room_id, comments_enabled, open_once, revoked_at, expires_at",
+      "id, workspace_id, document_id, data_room_id, comments_enabled, open_once, revoked_at, expires_at, password_hash",
     )
     .eq("id", params.linkId)
     .eq("document_id", params.documentId)
@@ -227,7 +224,14 @@ const ensureCommentsAccess = async (
     );
   }
 
-  if (!hasValidAccessCookie(req, params.documentId, params.linkId)) {
+  if (
+    !hasValidAccessCookie(
+      req,
+      params.documentId,
+      params.linkId,
+      link.password_hash,
+    )
+  ) {
     throw new CommentsApiError(
       401,
       "ACCESS_CONFIRMATION_REQUIRED",

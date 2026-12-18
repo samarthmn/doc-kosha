@@ -7,6 +7,7 @@ import {
   PDF_PROCESSING_MAX_INPUT_BYTES,
 } from "@/lib/constants";
 import {
+  INFORMATIONAL_REDACTION_WARNING_CODES,
   REDACTION_WARNING_CODES,
   REDACTION_WARNING_KINDS,
   type RedactionWarningCode,
@@ -301,7 +302,17 @@ export const redactPdf = async (
   const warningCodes: RedactionWarningCode[] = [];
   const kindCounts: RedactionWarningKindCounts = {};
   let otherCount = 0;
+  let reportableCount = 0;
   for (const warning of parsedWarnings.data) {
+    if (
+      typeof warning !== "string" &&
+      (INFORMATIONAL_REDACTION_WARNING_CODES as readonly string[]).includes(
+        warning.code,
+      )
+    ) {
+      continue;
+    }
+    reportableCount += 1;
     const parsedKind = z
       .enum(REDACTION_WARNING_KINDS)
       .safeParse(
@@ -324,9 +335,9 @@ export const redactPdf = async (
   }
 
   const uniqueWarningCodes = [...new Set(warningCodes)];
-  if (parsedWarnings.data.length > 0) {
+  if (reportableCount > 0) {
     const report = {
-      count: parsedWarnings.data.length,
+      count: reportableCount,
       codes: [...uniqueWarningCodes, ...(otherCount > 0 ? ["other"] : [])],
       otherCount,
       kindCounts,

@@ -12,6 +12,12 @@ export const normalizePublicLanguage = (value: unknown): PublicLanguage => {
   return isPublicLanguage(value) ? value : DEFAULT_PUBLIC_LANGUAGE;
 };
 
+/** A BCP 47 tag such as `de-DE` as a public language; English otherwise. */
+export const normalizePublicLanguageTag = (value: unknown): PublicLanguage => {
+  if (typeof value !== "string") return DEFAULT_PUBLIC_LANGUAGE;
+  return normalizePublicLanguage(value.trim().toLowerCase().split("-")[0]);
+};
+
 export const normalizePublicLanguageOverride = (
   value: unknown,
 ): PublicLanguage | null => {

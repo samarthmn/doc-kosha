@@ -10,7 +10,12 @@ import React, {
 } from "react";
 import type { Tables } from "@/types/generated/supabase";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
+import {
+  describeFailedPreview,
+  type ConversionFailureDescription,
+} from "@/lib/conversionFailure";
 import { showError } from "@/lib/toast";
+import { useGlobalStore } from "@/providers/globalStoreProvider";
 
 export type InternalViewerDoc = {
   id: string;
@@ -21,6 +26,8 @@ export type InternalViewerDoc = {
   storage_path: string;
   converted_storage_path: string | null;
   conversion_status?: string | null;
+  /** The engine error code a failed preview stored (shown only as O7). */
+  conversion_fallback_reason?: string | null;
   workspace_id?: string | null;
   data_room_id?: string | null;
 };
@@ -34,6 +41,8 @@ type InternalDocumentViewerProviderValue = {
 type InternalDocumentViewerContextValue =
   InternalDocumentViewerProviderValue & {
     processingTimedOut: boolean;
+    /** O7 (DK-17): why the preview failed and what to do, or null. */
+    conversionFailure: ConversionFailureDescription | null;
     refreshDoc: () => Promise<void>;
     requestProcessing: () => Promise<void>;
     resolvePageCount: (pageCount: number) => void;
@@ -48,6 +57,10 @@ export const InternalDocumentViewerProvider: React.FC<
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const [doc, setDoc] = useState<InternalViewerDoc>(value.doc);
   const [processingTimedOut, setProcessingTimedOut] = useState<boolean>(false);
+  // The same plan source as the file list (usePlanLimits).
+  const workspaceIsFree = useGlobalStore(
+    (s) => (s.currentWorkspaceSubscription?.planId ?? "free") === "free",
+  );
 
   // Reset doc state when navigating to a new document.
   useEffect(() => {
@@ -63,13 +76,14 @@ export const InternalDocumentViewerProvider: React.FC<
       const { data } = await supabase
         .from("documents")
         .select(
-          "conversion_status, converted_storage_path, num_pages, title, storage_path, file_type, size_bytes, data_room_id",
+          "conversion_status, conversion_fallback_reason, converted_storage_path, num_pages, title, storage_path, file_type, size_bytes, data_room_id",
         )
         .eq("id", doc.id)
         .maybeSingle();
 
       const next = data as {
         conversion_status?: string | null;
+        conversion_fallback_reason?: string | null;
         converted_storage_path?: string | null;
         num_pages?: number | null;
         title?: string | null;
@@ -89,6 +103,10 @@ export const InternalDocumentViewerProvider: React.FC<
           next.conversion_status === null
         ) {
           patch.conversion_status = next.conversion_status;
+        }
+        if ("conversion_fallback_reason" in next) {
+          patch.conversion_fallback_reason =
+            next.conversion_fallback_reason ?? null;
         }
         if ("converted_storage_path" in next) {
           patch.converted_storage_path = next.converted_storage_path ?? null;
@@ -144,7 +162,12 @@ export const InternalDocumentViewerProvider: React.FC<
     }).catch(() => {
       setDoc((prev) => {
         if (prev.id !== doc.id) return prev;
-        return { ...prev, conversion_status: "failed" };
+        // No stored reason applies to a request that never started.
+        return {
+          ...prev,
+          conversion_status: "failed",
+          conversion_fallback_reason: null,
+        };
       });
       showError("Failed to start processing. Please try again.");
     });
@@ -187,12 +210,15 @@ export const InternalDocumentViewerProvider: React.FC<
       try {
         const { data } = await supabase
           .from("documents")
-          .select("conversion_status, converted_storage_path, num_pages")
+          .select(
+            "conversion_status, conversion_fallback_reason, converted_storage_path, num_pages",
+          )
           .eq("id", doc.id)
           .maybeSingle();
 
         const next = data as {
           conversion_status?: string | null;
+          conversion_fallback_reason?: string | null;
           converted_storage_path?: string | null;
           num_pages?: number | null;
         } | null;
@@ -213,6 +239,10 @@ export const InternalDocumentViewerProvider: React.FC<
             nextStatus === "failed"
           ) {
             patch.conversion_status = nextStatus;
+          }
+          if (nextStatus === "failed") {
+            patch.conversion_fallback_reason =
+              next?.conversion_fallback_reason ?? null;
           }
           if (typeof nextConverted === "string") {
             patch.converted_storage_path = nextConverted;
@@ -240,17 +270,35 @@ export const InternalDocumentViewerProvider: React.FC<
     };
   }, [doc.conversion_status, doc.id, processingTimedOut, supabase]);
 
+  const conversionFailure = useMemo(
+    () =>
+      describeFailedPreview({
+        conversionStatus: doc.conversion_status,
+        code: doc.conversion_fallback_reason,
+        fileExtension: doc.file_type,
+        workspaceIsFree,
+      }),
+    [
+      doc.conversion_fallback_reason,
+      doc.conversion_status,
+      doc.file_type,
+      workspaceIsFree,
+    ],
+  );
+
   const ctxValue = useMemo<InternalDocumentViewerContextValue>(
     () => ({
       workspaceId: value.workspaceId,
       dataRoom: value.dataRoom,
       doc,
       processingTimedOut,
+      conversionFailure,
       refreshDoc,
       requestProcessing,
       resolvePageCount,
     }),
     [
+      conversionFailure,
       doc,
       processingTimedOut,
       refreshDoc,

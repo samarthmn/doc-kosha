@@ -47,8 +47,6 @@ export const BRANDING_LOGO_MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024; // 2MB
 export const TESTIMONIAL_HEADSHOT_MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024; // 2MB
 
 export const PUBLIC_FEEDBACK_SUBMISSION_MAX_CHARS = 10_000;
-export const PUBLIC_QA_QUESTION_MAX_CHARS = 500;
-export const PUBLIC_QA_ANSWER_MAX_CHARS = 2_000;
 
 // office-core wasm guards inputs at 50 MiB before copying into wasm memory.
 // pdf-core permits larger csv/md inputs, but 50 MiB is the uniform product cap.

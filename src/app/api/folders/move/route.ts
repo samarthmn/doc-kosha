@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
+import { fetchAllRows } from "@/lib/pagedQuery";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
+import {
+  decideFolderMove,
+  type ScopeFolder,
+} from "@/modules/documents/server/folderMove";
 
 const RequestSchema = z.object({
   folderId: z.string().uuid(),
@@ -15,30 +20,6 @@ type FolderRow = {
   workspace_id: string;
   parent_folder_id: string | null;
   data_room_id: string | null;
-};
-
-const buildDescendantSet = (
-  folders: FolderRow[],
-  rootId: string,
-): Set<string> => {
-  const childrenByParent = new Map<string, string[]>();
-  for (const f of folders) {
-    const p = f.parent_folder_id ?? "root";
-    const arr = childrenByParent.get(p) ?? [];
-    arr.push(f.id);
-    childrenByParent.set(p, arr);
-  }
-
-  const res = new Set<string>();
-  const stack: string[] = [rootId];
-  while (stack.length) {
-    const cur = stack.pop()!;
-    if (res.has(cur)) continue;
-    res.add(cur);
-    const kids = childrenByParent.get(cur) ?? [];
-    kids.forEach((k) => stack.push(k));
-  }
-  return res;
 };
 
 export async function POST(req: NextRequest) {
@@ -128,55 +109,37 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Cycle guard: destination cannot be in the folder's subtree.
-    const scopeQuery = supabase
-      .from("folders")
-      .select("id, name, workspace_id, parent_folder_id, data_room_id")
-      .eq("workspace_id", workspaceId);
-    if (actualDataRoomId) scopeQuery.eq("data_room_id", actualDataRoomId);
-    else scopeQuery.is("data_room_id", null);
-    const { data: allFolders, error: allErr } = await scopeQuery;
-    if (allErr) {
-      console.error("[folders.move] failed to load scope folders", allErr);
-      return NextResponse.json({ error: "Server error" }, { status: 500 });
-    }
-    const descendants = buildDescendantSet(
-      (allFolders ?? []) as FolderRow[],
+    // The destination may not be the folder or below it, and may not hold a
+    // folder of the same name. Both checks read the scope's whole folder list
+    // (its workspace, in its room or outside every room), page by page in
+    // id order; a list that could not load in full refuses the move.
+    const decision = await decideFolderMove({
       folderId,
-    );
-    if (destinationParentId && descendants.has(destinationParentId)) {
-      return NextResponse.json(
-        { error: "Cannot move a folder into itself." },
-        { status: 400 },
-      );
-    }
-
-    // Duplicate check in destination (case-insensitive).
-    const normalizedLower = (row.name || "").trim().toLowerCase();
-    const siblingsQuery = supabase
-      .from("folders")
-      .select("id, name")
-      .eq("workspace_id", workspaceId);
-    if (actualDataRoomId) siblingsQuery.eq("data_room_id", actualDataRoomId);
-    else siblingsQuery.is("data_room_id", null);
-    if (destinationParentId)
-      siblingsQuery.eq("parent_folder_id", destinationParentId);
-    else siblingsQuery.is("parent_folder_id", null);
-    const { data: destSiblings, error: sibErr } = await siblingsQuery;
-    if (sibErr) {
-      console.error("[folders.move] failed to load dest siblings", sibErr);
-      return NextResponse.json({ error: "Server error" }, { status: 500 });
-    }
-    const conflict = (destSiblings ?? []).some((s) => {
-      if (!s?.id || s.id === folderId) return false;
-      const n = typeof s.name === "string" ? s.name.trim().toLowerCase() : "";
-      return n === normalizedLower;
+      folderName: row.name,
+      destinationParentId,
+      scopeFolders: fetchAllRows<ScopeFolder>((from, to) =>
+        supabase
+          .from("folders")
+          .select("id, name, parent_folder_id")
+          .eq("workspace_id", workspaceId)
+          .filter(
+            "data_room_id",
+            actualDataRoomId ? "eq" : "is",
+            actualDataRoomId,
+          )
+          .order("id", { ascending: true })
+          .range(from, to),
+      ),
     });
-    if (conflict) {
-      return NextResponse.json(
-        { error: "A folder with this name already exists in this location." },
-        { status: 409 },
-      );
+    if (!decision.ok) {
+      if ("error" in decision) {
+        console.error("[folders.move] scope folders did not load in full", {
+          folderId,
+          reason: decision.error.reason,
+          cause: decision.error.cause,
+        });
+      }
+      return NextResponse.json(decision.body, { status: decision.status });
     }
 
     const { data: updated, error: updateError } = await supabase

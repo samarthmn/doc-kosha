@@ -25,6 +25,9 @@ type DocumentRowData = {
   resourcePath: string;
   linksPath?: string;
   conversionStatus?: string | null;
+  /** The engine error code a failed preview stored (shown only as O7). */
+  conversionFailureCode?: string | null;
+  fileType?: string | null;
 };
 
 type DocumentsTableRow = FolderRowData | DocumentRowData;
@@ -86,6 +89,8 @@ export const useDocumentsTableRows = ({
         resourcePath,
         linksPath: includeLinks ? `${resourcePath}/share` : undefined,
         conversionStatus: doc.conversion_status,
+        conversionFailureCode: doc.conversion_fallback_reason,
+        fileType: doc.file_type,
       };
     });
 

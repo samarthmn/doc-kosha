@@ -15,7 +15,8 @@ export const Separator: React.FC<SeparatorProps> = ({
   return (
     <div
       role={decorative ? "none" : "separator"}
-      aria-orientation={orientation}
+      // `role="none"` allows no ARIA attributes (axe `aria-allowed-attr`).
+      aria-orientation={decorative ? undefined : orientation}
       className={cn(
         orientation === "horizontal"
           ? "h-px w-full bg-[image:var(--dk-rule-fade)]"

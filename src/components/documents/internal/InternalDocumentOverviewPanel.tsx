@@ -2,20 +2,22 @@
 
 import React, { useMemo } from "react";
 import Link from "next/link";
-import { Scissors } from "@phosphor-icons/react";
+import { Scissors, WarningCircle } from "@phosphor-icons/react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useInternalDocumentViewer } from "@/components/documents/internal/InternalDocumentViewerContext";
 import DocumentVersionHistory from "@/components/documents/internal/DocumentVersionHistory";
+import { PREVIEW_FAILED_LABEL } from "@/components/documents/ConversionFailureNotice";
 import {
   isCompletedConversionEligibleExtension,
   isPdfExtension,
 } from "@/lib/fileTypes";
 import { formatBytes } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 const InternalDocumentOverviewPanel: React.FC = () => {
-  const { doc, dataRoom } = useInternalDocumentViewer();
+  const { doc, dataRoom, conversionFailure } = useInternalDocumentViewer();
   const fileType = (doc.file_type ?? "").toLowerCase();
   const supportsRedaction =
     isPdfExtension(fileType) ||
@@ -30,7 +32,7 @@ const InternalDocumentOverviewPanel: React.FC = () => {
     if (status === "completed") return "Ready";
     if (status === "in_progress") return "Processing";
     if (status === "pending") return "Processing";
-    if (status === "failed") return "Failed";
+    if (status === "failed") return PREVIEW_FAILED_LABEL;
     return status;
   }, [doc.conversion_status]);
 
@@ -71,9 +73,33 @@ const InternalDocumentOverviewPanel: React.FC = () => {
                 {doc.num_pages ? doc.num_pages : "—"}
               </dd>
             </div>
-            <div className="rounded border border-border/60 bg-background/25 p-3">
+            <div
+              className={cn(
+                "rounded border border-border/60 bg-background/25 p-3",
+                conversionFailure && "border-destructive/40 sm:col-span-2",
+              )}
+            >
               <dt className="dk-nocturne-kicker">Processing</dt>
-              <dd className="mt-1.5 font-medium">{conversionLabel}</dd>
+              {conversionFailure ? (
+                // O7 (DK-17): "Preview failed", then the reason and next step.
+                <dd className="mt-1.5" data-dk-conversion-failure="">
+                  <p className="flex items-center gap-2 font-medium text-destructive">
+                    <WarningCircle
+                      className="size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    {conversionLabel}
+                  </p>
+                  <p className="mt-1.5 leading-relaxed text-foreground">
+                    {conversionFailure.reason}
+                  </p>
+                  <p className="mt-1 leading-relaxed text-muted-foreground">
+                    {conversionFailure.nextStep}
+                  </p>
+                </dd>
+              ) : (
+                <dd className="mt-1.5 font-medium">{conversionLabel}</dd>
+              )}
             </div>
           </dl>
           {supportsRedaction ? (

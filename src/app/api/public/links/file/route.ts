@@ -2,15 +2,12 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
-  signCookie,
   signVerifiedEmailCookie,
-  verifyCookie,
   verifyVerifiedEmailCookie,
 } from "@/server/cookieHelper";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
 import {
@@ -57,6 +54,7 @@ import { applyWatermarkToPdf } from "@/server/watermarkService";
 import { isWatermarkEligibleDocument } from "@/server/watermarkPolicy";
 import { processDocumentProcessingJob } from "@/server/documentProcessingQueue";
 import { resolvePublicDirectAsset } from "@/server/publicDirectAsset";
+import { mayReleaseDirectAsset } from "@/server/publicDirectAssetSelection";
 import {
   createOperationDeadline,
   remainingOperationTimeMs,
@@ -71,6 +69,11 @@ import {
 import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
 import { logEngineRuntimeFailure } from "@/server/engineRuntimeDiagnostics";
 import { createPublicFileInfrastructureFailureResponse } from "@/server/publicFileRouteDiagnostics";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
+import {
+  isLinkAccessCookieValid,
+  signLinkAccessCookie,
+} from "@/server/linkAccessCookie";
 
 export const maxDuration = 180;
 export const runtime = "nodejs";
@@ -237,7 +240,7 @@ const handleFileRequest = async (
     const { data: link } = await supabase
       .from("links")
       .select(
-        "id, document_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, can_download, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at",
+        "id, document_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, can_download, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
       )
       .eq("id", linkId)
       .eq(resourceColumn, resourceId)
@@ -289,14 +292,13 @@ const handleFileRequest = async (
         headers: { "Content-Type": "application/json" },
       });
     }
-    const accessPayload =
-      accessCookieValue && verifyCookie<AccessCookiePayload>(accessCookieValue);
     if (
-      !accessPayload ||
-      accessPayload.resourceId !== resourceId ||
-      accessPayload.resourceType !== resourceType ||
-      accessPayload.linkId !== linkId ||
-      (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
+      !isLinkAccessCookieValid(accessCookieValue, {
+        resourceType,
+        resourceId,
+        linkId,
+        passwordHash: link.password_hash,
+      })
     ) {
       return new Response(JSON.stringify({ error: "Access expired" }), {
         status: 401,
@@ -508,27 +510,36 @@ const handleFileRequest = async (
             );
           }
 
-          const { data: folders, error: foldersError } = await supabase
-            .from("folders")
-            .select("id, parent_folder_id")
-            .eq("data_room_id", dataRoomId as string);
+          // Folder rules are judged on the room's whole folder tree; a
+          // partial tree would refuse files in folders past the first page.
+          const alcFolders = await loadWholeLists(
+            fetchAllRows((from, to) =>
+              supabase
+                .from("folders")
+                .select("id, parent_folder_id")
+                .eq("data_room_id", dataRoomId as string)
+                .order("id", { ascending: true })
+                .range(from, to),
+            ),
+            "Access evaluation is temporarily unavailable",
+          );
 
-          if (foldersError) {
+          if (!alcFolders.ok) {
             return createPublicFileInfrastructureFailureResponse({
               requestId,
               operation: "alc_folder_lookup",
-              reasonCode: "alc_folder_lookup_failed",
-              status: 503,
+              reasonCode:
+                alcFolders.error.reason === "too_many_rows"
+                  ? "alc_folder_lookup_too_many_rows"
+                  : "alc_folder_lookup_failed",
+              status: alcFolders.failure.status,
               code: "ACCESS_EVALUATION_UNAVAILABLE",
-              message: "Access evaluation is temporarily unavailable",
+              message: alcFolders.failure.body.error,
             });
           }
 
           const { allowedDocumentIds } = filterDataRoomContentByAlc({
-            folders: (folders ?? []) as Array<{
-              id: string;
-              parent_folder_id: string | null;
-            }>,
+            folders: alcFolders.lists,
             documents: [{ id: documentId, folder_id: docFolderId }],
             roomAllowed: alcSeeds.roomAllowed,
             allowedFolderSeedIds: alcSeeds.allowedFolderSeedIds,
@@ -762,11 +773,11 @@ const handleFileRequest = async (
         }
 
         // Refresh cookies
-        const refreshedAccessValue = signCookie({
+        const refreshedAccessValue = signLinkAccessCookie({
           resourceType,
           resourceId,
           linkId,
-          exp: Date.now() + 60 * 60 * 1000,
+          passwordHash: link.password_hash,
         });
 
         const headers = new Headers();
@@ -825,6 +836,29 @@ const handleFileRequest = async (
         headers: { "Content-Type": "application/json" },
       });
     }
+    // A link with downloads off releases only what the viewer shows itself
+    // (ruling R17): never an Office or other download-only original, whether
+    // it was asked for or reached because the converted copy is missing.
+    if (
+      !mayReleaseDirectAsset(directAsset, {
+        canDownload: linkSettings.can_download === true,
+      })
+    ) {
+      return new Response(
+        JSON.stringify({
+          error: "Downloads disabled",
+          code: "DOWNLOADS_DISABLED",
+        }),
+        {
+          status: 403,
+          headers: {
+            "Cache-Control": "private, no-store",
+            "Content-Type": "application/json",
+            "X-DocKosha-Error-Code": "DOWNLOADS_DISABLED",
+          },
+        },
+      );
+    }
 
     // Create short-lived signed URL for direct R2 delivery (no proxy bytes)
     const directDeliveryBytes = isHead
@@ -857,11 +891,11 @@ const handleFileRequest = async (
     }
 
     // Refresh access cookie window
-    const refreshedAccessValue = signCookie({
+    const refreshedAccessValue = signLinkAccessCookie({
       resourceType,
       resourceId,
       linkId,
-      exp: Date.now() + 60 * 60 * 1000,
+      passwordHash: link.password_hash,
     });
 
     // Track R2 Class B op (best-effort, async)

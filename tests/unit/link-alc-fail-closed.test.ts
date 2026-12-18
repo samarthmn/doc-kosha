@@ -23,6 +23,7 @@ class FakeQuery implements PromiseLike<{
   private predicates: Array<(row: Row) => boolean> = [];
   private columns: string[] = [];
   private limitCount: number | null = null;
+  private rangeBounds: [number, number] | null = null;
 
   constructor(
     private readonly rows: Row[],
@@ -50,6 +51,16 @@ class FakeQuery implements PromiseLike<{
     return this;
   }
 
+  // Grant lists are read page by page, ordered by id.
+  order(): this {
+    return this;
+  }
+
+  range(from: number, to: number): this {
+    this.rangeBounds = [from, to];
+    return this;
+  }
+
   then<TResult1, TResult2 = never>(
     onfulfilled?:
       | ((value: {
@@ -67,6 +78,9 @@ class FakeQuery implements PromiseLike<{
     let matched = this.rows.filter((row) =>
       this.predicates.every((predicate) => predicate(row)),
     );
+    if (this.rangeBounds !== null) {
+      matched = matched.slice(this.rangeBounds[0], this.rangeBounds[1] + 1);
+    }
     if (this.limitCount !== null) matched = matched.slice(0, this.limitCount);
     return {
       data: matched.map((row) =>

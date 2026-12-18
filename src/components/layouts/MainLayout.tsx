@@ -11,6 +11,7 @@ import ToastProvider from "@/components/providers/ToastProvider";
 import { UploadQueueProvider } from "@/components/providers/UploadQueueProvider";
 import AppBackground from "@/components/ui/AppBackground";
 import NextTopLoader from "nextjs-toploader";
+import { TOP_LOADER_TEMPLATE } from "@/components/layouts/topLoaderTemplate";
 import { CookieConsentBanner } from "@/components/policies/CookieConsentBanner";
 import { GoogleAds } from "@/components/analytics/GoogleAds";
 import { clientEnv } from "@/lib/env";
@@ -39,7 +40,11 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
         <script
           dangerouslySetInnerHTML={{ __html: publicChunkRecoveryScript }}
         />
-        <NextTopLoader color="var(--primary)" showSpinner={false} />
+        <NextTopLoader
+          color="var(--primary)"
+          showSpinner={false}
+          template={TOP_LOADER_TEMPLATE}
+        />
         <MotionConfig reducedMotion="user">
           <GlobalStoreProvider>
             <InitializeStore>

@@ -14,6 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 
 type PdfSearchPopoverProps = {
   open: boolean;
@@ -32,6 +33,7 @@ export const PdfSearchPopover: React.FC<PdfSearchPopoverProps> = ({
   onDismiss,
   onResetResult,
 }) => {
+  const { pdf: messages } = usePublicMessages().viewer;
   const [keyword, setKeyword] = useState("");
   const [matchCase, setMatchCase] = useState(false);
   const [wholeWords, setWholeWords] = useState(false);
@@ -95,7 +97,7 @@ export const PdfSearchPopover: React.FC<PdfSearchPopoverProps> = ({
           variant="ghost"
           size="icon"
           className="h-8 w-8"
-          aria-label="Search"
+          aria-label={messages.search}
         >
           <MagnifyingGlass aria-hidden className="h-4 w-4" />
         </Button>
@@ -119,8 +121,8 @@ export const PdfSearchPopover: React.FC<PdfSearchPopoverProps> = ({
               event.preventDefault();
               runFind({ again: true, findPrevious: event.shiftKey });
             }}
-            placeholder="Enter to search"
-            aria-label="Search document"
+            placeholder={messages.searchPlaceholder}
+            aria-label={messages.searchDocument}
             className="h-8 w-full rounded border border-input bg-card px-2 pr-14 text-xs outline-none focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
           />
           {keyword ? (
@@ -135,7 +137,7 @@ export const PdfSearchPopover: React.FC<PdfSearchPopoverProps> = ({
 
         {notFound ? (
           <p className="mt-2 text-[11px] text-muted-foreground">
-            No results found
+            {messages.noResults}
           </p>
         ) : null}
 
@@ -147,7 +149,7 @@ export const PdfSearchPopover: React.FC<PdfSearchPopoverProps> = ({
               onCheckedChange={(checked) => setMatchCase(checked === true)}
             />
             <Label htmlFor={matchCaseId} className="text-xs font-normal">
-              Match case
+              {messages.matchCase}
             </Label>
           </div>
           <div className="flex items-center gap-2">
@@ -157,7 +159,7 @@ export const PdfSearchPopover: React.FC<PdfSearchPopoverProps> = ({
               onCheckedChange={(checked) => setWholeWords(checked === true)}
             />
             <Label htmlFor={wholeWordsId} className="text-xs font-normal">
-              Whole words
+              {messages.wholeWords}
             </Label>
           </div>
         </div>
@@ -168,7 +170,7 @@ export const PdfSearchPopover: React.FC<PdfSearchPopoverProps> = ({
             variant="ghost"
             size="icon"
             className="h-7 w-7"
-            aria-label="Previous match"
+            aria-label={messages.previousMatch}
             disabled={total === 0}
             onClick={() => runFind({ again: true, findPrevious: true })}
           >
@@ -179,7 +181,7 @@ export const PdfSearchPopover: React.FC<PdfSearchPopoverProps> = ({
             variant="ghost"
             size="icon"
             className="h-7 w-7"
-            aria-label="Next match"
+            aria-label={messages.nextMatch}
             disabled={total === 0}
             onClick={() => runFind({ again: true, findPrevious: false })}
           >

@@ -12,15 +12,12 @@ import {
 } from "@/lib/constants";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
-  signCookie,
   signVerifiedEmailCookie,
-  verifyCookie,
   verifyVerifiedEmailCookie,
 } from "@/server/cookieHelper";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
 import { getMimeType, sanitizeFileName } from "@/server/storage/downloadUtils";
@@ -60,6 +57,7 @@ import {
 import { applyRequiredWatermark } from "@/server/requiredWatermark";
 import { isWatermarkEligibleDocument } from "@/server/watermarkPolicy";
 import { resolvePublicDirectAsset } from "@/server/publicDirectAsset";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 import {
   createOperationDeadline,
   remainingOperationTimeMs,
@@ -70,6 +68,10 @@ import {
   engineFailureSchema,
   toPublicEngineErrorResponse,
 } from "@/server/engineErrors";
+import {
+  isLinkAccessCookieValid,
+  signLinkAccessCookie,
+} from "@/server/linkAccessCookie";
 
 export const maxDuration = 180;
 
@@ -495,7 +497,7 @@ export async function POST(req: NextRequest) {
     const { data: linkRow } = await supabase
       .from("links" as never)
       .select(
-        "id, document_id, workspace_id, email_verification, nda_gate, can_download, apply_watermark, dynamic_watermark_variables, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at",
+        "id, document_id, workspace_id, email_verification, nda_gate, can_download, apply_watermark, dynamic_watermark_variables, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
       )
       .eq("id", linkId)
       .eq(resourceColumn, resourceId)
@@ -519,6 +521,7 @@ export async function POST(req: NextRequest) {
             revoked_at: string | null;
             expires_at: string | null;
             open_once: boolean;
+            password_hash: string | null;
           }
         | null
         | undefined) ?? null;
@@ -561,15 +564,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const accessPayload =
-      accessCookieValue && verifyCookie<AccessCookiePayload>(accessCookieValue);
-
     if (
-      !accessPayload ||
-      accessPayload.resourceId !== resourceId ||
-      accessPayload.resourceType !== resourceType ||
-      accessPayload.linkId !== linkId ||
-      (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
+      !isLinkAccessCookieValid(accessCookieValue, {
+        resourceType,
+        resourceId,
+        linkId,
+        passwordHash: link.password_hash,
+      })
     ) {
       return NextResponse.json({ error: "Access expired" }, { status: 401 });
     }
@@ -733,28 +734,37 @@ export async function POST(req: NextRequest) {
             );
           }
 
-          const { data: folders, error: foldersError } = await supabase
-            .from("folders")
-            .select("id, parent_folder_id")
-            .eq("data_room_id", dataRoomId as string);
+          // Folder rules are judged on the room's whole folder tree; a
+          // partial tree would refuse files in folders past the first page.
+          const alcFolders = await loadWholeLists(
+            fetchAllRows((from, to) =>
+              supabase
+                .from("folders")
+                .select("id, parent_folder_id")
+                .eq("data_room_id", dataRoomId as string)
+                .order("id", { ascending: true })
+                .range(from, to),
+            ),
+            "This room's files couldn't load.",
+          );
 
-          if (foldersError) {
-            console.error("[Public Download] Failed to load folders for ALC", {
-              linkId,
-              dataRoomId,
-              error: foldersError,
-            });
-            return NextResponse.json(
-              { error: "Access denied", code: "ALC_NOT_ALLOWED" },
-              { status: 403 },
+          if (!alcFolders.ok) {
+            console.error(
+              "[Public Download] Folders for ALC did not load in full",
+              {
+                linkId,
+                dataRoomId,
+                reason: alcFolders.error.reason,
+                cause: alcFolders.error.cause,
+              },
             );
+            return NextResponse.json(alcFolders.failure.body, {
+              status: alcFolders.failure.status,
+            });
           }
 
           const { allowedDocumentIds } = filterDataRoomContentByAlc({
-            folders: (folders ?? []) as Array<{
-              id: string;
-              parent_folder_id: string | null;
-            }>,
+            folders: alcFolders.lists,
             documents: [{ id: documentId, folder_id: docFolderId }],
             roomAllowed: alcSeeds.roomAllowed,
             allowedFolderSeedIds: alcSeeds.allowedFolderSeedIds,
@@ -851,11 +861,11 @@ export async function POST(req: NextRequest) {
       });
 
       // Build 303 redirect response with cookie refresh
-      const refreshedAccessValue = signCookie({
+      const refreshedAccessValue = signLinkAccessCookie({
         resourceType,
         resourceId,
         linkId,
-        exp: Date.now() + 60 * 60 * 1000,
+        passwordHash: link.password_hash,
       });
 
       const headers = new Headers();
@@ -1035,11 +1045,11 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    const refreshedAccessValue = signCookie({
+    const refreshedAccessValue = signLinkAccessCookie({
       resourceType,
       resourceId,
       linkId,
-      exp: Date.now() + 60 * 60 * 1000,
+      passwordHash: link.password_hash,
     });
 
     response.cookies.set(accessCookieName, refreshedAccessValue, {

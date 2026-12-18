@@ -2,7 +2,8 @@ export { buildLinkOtpEmail } from "./linkOtp";
 export { buildWorkspaceInviteEmail } from "./workspaceInvite";
 export { buildLinkInviteEmail } from "./linkInvite";
 export { buildDataRoomInviteEmail } from "./dataRoomInvite";
-export { buildDocumentViewedEmail } from "./documentViewed";
+export { buildViewAlertEmail } from "./viewAlert";
+export { buildFeedbackReceivedEmail } from "./feedbackReceived";
 export { buildCommentCreatedEmail } from "./commentCreated";
 export { buildCommentReplyEmail } from "./commentReply";
 export {

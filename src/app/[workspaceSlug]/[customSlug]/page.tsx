@@ -134,10 +134,15 @@ const PublicShortLinkPage: React.FC<Props> = async ({ params }) => {
   }
 
   if (link.document_id) {
+    const language = await resolveEffectivePublicLanguage({
+      workspaceId: link.workspace_id,
+      linkPublicLanguageOverride: link.public_language_override,
+    });
     return (
       <PublicDocumentViewerClient
         documentId={link.document_id}
         linkId={link.id}
+        initialLanguage={language}
       />
     );
   }

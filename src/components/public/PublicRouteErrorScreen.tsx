@@ -1,11 +1,20 @@
 "use client";
 
 import * as Sentry from "@sentry/nextjs";
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowClockwise } from "@phosphor-icons/react";
+import {
+  isChunkRecoveryReloadDue,
+  requestChunkRecoveryReload,
+} from "@/components/public/chunkRecoveryReload";
 import { PublicGateShell } from "@/components/public/PublicGateShell";
 import { Button } from "@/components/ui/button";
 import { isSentryEnabled } from "@/lib/deployment";
+import {
+  PublicMessagesProvider,
+  useLastPublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
 
 const sentryEnabled = isSentryEnabled();
 
@@ -23,20 +32,47 @@ interface PublicRouteErrorScreenProps {
 const PublicRouteErrorScreen: React.FC<PublicRouteErrorScreenProps> = ({
   error,
 }) => {
+  // The viewer that failed has unmounted; keep speaking its language.
+  const language = useLastPublicLanguage();
+
+  // A failed chunk (most often a stale deploy) gets the watchdog's one
+  // automatic reload. While it is due, show nothing rather than a reload
+  // prompt that would flash just before the page reloads by itself.
+  const [reloading, setReloading] = useState(() =>
+    isChunkRecoveryReloadDue(error),
+  );
+
   useEffect(() => {
+    if (reloading) {
+      if (requestChunkRecoveryReload(error)) return;
+      // The reload could not start (storage blocked): show the screen.
+      setReloading(false);
+      return;
+    }
     if (sentryEnabled) {
       Sentry.captureException(error);
     }
-  }, [error]);
+  }, [error, reloading]);
+
+  if (reloading) return null;
 
   return (
+    <PublicMessagesProvider language={language}>
+      <PublicRouteErrorContent />
+    </PublicMessagesProvider>
+  );
+};
+
+const PublicRouteErrorContent: React.FC = () => {
+  const { routeError } = usePublicMessages().viewer;
+  return (
     <PublicGateShell
-      title="Something went wrong"
-      description="This page couldn't be displayed. Reloading usually fixes it — if the problem persists, ask the sender for a fresh link."
+      title={routeError.title}
+      description={routeError.description}
     >
       <Button className="h-10 w-full" onClick={() => window.location.reload()}>
         <ArrowClockwise className="size-4" aria-hidden />
-        Reload page
+        {routeError.reload}
       </Button>
     </PublicGateShell>
   );

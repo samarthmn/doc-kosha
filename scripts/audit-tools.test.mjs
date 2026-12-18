@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -736,7 +737,10 @@ test("auditTrackedFiles allows only the four approved DocYantra package names", 
 
 test("auditTrackedFiles permits only the intended scoped registry mapping", async () => {
   const scope = "@" + "samarthmn";
-  const mapping = `  "${scope}": https://npm.pkg.github.com/\n`;
+  const mapping = `  "${scope}": https://registry.npmjs.org/\n`;
+  // The retired GitHub Packages host, built from parts so that this file
+  // never names it.
+  const retiredHost = ["npm", "pkg", "github", "com"].join(".");
   const allowed = await auditTrackedFiles(["pnpm-workspace.yaml"], async () =>
     Buffer.from(`registries:\n${mapping}`),
   );
@@ -744,9 +748,10 @@ test("auditTrackedFiles permits only the intended scoped registry mapping", asyn
   for (const [file, content] of [
     ["src/invalid.ts", mapping],
     ["pnpm-workspace.yaml", `  "${scope}": https://example.com/\n`],
+    ["pnpm-workspace.yaml", `  "${scope}": https://${retiredHost}/\n`],
     [
       "pnpm-workspace.yaml",
-      `  "${scope}/private": https://npm.pkg.github.com/\n`,
+      `  "${scope}/private": https://registry.npmjs.org/\n`,
     ],
   ]) {
     const rejected = await auditTrackedFiles([file], async () =>
@@ -832,13 +837,7 @@ test("public source CI cannot install or authenticate private engine packages", 
     /NODE_AUTH_TOKEN|registry-url|actions\/cache|upload-artifact|upload-pages-artifact/u,
   );
   assert.equal(publicSource.steps[1].with["package-manager-cache"], false);
-  assert.deepEqual(
-    workflowText.match(/\$\{\{\s*secrets\.[A-Z0-9_]+\s*\}\}/gu),
-    [
-      "${{ secrets.GH_PACKAGES_READ_TOKEN }}",
-      "${{ secrets.GH_PACKAGES_READ_TOKEN }}",
-    ],
-  );
+  assert.doesNotMatch(workflowText, /NODE_AUTH_TOKEN|registry-url/u);
 
   const privateChecks = workflow.jobs["private-engine-checks"];
   const privateText = JSON.stringify(privateChecks);
@@ -850,8 +849,8 @@ test("public source CI cannot install or authenticate private engine packages", 
   );
   assert.equal(privateChecks.steps[2].with["package-manager-cache"], false);
   assert.equal(
-    privateChecks.steps[3].env.NODE_AUTH_TOKEN,
-    "${{ secrets.GH_PACKAGES_READ_TOKEN }}",
+    privateChecks.steps[3].run,
+    "pnpm install --frozen-lockfile --ignore-scripts",
   );
 
   const privateE2e = workflow.jobs["private-engine-e2e"];
@@ -863,8 +862,361 @@ test("public source CI cannot install or authenticate private engine packages", 
     /packages: read|GITHUB_TOKEN|actions\/cache|upload-artifact/u,
   );
   assert.equal(
-    privateE2e.steps[3].env.NODE_AUTH_TOKEN,
-    "${{ secrets.GH_PACKAGES_READ_TOKEN }}",
+    privateE2e.steps[3].run,
+    "pnpm install --frozen-lockfile --ignore-scripts",
+  );
+});
+
+test("the CI workflow uses no repository secrets", () => {
+  // Every dependency, the DocYantra packages included, installs from
+  // npmjs.com without a token, so no job needs a stored secret.
+  const workflowSource = readFileSync(
+    path.join(process.cwd(), ".github", "workflows", "ci.yml"),
+    "utf8",
+  );
+  assert.doesNotMatch(workflowSource, /secrets\./u);
+});
+
+const readCiWorkflow = () =>
+  JSON.parse(
+    readFileSync(
+      path.join(process.cwd(), ".github", "workflows", "ci.yml"),
+      "utf8",
+    ),
+  );
+
+// The checks every pull request shows (DK-10). The job names are the check
+// names the owner marks as required, so they must not drift.
+const PULL_REQUEST_CHECKS = [
+  { name: "Lint", run: "pnpm lint", timeoutMinutes: 20 },
+  { name: "Typecheck", run: "pnpm typecheck", timeoutMinutes: 20 },
+  { name: "Unit tests", run: "pnpm test:unit", timeoutMinutes: 20 },
+  { name: "Build", run: "pnpm build", timeoutMinutes: 20 },
+  { name: "E2E", run: "pnpm e2e", timeoutMinutes: 45 },
+];
+const LOCKED_INSTALL = "pnpm install --frozen-lockfile --ignore-scripts";
+
+const findCheckJob = (workflow, name) => {
+  const matches = Object.values(workflow.jobs).filter(
+    (job) => job.name === name,
+  );
+  assert.equal(matches.length, 1, `ci.yml must have one job named ${name}`);
+  return matches[0];
+};
+
+const truthyCondition = (value) =>
+  value !== false && value !== null && value !== "" && value !== 0;
+
+// Evaluates the small part of the GitHub Actions expression language that a
+// job condition here may use, so the tests check what the condition means
+// rather than how it is spelled. Anything else throws, so an unfamiliar
+// condition fails the test instead of being guessed at.
+const evaluateJobCondition = (source, context) => {
+  const tokens = [];
+  const tokenPattern =
+    /\s*(?:(&&|\|\||==|!=|!|\(|\))|'((?:[^']|'')*)'|([A-Za-z_][\w.]*))\s*/uy;
+  while (tokenPattern.lastIndex < source.length) {
+    const start = tokenPattern.lastIndex;
+    const match = tokenPattern.exec(source);
+    if (!match) {
+      throw new Error(`Unsupported condition syntax at ${start}: ${source}`);
+    }
+    if (match[1] !== undefined) tokens.push({ kind: "op", value: match[1] });
+    else if (match[2] !== undefined) {
+      tokens.push({ kind: "string", value: match[2].replaceAll("''", "'") });
+    } else tokens.push({ kind: "name", value: match[3] });
+  }
+  let position = 0;
+  const next = (expected) => {
+    const token = tokens[position];
+    if (!token || (expected !== undefined && token.value !== expected)) {
+      throw new Error(`Unexpected token in condition: ${source}`);
+    }
+    position += 1;
+    return token;
+  };
+  const isOperator = (...values) =>
+    tokens[position]?.kind === "op" && values.includes(tokens[position].value);
+  const primary = () => {
+    const token = next();
+    if (token.kind === "string") return token.value;
+    if (token.kind === "name") {
+      if (!Object.hasOwn(context, token.value)) {
+        throw new Error(`Unsupported context in condition: ${token.value}`);
+      }
+      return context[token.value];
+    }
+    if (token.value === "!") return !truthyCondition(primary());
+    if (token.value === "(") {
+      const value = either();
+      next(")");
+      return value;
+    }
+    throw new Error(`Unexpected operator in condition: ${source}`);
+  };
+  const comparison = () => {
+    let left = primary();
+    while (isOperator("==", "!=")) {
+      const operator = next().value;
+      // GitHub compares strings without regard to case.
+      const equal =
+        String(left).toLowerCase() === String(primary()).toLowerCase();
+      left = operator === "==" ? equal : !equal;
+    }
+    return left;
+  };
+  const both = () => {
+    let value = comparison();
+    while (isOperator("&&")) {
+      next();
+      const right = comparison();
+      value = truthyCondition(value) ? right : value;
+    }
+    return value;
+  };
+  const either = () => {
+    let value = both();
+    while (isOperator("||")) {
+      next();
+      const right = both();
+      value = truthyCondition(value) ? value : right;
+    }
+    return value;
+  };
+  const result = either();
+  if (position !== tokens.length) {
+    throw new Error(`Unexpected trailing tokens in condition: ${source}`);
+  }
+  return truthyCondition(result);
+};
+
+test("the job condition evaluator follows GitHub's rules and refuses the unknown", () => {
+  const context = { "github.event_name": "push", "github.ref": "x" };
+  assert.equal(
+    evaluateJobCondition("github.event_name == 'PUSH'", context),
+    true,
+  );
+  assert.equal(
+    evaluateJobCondition("!(github.ref == 'x') || github.ref != 'x'", context),
+    false,
+  );
+  assert.equal(
+    evaluateJobCondition("github.ref == 'y' && github.event_name", context),
+    false,
+  );
+  assert.throws(
+    () => evaluateJobCondition("github.head_ref == 'x'", context),
+    /Unsupported context/u,
+  );
+  assert.throws(
+    () => evaluateJobCondition("startsWith(github.ref, 'x')", context),
+    /Unexpected|Unsupported/u,
+  );
+});
+
+test("every pull request runs the five application checks as separate jobs", () => {
+  const workflow = readCiWorkflow();
+  for (const check of PULL_REQUEST_CHECKS) {
+    const job = findCheckJob(workflow, check.name);
+    assert.equal(job["runs-on"], "ubuntu-latest");
+    assert.equal(job["timeout-minutes"], check.timeoutMinutes);
+    assert.equal(job.steps.at(-1).run, check.run, `${check.name} command`);
+    // A skipped job reports success, so no check may depend on another, and
+    // none may let a failure pass.
+    assert.equal(job.needs, undefined, `${check.name} must not need a job`);
+    assert.equal(job["continue-on-error"], undefined);
+    assert.ok(
+      job.steps.every((step) => step["continue-on-error"] === undefined),
+    );
+  }
+});
+
+test("the five checks run on pull requests and on pushes to staging and main only", () => {
+  const workflow = readCiWorkflow();
+  // The workflow's own triggers stay as they were, so the public source job
+  // still runs on every push and pull request; the five checks narrow
+  // themselves with a job condition instead.
+  assert.deepEqual(Object.keys(workflow.on), [
+    "push",
+    "pull_request",
+    "schedule",
+    "workflow_dispatch",
+  ]);
+  assert.equal(workflow.on.push, null);
+  assert.equal(workflow.on.pull_request, null);
+  const workflowText = JSON.stringify(workflow);
+  assert.doesNotMatch(workflowText, /pull_request_target/u);
+
+  const cases = [
+    ["pull_request", "refs/pull/7/merge", true],
+    ["push", "refs/heads/staging", true],
+    ["push", "refs/heads/main", true],
+    ["push", "refs/heads/sprint/sprint-2-keep-every-promise", false],
+    ["push", "refs/heads/staging-preview", false],
+    ["push", "refs/tags/v1.0.0", false],
+    ["schedule", "refs/heads/staging", false],
+    ["workflow_dispatch", "refs/heads/staging", false],
+    ["workflow_dispatch", "refs/heads/main", false],
+  ];
+  for (const check of PULL_REQUEST_CHECKS) {
+    const job = findCheckJob(workflow, check.name);
+    assert.equal(typeof job.if, "string", `${check.name} needs a condition`);
+    for (const [eventName, ref, expected] of cases) {
+      assert.equal(
+        evaluateJobCondition(job.if, {
+          "github.event_name": eventName,
+          "github.ref": ref,
+        }),
+        expected,
+        `${check.name} on ${eventName} ${ref}`,
+      );
+    }
+  }
+});
+
+test("the five checks can read no secret and can write nothing", () => {
+  const workflow = readCiWorkflow();
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  const expressionPattern = /\$\{\{([\s\S]*?)\}\}/gu;
+  for (const job of Object.values(workflow.jobs)) {
+    const jobText = JSON.stringify(job);
+    for (const [, expression] of jobText.matchAll(expressionPattern)) {
+      assert.doesNotMatch(expression, /\bsecrets\b/u);
+    }
+    assert.doesNotMatch(job.if ?? "", /\bsecrets\b/u);
+  }
+  for (const check of PULL_REQUEST_CHECKS) {
+    const job = findCheckJob(workflow, check.name);
+    assert.equal(job.environment, undefined, `${check.name} environment`);
+    assert.equal(job.permissions, undefined, `${check.name} permissions`);
+    // Fork code runs in these jobs: interpolate nothing into them, so no
+    // secret, token or pull request text can reach a step.
+    assert.doesNotMatch(
+      JSON.stringify(job),
+      /\$\{\{|GITHUB_TOKEN|github\.token/u,
+    );
+  }
+});
+
+test("the five checks set up tools and install the fork-safe way", () => {
+  const workflow = readCiWorkflow();
+  const otherPins = new Map();
+  for (const job of Object.values(workflow.jobs)) {
+    if (PULL_REQUEST_CHECKS.some((check) => check.name === job.name)) continue;
+    for (const step of job.steps) {
+      if (!step.uses) continue;
+      const [action, pin] = step.uses.split("@");
+      otherPins.set(action, pin);
+    }
+  }
+  for (const check of PULL_REQUEST_CHECKS) {
+    const job = findCheckJob(workflow, check.name);
+    const [checkout, pnpmSetup, nodeSetup, install] = job.steps;
+    assert.match(checkout.uses, /^actions\/checkout@/u);
+    assert.equal(checkout.with["persist-credentials"], false);
+    assert.match(pnpmSetup.uses, /^pnpm\/action-setup@/u);
+    assert.equal(pnpmSetup.with.version, "11.25.0");
+    assert.match(nodeSetup.uses, /^actions\/setup-node@/u);
+    assert.deepEqual(nodeSetup.with, {
+      "node-version": 24,
+      "package-manager-cache": false,
+    });
+    assert.deepEqual(install, {
+      name: "Install locked dependencies",
+      run: LOCKED_INSTALL,
+    });
+    for (const step of job.steps) {
+      if (step.uses) {
+        assert.match(step.uses, /^[^@\s]+@[0-9a-f]{40}$/u, step.uses);
+        const [action, pin] = step.uses.split("@");
+        // Reuse the commits the file already pins rather than new ones.
+        assert.equal(pin, otherPins.get(action), `${check.name}: ${action}`);
+      }
+      if (step.uses?.startsWith("actions/checkout@")) {
+        assert.equal(step.with["persist-credentials"], false);
+      }
+      if (step.uses?.startsWith("actions/setup-node@")) {
+        assert.equal(step.with["registry-url"], undefined);
+        assert.equal(step.with.cache, undefined);
+      }
+      assert.doesNotMatch(
+        `${step.uses ?? ""}\n${step.run ?? ""}`,
+        /actions\/cache|upload-artifact|download-artifact|NODE_AUTH_TOKEN|registry-url/u,
+      );
+      if (/\bpnpm install\b|\bnpm (?:install|ci)\b/u.test(step.run ?? "")) {
+        assert.equal(step.run, LOCKED_INSTALL, `${check.name} installs`);
+      }
+    }
+  }
+});
+
+test("the five checks use the maintainer jobs' placeholder configuration", () => {
+  const workflow = readCiWorkflow();
+  const placeholders = workflow.jobs["private-engine-checks"].env;
+  assert.deepEqual(placeholders, workflow.jobs["private-engine-e2e"].env);
+  for (const check of PULL_REQUEST_CHECKS) {
+    assert.deepEqual(findCheckJob(workflow, check.name).env, placeholders);
+  }
+});
+
+test("the E2E check starts the local services and installs Chromium and WebKit", () => {
+  const workflow = readCiWorkflow();
+  const e2e = findCheckJob(workflow, "E2E");
+  const maintainerE2e = workflow.jobs["private-engine-e2e"];
+  const stepNamed = (job, name) => {
+    const index = job.steps.findIndex((step) => step.name === name);
+    assert.ok(index >= 0, `missing step ${name}`);
+    return index;
+  };
+  const cli = stepNamed(e2e, "Install pinned Supabase CLI");
+  assert.match(e2e.steps[cli].uses, /^supabase\/setup-cli@[0-9a-f]{40}$/u);
+  assert.deepEqual(e2e.steps[cli].with, { version: "2.39.2" });
+  // Supabase, MinIO and Mailpit start exactly as in the maintainer job.
+  const services = stepNamed(e2e, "Start E2E backing services");
+  const mailpit = stepNamed(e2e, "Check Mailpit UI health");
+  for (const index of [cli, services, mailpit]) {
+    assert.deepEqual(
+      e2e.steps[index],
+      maintainerE2e.steps[stepNamed(maintainerE2e, e2e.steps[index].name)],
+    );
+  }
+  assert.match(e2e.steps[services].run, /^supabase start$/mu);
+  assert.match(
+    e2e.steps[services].run,
+    /^docker compose -f docker-compose\.r2\.yml up -d$/mu,
+  );
+  const browsers = e2e.steps.findIndex(
+    (step) =>
+      step.run === "pnpm exec playwright install --with-deps chromium webkit",
+  );
+  assert.ok(
+    browsers >= 0,
+    "E2E must install Chromium and WebKit with their system packages",
+  );
+  const suite = e2e.steps.length - 1;
+  assert.ok(cli < services && services < mailpit && mailpit < suite);
+  assert.ok(browsers < suite);
+});
+
+test("the public source job is unchanged and installs nothing", () => {
+  const workflow = readCiWorkflow();
+  const publicSource = workflow.jobs["public-source"];
+  // Pinned to the job as it stands on staging before the pull request
+  // checks; a change to the credential-free job must update this on purpose.
+  assert.equal(
+    createHash("sha256").update(JSON.stringify(publicSource)).digest("hex"),
+    "5c17e230dcdf7c6445b02723b057d589077114e3af75091e17e68ca24979b4bb",
+  );
+  assert.equal(publicSource.if, undefined);
+  assert.equal(publicSource.needs, undefined);
+  for (const step of publicSource.steps) {
+    assert.doesNotMatch(step.run ?? "", /\b(?:pnpm|npm|npx|yarn|corepack)\b/u);
+  }
+  assert.deepEqual(
+    publicSource.steps.flatMap((step) =>
+      step.uses ? [step.uses.split("@")[0]] : [],
+    ),
+    ["actions/checkout", "actions/setup-node"],
   );
 });
 

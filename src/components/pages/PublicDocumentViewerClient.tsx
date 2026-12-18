@@ -42,7 +42,15 @@ import { createTypedNdaSignatureImage } from "@/components/public/ndaSignatureIm
 import { describeFileType, isVideoExtension } from "@/lib/fileTypes";
 import { showInfo } from "@/lib/toast";
 import { usePublicCommentsOverlay } from "@/modules/comments/components/usePublicCommentsOverlay";
-import { getPublicMessages } from "@/modules/public-links/i18n";
+import {
+  pickPublicErrorMessage,
+  pickPublicRequestError,
+} from "@/modules/public-links/i18n";
+import {
+  PublicMessagesProvider,
+  usePublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
 import {
   DEFAULT_PUBLIC_LANGUAGE,
   normalizePublicLanguage,
@@ -53,77 +61,39 @@ interface Props {
   documentId: string;
   linkId: string;
   dataRoomId?: string;
+  /** The link's language as the server knows it, so the first HTML is in it. */
+  initialLanguage?: PublicLanguage;
 }
+
+type ContentProps = Omit<Props, "initialLanguage"> & {
+  onLanguageResolved: (language: PublicLanguage) => void;
+};
 
 const NDA_EMAIL_MAX_LENGTH = 254;
 const ndaEmailSchema = z.string().email().max(NDA_EMAIL_MAX_LENGTH);
 
-const getLocalizedDocumentResourceCopy = (
-  language: PublicLanguage,
-  fileType: string | null | undefined,
-): { plainName: string; actionVerb: string } => {
-  const { category } = describeFileType(fileType);
-
-  if (language === "fr") {
-    switch (category) {
-      case "image":
-        return { plainName: "cette image", actionVerb: "voir" };
-      case "video":
-        return { plainName: "cette vidéo", actionVerb: "voir" };
-      case "audio":
-        return { plainName: "cet audio", actionVerb: "écouter" };
-      default:
-        return { plainName: "ce document", actionVerb: "voir" };
-    }
-  }
-
-  if (language === "es") {
-    switch (category) {
-      case "image":
-        return { plainName: "esta imagen", actionVerb: "ver" };
-      case "video":
-        return { plainName: "este video", actionVerb: "ver" };
-      case "audio":
-        return { plainName: "este audio", actionVerb: "escuchar" };
-      default:
-        return { plainName: "este documento", actionVerb: "ver" };
-    }
-  }
-
-  if (language === "de") {
-    switch (category) {
-      case "image":
-        return { plainName: "dieses Bild", actionVerb: "ansehen" };
-      case "video":
-        return { plainName: "dieses Video", actionVerb: "ansehen" };
-      case "audio":
-        return { plainName: "diese Audiodatei", actionVerb: "anhören" };
-      default:
-        return { plainName: "dieses Dokument", actionVerb: "ansehen" };
-    }
-  }
-
-  const { nounLower, actionVerb } = describeFileType(fileType);
-  return { plainName: `this ${nounLower}`, actionVerb };
-};
-
-const PublicDocumentViewerClient: React.FC<Props> = ({
+const PublicDocumentViewerContent: React.FC<ContentProps> = ({
   documentId,
   linkId,
   dataRoomId,
+  onLanguageResolved,
 }) => {
-  // Generate or retrieve sessionId from sessionStorage for stable view tracking
+  // Generate or retrieve sessionId from sessionStorage for stable view tracking.
+  // Inside a data room the files share the room page's session, so one room
+  // visit is one visit (and one view alert).
+  const sessionStorageKey = dataRoomId
+    ? `dk-room-session-${dataRoomId}-${linkId}`
+    : `dk-session-${linkId}`;
   const sessionId = useMemo(() => {
     if (typeof window === "undefined") return crypto.randomUUID();
 
-    const key = `dk-session-${linkId}`;
-    let sid = sessionStorage.getItem(key);
+    let sid = sessionStorage.getItem(sessionStorageKey);
     if (!sid) {
       sid = crypto.randomUUID();
-      sessionStorage.setItem(key, sid);
+      sessionStorage.setItem(sessionStorageKey, sid);
     }
     return sid;
-  }, [linkId]);
+  }, [sessionStorageKey]);
   const [gatePassword, setGatePassword] = useState<string>("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSubmitting, setPasswordSubmitting] = useState<boolean>(false);
@@ -159,7 +129,6 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
     show_qas: boolean;
     curated_qas: Array<{ question: string; answer: string }>;
     show_feedback?: boolean;
-    email_notify?: boolean;
     comments_enabled?: boolean;
     nda_template_snapshot_html?: string | null;
   } | null>(null);
@@ -200,9 +169,8 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
   const [commentsOtp, setCommentsOtp] = useState<OtpState>(() =>
     createInitialOtpState(),
   );
-  const [publicLanguage, setPublicLanguage] = useState<PublicLanguage>(
-    DEFAULT_PUBLIC_LANGUAGE,
-  );
+  const publicLanguage = usePublicLanguage();
+  const messages = usePublicMessages();
   const pendingCommentActionRef = useRef<(() => Promise<void>) | null>(null);
   const clearNdaSignatureState = () => {
     setNdaDrawnSignature(null);
@@ -226,10 +194,8 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
   const { trackView, trackDownload } = tracking;
 
   const docTitle = doc?.title?.trim() || null;
-  const localizedResourceCopy = useMemo(
-    () => getLocalizedDocumentResourceCopy(publicLanguage, doc?.file_type),
-    [doc?.file_type, publicLanguage],
-  );
+  const localizedResourceCopy =
+    messages.viewer.resources[describeFileType(doc?.file_type).category];
   const resourceActionVerb = localizedResourceCopy.actionVerb;
   const resourceQuotedName = docTitle
     ? `"${docTitle}"`
@@ -240,11 +206,6 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
     if (!dataRoomId) return null;
     return `/r/${dataRoomId}/${linkId}`;
   }, [dataRoomId, linkId]);
-
-  const messages = useMemo(
-    () => getPublicMessages(publicLanguage),
-    [publicLanguage],
-  );
 
   const [backToRoomHrefOverride, setBackToRoomHrefOverride] = useState<
     string | null
@@ -352,6 +313,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
       signatureDataUrl: resolvedNdaSignature,
       showSignaturePlaceholder: !resolvedNdaSignature,
       bodyHtmlOverride: ndaTemplateBody,
+      language: publicLanguage,
     });
     return previewHtml;
   }, [
@@ -363,6 +325,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
     ndaOtp.email,
     resolvedNdaSignature,
     ndaTemplateBody,
+    publicLanguage,
   ]);
   const ndaTemplateMissing =
     ndaStep === "sign" && ndaEmailVerified && !ndaTemplateBody;
@@ -518,12 +481,17 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
         const data = await res.json().catch(() => null);
 
         if (!res.ok) {
-          const message = data?.error || messages.common.failedToSendCode;
-          throw new Error(message);
+          throw new Error(
+            pickPublicRequestError(
+              publicLanguage,
+              { status: res.status, body: data },
+              messages.common.failedToSendCode,
+            ),
+          );
         }
 
         if (data?.devOtpCode) {
-          showInfo(`Dev mode: your verification code is ${data.devOtpCode}.`, {
+          showInfo(messages.common.devVerificationCode(data.devOtpCode), {
             autoClose: 7000,
           });
         }
@@ -548,13 +516,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
         return false;
       }
     },
-    [
-      dataRoomId,
-      documentId,
-      linkId,
-      messages.common.emailRequired,
-      messages.common.failedToSendCode,
-    ],
+    [dataRoomId, documentId, linkId, messages.common, publicLanguage],
   );
 
   useEffect(() => {
@@ -621,8 +583,15 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
 
         if (!res.ok) {
           const data = await res.json().catch(() => null);
-          const message = data?.error || messages.common.verificationFailed;
-          throw new Error(message);
+          throw new Error(
+            pickPublicRequestError(
+              publicLanguage,
+              { status: res.status, body: data },
+              res.status === 401
+                ? messages.common.invalidOrExpiredCode
+                : messages.common.verificationFailed,
+            ),
+          );
         }
 
         setState((prev) => ({
@@ -650,14 +619,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
         return false;
       }
     },
-    [
-      dataRoomId,
-      documentId,
-      linkId,
-      messages.common.emailRequired,
-      messages.common.enterVerificationCode,
-      messages.common.verificationFailed,
-    ],
+    [dataRoomId, documentId, linkId, messages.common, publicLanguage],
   );
 
   const fetchNdaStatus = useCallback(async () => {
@@ -672,8 +634,13 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
 
     const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const message = data?.error || messages.common.unableToVerifyNdaStatus;
-      throw new Error(message);
+      throw new Error(
+        pickPublicErrorMessage(
+          publicLanguage,
+          data?.error,
+          messages.common.unableToVerifyNdaStatus,
+        ),
+      );
     }
 
     return (data ?? { hasSigned: false, pdfReady: false }) as {
@@ -682,7 +649,13 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
       pdfReady?: boolean;
       email?: string;
     };
-  }, [dataRoomId, documentId, linkId, messages.common.unableToVerifyNdaStatus]);
+  }, [
+    dataRoomId,
+    documentId,
+    linkId,
+    messages.common.unableToVerifyNdaStatus,
+    publicLanguage,
+  ]);
 
   useEffect(() => {
     if (error !== "EMAIL_OTP_REQUIRED") {
@@ -733,7 +706,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
           // a viewer is typing a password. Only submit a password explicitly.
           password: override?.password || undefined,
         })) as DocumentResolveResult;
-        setPublicLanguage(
+        onLanguageResolved(
           normalizePublicLanguage(
             resolved.public_language ?? resolved.link.public_language,
           ),
@@ -761,7 +734,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
           publicLanguage?: string;
         };
         if (typeof resolveError.publicLanguage === "string") {
-          setPublicLanguage(
+          onLanguageResolved(
             normalizePublicLanguage(resolveError.publicLanguage),
           );
         }
@@ -809,6 +782,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
       linkId,
       messages.common.incorrectPassword,
       messages.common.unableToOpenLink,
+      onLanguageResolved,
       rpcResolve,
     ],
   );
@@ -902,8 +876,6 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
     return () => clearInterval(interval);
   }, [checkNdaPdfReady, error]);
 
-  const shouldNotifyView = Boolean(linkMeta?.email_notify && !dataRoomId);
-
   useEffect(() => {
     if (!trackingContext || !trackView) return;
     let cancelled = false;
@@ -911,30 +883,12 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
 
     const runTracking = () => {
       if (cancelled) return;
+      // View alerts are sent by the server from the recorded visit.
       const promise = trackView();
       if (promise) {
-        promise
-          .then((result) => {
-            if (
-              !shouldNotifyView ||
-              !result?.isUniqueView ||
-              !result.notificationViewToken
-            ) {
-              return;
-            }
-            void fetch("/api/public/links/notify-view", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                linkId,
-                documentId,
-                viewToken: result.notificationViewToken,
-              }),
-            });
-          })
-          .catch((err) => {
-            console.error("[Analytics] Failed to record view", err);
-          });
+        promise.catch((err) => {
+          console.error("[Analytics] Failed to record view", err);
+        });
       }
       if (roomTrackingContext && trackRoomView) {
         const roomPromise = trackRoomView();
@@ -972,15 +926,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
         removeVisibilityListener();
       }
     };
-  }, [
-    documentId,
-    linkId,
-    roomTrackingContext,
-    shouldNotifyView,
-    trackRoomView,
-    trackView,
-    trackingContext,
-  ]);
+  }, [roomTrackingContext, trackRoomView, trackView, trackingContext]);
 
   const handleDownload = useCallback(async () => {
     const targetDocumentId = doc?.id ?? documentId;
@@ -1015,10 +961,13 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        const message =
-          (typeof data?.error === "string" && data.error) ||
-          messages.document.unableToDownload;
-        showInfo(message);
+        showInfo(
+          pickPublicErrorMessage(
+            publicLanguage,
+            data?.error,
+            messages.document.unableToDownload,
+          ),
+        );
         return;
       }
       const blob = await res.blob();
@@ -1054,6 +1003,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
     linkMeta?.apply_watermark,
     trackDownload,
     messages.document.unableToDownload,
+    publicLanguage,
   ]);
 
   const handlePrint = useCallback(async () => {
@@ -1084,10 +1034,13 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        const message =
-          (typeof data?.error === "string" && data.error) ||
-          messages.document.unableToPrint;
-        showInfo(message);
+        showInfo(
+          pickPublicErrorMessage(
+            publicLanguage,
+            data?.error,
+            messages.document.unableToPrint,
+          ),
+        );
         return;
       }
       const blob = await res.blob();
@@ -1127,6 +1080,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
     linkMeta?.can_download,
     messages.document.allowPopupsToPrint,
     messages.document.unableToPrint,
+    publicLanguage,
   ]);
 
   const handleViewerShellWheel = useCallback((event: React.WheelEvent) => {
@@ -1196,7 +1150,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
             className="w-full"
             onClick={() => {
               if (typeof window !== "undefined") {
-                sessionStorage.removeItem(`dk-session-${linkId}`);
+                sessionStorage.removeItem(sessionStorageKey);
               }
               window.location.href = buildClearSessionUrl();
             }}
@@ -1348,8 +1302,13 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
         });
         if (!res.ok) {
           const data = await res.json().catch(() => null);
-          const message = data?.error || messages.nda.failedToSign;
-          throw new Error(message);
+          throw new Error(
+            pickPublicErrorMessage(
+              publicLanguage,
+              data?.error,
+              messages.nda.failedToSign,
+            ),
+          );
         }
         clearNdaSignatureState();
         setError(null);
@@ -1481,7 +1440,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
             <Input
               placeholder={messages.document.enterEmailPlaceholder}
               type="email"
-              aria-label="Email address"
+              aria-label={messages.common.emailAddressLabel}
               spellCheck={false}
               autoComplete="email"
               value={emailOtp.email}
@@ -1526,7 +1485,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
             <Input
               placeholder={messages.document.enterCodePlaceholder}
               inputMode="numeric"
-              aria-label="Verification code"
+              aria-label={messages.common.verificationCodeLabel}
               autoComplete="one-time-code"
               value={emailOtp.code}
               disabled={emailOtp.verifying}
@@ -1587,7 +1546,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
         <Input
           placeholder={messages.document.enterPasswordPlaceholder}
           type="password"
-          aria-label="Access password"
+          aria-label={messages.common.accessPasswordLabel}
           value={gatePassword}
           onChange={(e) => {
             setGatePassword(e.target.value);
@@ -1638,7 +1597,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
   }
 
   if (loading || !doc || !linkMeta) {
-    return <ScreenLoader />;
+    return <ScreenLoader label={messages.viewer.loading} />;
   }
 
   const showBrandIdentity =
@@ -1785,7 +1744,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
             <Input
               placeholder={messages.document.commentEmailPlaceholder}
               type="email"
-              aria-label="Comment verification email"
+              aria-label={messages.document.commentEmailLabel}
               spellCheck={false}
               autoComplete="email"
               value={commentsOtp.email}
@@ -1807,7 +1766,7 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
               <Input
                 placeholder={messages.document.commentCodePlaceholder}
                 inputMode="numeric"
-                aria-label="Comment verification code"
+                aria-label={messages.document.commentCodeLabel}
                 autoComplete="one-time-code"
                 value={commentsOtp.code}
                 disabled={commentsOtp.verifying}
@@ -1879,6 +1838,28 @@ const PublicDocumentViewerClient: React.FC<Props> = ({
         </DialogContent>
       </Dialog>
     </div>
+  );
+};
+
+/**
+ * The public document viewer. It starts in the language the server found for
+ * the link, switches to the one the resolve call returns, and gives
+ * everything below it that language's messages.
+ */
+const PublicDocumentViewerClient: React.FC<Props> = ({
+  initialLanguage,
+  ...props
+}) => {
+  const [publicLanguage, setPublicLanguage] = useState<PublicLanguage>(
+    initialLanguage ?? DEFAULT_PUBLIC_LANGUAGE,
+  );
+  return (
+    <PublicMessagesProvider language={publicLanguage}>
+      <PublicDocumentViewerContent
+        {...props}
+        onLanguageResolved={setPublicLanguage}
+      />
+    </PublicMessagesProvider>
   );
 };
 

@@ -37,7 +37,7 @@ Separately, your plan caps total workspace storage (250 MB on Free, up to
 
 ### Which files get converted to PDF?
 
-Mandatory DocYantra `0.0.28` converts supported CSV, Markdown, and Office files to PDF within its documented envelope. PDFs are already PDFs. Images, video, and audio
+Mandatory DocYantra `0.0.29` converts supported CSV, Markdown, and Office files to PDF within its documented envelope. PDFs are already PDFs. Images, video, and audio
 are delivered in their original form and are never converted.
 
 Conversion gives watermarking and per-page analytics a consistent target when
@@ -154,9 +154,10 @@ Four core events, recorded server-side for entitled workspaces:
 | `page_view`    | Time spent on a specific page |
 | `section_time` | Time spent in a media section |
 
-Viewer-submitted `feedback` and `qa` events are recorded when those surfaces are
-enabled on the link. Country is derived server-side on the `view` event and kept
-only as aggregated counts. Viewer analytics are pruned at 365 days.
+Viewer-submitted `feedback` is recorded only while the link allows feedback.
+Country is derived server-side on the `view` event and kept only as aggregated
+counts. Viewer analytics are pruned at 365 days. The visit records behind view
+alerts are not: they are kept until their link is deleted.
 
 Collection and presentation are separate questions. Viewer analytics,
 page-level events, country aggregates, media sections, and the shipped export
@@ -202,7 +203,7 @@ the privacy policy rather than gated behind the marketing consent banner. See
 ### What is the difference between self-hosting and Cloud?
 
 The source is public under AGPL-3.0-or-later, and the mandatory direct
-DocYantra `0.0.28` dependency is open source under AGPL-3.0-or-later. You can
+DocYantra `0.0.29` dependency is open source under AGPL-3.0-or-later. You can
 self-host at your own risk, but self-hosting is not officially supported:
 you operate the database, storage, email, backups, upgrades, and monitoring.
 DocKosha Cloud is the supported hosted product.
@@ -211,13 +212,13 @@ DocKosha Cloud is the supported hosted product.
 
 Yes. DocYantra's source is at
 [github.com/samarthmn/doc-yantra](https://github.com/samarthmn/doc-yantra),
-and its packages install from GitHub Packages with a GitHub token that has the
-`read:packages` scope. See [Self-hosting](/docs/self-hosting). Enterprise
-licensing requires a separate signed agreement.
+and its packages install from npmjs.com with no token. See
+[Self-hosting](/docs/self-hosting). Enterprise licensing requires a separate
+signed agreement.
 
 ### How does document processing work?
 
-DocYantra is the mandatory direct `0.0.28` dependency. Operations outside its
+DocYantra is the mandatory direct `0.0.29` dependency. Operations outside its
 validated conversion and redaction envelope return explicit typed errors; there
 is no provider-selection variable or fallback. DocKosha Cloud may operate the
 same engine for managed processing, but it is not a separate install

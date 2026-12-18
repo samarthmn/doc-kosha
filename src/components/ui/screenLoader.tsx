@@ -1,7 +1,12 @@
 import React from "react";
 import Logo from "@/components/ui/logo";
 
-const ScreenLoader: React.FC = () => (
+interface ScreenLoaderProps {
+  /** The visible status text; public viewers pass the link's language. */
+  label?: string;
+}
+
+const ScreenLoader: React.FC<ScreenLoaderProps> = ({ label = "Loading" }) => (
   <div className="flex min-h-screen w-full flex-col items-center justify-center bg-background p-6">
     <div className="dk-nocturne-surface relative flex min-w-40 flex-col items-center justify-center gap-4 rounded-lg px-8 py-7">
       <div className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-primary/70 to-transparent" />
@@ -11,7 +16,7 @@ const ScreenLoader: React.FC = () => (
 
       <div className="flex flex-col items-center gap-1">
         <h3 className="text-[11px] font-medium tracking-[0.1em] text-muted-foreground uppercase">
-          Loading
+          {label}
         </h3>
       </div>
     </div>

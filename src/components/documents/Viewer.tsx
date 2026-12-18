@@ -19,6 +19,13 @@ import {
   isCompletedConversionEligibleExtension,
   isPdfExtension,
 } from "@/lib/fileTypes";
+import type { ConversionFailureDescription } from "@/lib/conversionFailure";
+import {
+  isFinalPreviewFailure,
+  previewFallbackFor,
+  type PreviewFallback,
+} from "@/lib/previewFailure";
+import { watermarkModeForFileType } from "@/server/watermarkPolicy";
 import { useDocumentAccess } from "@/hooks/useDocumentAccess";
 import type {
   PublicViewerTrackingHandlers,
@@ -27,6 +34,7 @@ import type {
 import { usePageActivity } from "@/hooks/usePageActivity";
 import DocumentRenderer from "@/components/documents/DocumentRenderer";
 import UnsupportedWithDownload from "@/components/documents/renderers/UnsupportedWithDownload";
+import { ConversionFailureNotice } from "@/components/documents/ConversionFailureNotice";
 import { RenderControllerProvider } from "@/components/documents/RenderControllerContext";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -36,6 +44,7 @@ import type { Theme } from "@/types/theme";
 import type { WatermarkOverlayModel } from "@/lib/watermark";
 import { analyticsDebugLog } from "@/lib/analytics/debug";
 import { trackProductEvent } from "@/lib/analytics/productEvents";
+import { DWELL_REPORT_INTERVAL_MS } from "@/lib/analytics/reportedDuration";
 import PdfViewerWithControls from "@/components/documents/pdf/PdfViewerWithControls";
 import { PdfViewerErrorState } from "@/components/documents/pdf/PdfViewerErrorState";
 import {
@@ -54,12 +63,22 @@ import {
   resolveViewerAssetVariant,
   type PublicFileFailure,
 } from "@/components/documents/viewerAsset";
+import { pickPublicErrorMessage } from "@/modules/public-links/i18n";
+import {
+  usePublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
 
 type ConvertedAssetLoadFallbackProps = {
   error: PdfLoadFailure;
   fileUrl: string;
   onFallback: (failure: PublicFileFailure) => void;
   onRetry: () => void;
+  /**
+   * Public links (DK-17): shown at once for a failure that is already known
+   * to be final, instead of the retry screen.
+   */
+  finalView?: React.ReactNode;
 };
 
 const ConvertedAssetLoadFallback: React.FC<ConvertedAssetLoadFallbackProps> = ({
@@ -67,6 +86,7 @@ const ConvertedAssetLoadFallback: React.FC<ConvertedAssetLoadFallbackProps> = ({
   fileUrl,
   onFallback,
   onRetry,
+  finalView,
 }) => {
   useEffect(() => {
     let active = true;
@@ -75,6 +95,9 @@ const ConvertedAssetLoadFallback: React.FC<ConvertedAssetLoadFallbackProps> = ({
         status: error.status,
         retryable: false,
       };
+      // The bytes arrived but are not a readable PDF: there is nothing to
+      // diagnose, and the file is not requested again.
+      const unreadableFile = error.name === "InvalidPDFException";
       const terminalClientError =
         typeof error.status === "number" &&
         error.status >= 400 &&
@@ -89,7 +112,8 @@ const ConvertedAssetLoadFallback: React.FC<ConvertedAssetLoadFallbackProps> = ({
         };
       } else if (
         fileUrl.startsWith("/api/public/links/file") &&
-        !terminalClientError
+        !terminalClientError &&
+        !unreadableFile
       ) {
         try {
           const response = await fetch(fileUrl, {
@@ -103,15 +127,21 @@ const ConvertedAssetLoadFallback: React.FC<ConvertedAssetLoadFallbackProps> = ({
           // available without risking another automatic request loop.
         }
       }
-      if (active) onFallback(failure);
+      if (active) onFallback({ ...failure, name: error.name });
     };
 
     void inspectFailure();
     return () => {
       active = false;
     };
-  }, [error.status, fileUrl, onFallback]);
+  }, [error.name, error.status, fileUrl, onFallback]);
 
+  if (
+    finalView !== undefined &&
+    isFinalPreviewFailure({ name: error.name, status: error.status })
+  ) {
+    return <>{finalView}</>;
+  }
   return <PdfLoadErrorView error={error} fileUrl={fileUrl} onRetry={onRetry} />;
 };
 
@@ -144,6 +174,11 @@ type DocumentViewerProps = {
    * never fall back to the original variant after a converted-asset failure.
    */
   watermarkRequired?: boolean;
+  /**
+   * The owner's viewer (DK-17 O7): why the preview failed and what to do
+   * next, shown with the failed-processing message. Never the raw code.
+   */
+  conversionFailure?: ConversionFailureDescription | null;
 };
 
 const Viewer: React.FC<DocumentViewerProps> = ({
@@ -165,12 +200,17 @@ const Viewer: React.FC<DocumentViewerProps> = ({
   watermarkOverlay,
   publicTracking,
   watermarkRequired = false,
+  conversionFailure = null,
 }) => {
   const [signedAsset, setSignedAsset] = useState<{
     key: string;
     url: string;
   } | null>(null);
   const [failedConvertedAssetKey, setFailedConvertedAssetKey] = useState<
+    string | null
+  >(null);
+  // DK-17: the public asset that can't be shown, so V1 or V2 replaces it.
+  const [publicFailedAssetKey, setPublicFailedAssetKey] = useState<
     string | null
   >(null);
   const repairRequestedAssetKeyRef = useRef<string | null>(null);
@@ -198,12 +238,12 @@ const Viewer: React.FC<DocumentViewerProps> = ({
     accessMode,
   });
 
+  const messages = usePublicMessages();
+  const language = usePublicLanguage();
+  const viewerMessages = messages.viewer;
   const ext = (doc?.file_type || "").toLowerCase();
-  const {
-    label: resourceLabel,
-    nounLower: resourceNounLower,
-    actionVerb: resourceActionVerb,
-  } = describeFileType(doc?.file_type);
+  const { category: resourceCategory } = describeFileType(doc?.file_type);
+  const resourceLabel = viewerMessages.resources[resourceCategory].label;
   const convertible = isCompletedConversionEligibleExtension(ext);
   const convertedAssetKey =
     doc?.id && doc.converted_storage_path
@@ -233,6 +273,32 @@ const Viewer: React.FC<DocumentViewerProps> = ({
   });
   const useConverted = assetVariant === "converted";
   const securePreviewUnavailable = assetVariant === "unavailable";
+  // DK-17 decision 22: what a public viewer is offered when the file can't be
+  // shown. The owner's viewer keeps its own messages.
+  const publicPreviewFallback: PreviewFallback | null =
+    accessMode === "public"
+      ? previewFallbackFor({
+          downloadAllowed: allowDownload,
+          watermarkRequired,
+        })
+      : null;
+  // DK-13: on public watermark links, images and video show the mark on
+  // screen and stay hidden until it is drawn. PDF and Office keep the
+  // burned-in mark and audio has none; the owner's own viewer is unmarked.
+  const onScreenWatermark = useMemo(
+    () =>
+      accessMode === "public" &&
+      watermarkRequired &&
+      publicAccess &&
+      watermarkModeForFileType(ext) === "on_screen"
+        ? {
+            linkId: publicAccess.linkId,
+            documentId: publicAccess.documentId,
+            dataRoomId: publicAccess.dataRoomId ?? null,
+          }
+        : null,
+    [accessMode, ext, publicAccess, watermarkRequired],
+  );
   const isPdfDocument = isPdfExtension(ext) || useConverted;
   const isDataRoomDoc = Boolean(doc?.data_room_id);
   const baseBucket = isDataRoomDoc
@@ -264,6 +330,9 @@ const Viewer: React.FC<DocumentViewerProps> = ({
   ].join(":");
   const signedUrl =
     signedAsset?.key === requestedAssetKey ? signedAsset.url : "";
+  const publicPreviewFailed =
+    publicPreviewFallback !== null &&
+    publicFailedAssetKey === publicAssetIdentityKey;
   const [unstyledPdfState, setUnstyledPdfState] = useState<{
     fileUrl: string;
     state: "loading" | "ready" | "error";
@@ -369,6 +438,16 @@ const Viewer: React.FC<DocumentViewerProps> = ({
         return;
       }
 
+      // A public file that can't be shown (DK-17) gets V1 or V2 in place of
+      // the PDF viewer. A converted asset falls back to the original below.
+      if (
+        accessMode === "public" &&
+        !useConverted &&
+        isFinalPreviewFailure(failure)
+      ) {
+        setPublicFailedAssetKey(publicAssetIdentityKey);
+      }
+
       if (convertedAssetKey) {
         setFailedConvertedAssetKey(convertedAssetKey);
         onConvertedAssetUnavailable?.();
@@ -396,6 +475,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
       onRefreshStatus,
       onRetry,
       publicAssetIdentityKey,
+      useConverted,
     ],
   );
 
@@ -409,6 +489,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
       count: 0,
     };
     setFailedConvertedAssetKey(null);
+    setPublicFailedAssetKey(null);
     setPublicAssetAttempt((attempt) => attempt + 1);
   }, [convertedAssetKey, publicAssetIdentityKey]);
 
@@ -435,6 +516,19 @@ const Viewer: React.FC<DocumentViewerProps> = ({
             fileUrl={signedUrl}
             onFallback={handleAssetFailure}
             onRetry={handleManualAssetRetry}
+            finalView={
+              publicPreviewFallback ? (
+                <div className="flex h-full min-h-[320px] items-center justify-center bg-muted/20 px-4 py-10">
+                  <UnsupportedWithDownload
+                    src={signedUrl}
+                    message={messages.messages.previewFailed}
+                    allowDownload={allowDownload}
+                    previewFallback={publicPreviewFallback}
+                    tracking={publicTracking}
+                  />
+                </div>
+              ) : undefined
+            }
           />
         );
       }
@@ -442,14 +536,18 @@ const Viewer: React.FC<DocumentViewerProps> = ({
     },
     [
       accessMode,
+      allowDownload,
       handleAssetFailure,
       handleManualAssetRetry,
+      messages.messages.previewFailed,
+      publicPreviewFallback,
+      publicTracking,
       signedUrl,
       useConverted,
     ],
   );
 
-  const isPageActive = usePageActivity();
+  const { isActive: isPageActive, countedUntil } = usePageActivity();
 
   const publicTrackingRef = useRef<PublicViewerTrackingHandlers | undefined>(
     publicTracking,
@@ -549,7 +647,8 @@ const Viewer: React.FC<DocumentViewerProps> = ({
       }
       const startedAt = pageDwellStartRef.current;
       if (startedAt === null) return;
-      const dwell = Date.now() - startedAt;
+      // Time past the idle limit never counts, even when this commit runs late.
+      const dwell = countedUntil(Date.now()) - startedAt;
       if (dwell > 500 && pageRef.current > 0) {
         const promise = publicTrackingRef.current.trackDocPageView(
           pageRef.current,
@@ -564,7 +663,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
       }
       pageDwellStartRef.current = null;
     },
-    [isPdfDocument],
+    [countedUntil, isPdfDocument],
   );
 
   const commitPageDwellRef = useRef(commitPageDwell);
@@ -714,7 +813,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
     const interval = window.setInterval(() => {
       commitPageDwellRef.current();
       startPageDwellRef.current(true);
-    }, 10000);
+    }, DWELL_REPORT_INTERVAL_MS);
     return () => {
       window.clearInterval(interval);
     };
@@ -761,12 +860,14 @@ const Viewer: React.FC<DocumentViewerProps> = ({
         className="flex flex-1 items-center justify-center rounded-lg border border-border/70 bg-card/35 px-6 py-10"
         role="status"
         aria-live="polite"
-        aria-label={`Loading ${resourceNounLower}`}
+        aria-label={viewerMessages.loadingResource(resourceCategory)}
       >
         <div className="w-full max-w-md">
           <Skeleton className="h-[60%] min-h-155 rounded-md" />
         </div>
-        <span className="sr-only">Loading {resourceNounLower}...</span>
+        <span className="sr-only">
+          {viewerMessages.loadingResource(resourceCategory)}…
+        </span>
       </div>
     );
   }
@@ -778,15 +879,22 @@ const Viewer: React.FC<DocumentViewerProps> = ({
           className,
         )}
       >
-        {reason ||
-          `You don’t have access to ${resourceActionVerb} this ${resourceNounLower}.`}
+        {pickPublicErrorMessage(
+          language,
+          reason,
+          viewerMessages.noAccess(resourceCategory),
+        )}
       </div>
     );
   }
 
-  // Watermark-required links have no servable original: fail visibly with
-  // recovery actions instead of requesting bytes the server refuses.
+  // Watermark-required public links have no servable original, so the
+  // viewer never requests one. DK-17: a queued file says so and can be
+  // checked again; any other file shows V1, which offers no download. A
+  // converted preview that failed to load can be tried again.
   if (securePreviewUnavailable && doc?.conversion_status !== "in_progress") {
+    const queued =
+      doc?.conversion_status === "pending" && !convertedAssetFailed;
     return (
       <div
         className={cn(
@@ -794,37 +902,46 @@ const Viewer: React.FC<DocumentViewerProps> = ({
           className,
         )}
       >
-        <div className="dk-nocturne-surface w-full max-w-xl rounded-lg p-5 text-sm text-muted-foreground">
-          <div
-            className="flex flex-wrap items-center justify-center gap-2 text-center"
-            role="status"
-            aria-live="polite"
-          >
-            <span>Secure preview temporarily unavailable.</span>
-            <div className="flex flex-wrap items-center justify-center gap-2">
+        {queued ? (
+          <div className="dk-nocturne-surface w-full max-w-xl rounded-lg p-5 text-sm text-muted-foreground">
+            <div
+              className="flex flex-wrap items-center justify-center gap-2 text-center"
+              role="status"
+              aria-live="polite"
+            >
+              <span>{viewerMessages.queuedForProcessing}</span>
               {onRefreshStatus ? (
                 <Button
                   size="sm"
                   variant="outline"
                   className="shrink-0"
-                  onClick={handleManualPublicRetry}
+                  onClick={() => void onRefreshStatus()}
                 >
-                  Refresh
-                </Button>
-              ) : null}
-              {onRetry ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0"
-                  onClick={() => void onRetry()}
-                >
-                  Try again
+                  {viewerMessages.refresh}
                 </Button>
               ) : null}
             </div>
           </div>
-        </div>
+        ) : (
+          <>
+            <UnsupportedWithDownload
+              src=""
+              message={messages.messages.previewFailed}
+              allowDownload={false}
+              previewFallback="contact_sender"
+            />
+            {convertedAssetFailed ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-11 sm:h-9"
+                onClick={handleManualPublicRetry}
+              >
+                {messages.messages.tryAgain}
+              </Button>
+            ) : null}
+          </>
+        )}
       </div>
     );
   }
@@ -843,15 +960,15 @@ const Viewer: React.FC<DocumentViewerProps> = ({
             )}
             role="status"
             aria-live="polite"
-            aria-label={`Processing ${resourceNounLower}`}
+            aria-label={viewerMessages.processingResource(resourceCategory)}
           >
             <div className="dk-nocturne-surface w-full max-w-xl rounded-lg p-5 text-sm text-muted-foreground">
               <div className="space-y-3 text-center">
                 <div className="font-medium text-foreground">
-                  Processing is taking longer than expected.
+                  {viewerMessages.processingTakingLonger}
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  Refresh to check the latest status.
+                  {viewerMessages.refreshToCheckStatus}
                 </div>
                 <div className="flex flex-wrap justify-center gap-2">
                   {onRefreshStatus ? (
@@ -860,7 +977,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
                       variant="outline"
                       onClick={() => void onRefreshStatus()}
                     >
-                      Refresh
+                      {viewerMessages.refresh}
                     </Button>
                   ) : null}
                   {onRetry ? (
@@ -869,7 +986,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
                       variant="outline"
                       onClick={() => void onRetry()}
                     >
-                      Restart processing
+                      {viewerMessages.restartProcessing}
                     </Button>
                   ) : null}
                 </div>
@@ -884,7 +1001,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
           className="flex flex-1 items-center justify-center rounded-lg border border-border/70 bg-card/35 px-6 py-10"
           role="status"
           aria-live="polite"
-          aria-label={`Processing ${resourceNounLower}`}
+          aria-label={viewerMessages.processingResource(resourceCategory)}
         >
           <div className="relative w-full max-w-md">
             <Skeleton className="h-[60%] min-h-155 rounded-md" />
@@ -895,11 +1012,10 @@ const Viewer: React.FC<DocumentViewerProps> = ({
               />
               <div className="space-y-1">
                 <p className="text-sm font-medium text-foreground">
-                  Processing {resourceNounLower}...
+                  {viewerMessages.processingResource(resourceCategory)}…
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  The preview will appear here automatically once it&apos;s
-                  ready.
+                  {viewerMessages.previewAppearsWhenReady}
                 </p>
               </div>
             </div>
@@ -911,14 +1027,37 @@ const Viewer: React.FC<DocumentViewerProps> = ({
     if (status === "failed" || status === "pending") {
       const title =
         status === "failed"
-          ? "Processing failed."
-          : "This file is queued for processing.";
+          ? viewerMessages.processingFailed
+          : viewerMessages.queuedForProcessing;
       const actionLabel =
-        status === "failed" ? "Retry processing" : "Start processing";
+        status === "failed"
+          ? viewerMessages.retryProcessing
+          : viewerMessages.startProcessing;
+      // DK-17: on a public link a failed file shows V1 or V2 alone, and a
+      // queued one mentions a download only when the link offers it. The
+      // owner keeps "Processing failed." and gets O7 with the reason.
+      const publicFailed =
+        publicPreviewFallback !== null && status === "failed";
+      const offersOriginal =
+        publicPreviewFallback === null ||
+        publicPreviewFallback === "offer_download";
+      const downloadFallback = signedUrl ? (
+        <UnsupportedWithDownload
+          src={signedUrl}
+          message={viewerMessages.previewNotReady}
+          allowDownload={allowDownload}
+          previewFallback={publicFailed ? publicPreviewFallback : null}
+          tracking={publicTracking}
+        />
+      ) : (
+        <div className="w-full max-w-md">
+          <Skeleton className="h-24 rounded-lg" />
+        </div>
+      );
 
       // Never dead-end: Office originals cannot render in-browser, so offer
       // the original file for download while conversion is pending/failed
-      // (AGENTS.md §2 conversion fallback).
+      // (AGENTS.md §2 conversion fallback) where the link allows it.
       return (
         <div
           className={cn(
@@ -926,45 +1065,50 @@ const Viewer: React.FC<DocumentViewerProps> = ({
             className,
           )}
         >
-          <div className="dk-nocturne-surface w-full max-w-xl rounded-lg p-5 text-sm text-muted-foreground">
-            <div className="flex flex-wrap items-center justify-center gap-2 text-center">
-              <span>{title}</span>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {onRefreshStatus ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="shrink-0"
-                    onClick={() => void onRefreshStatus()}
-                  >
-                    Refresh
-                  </Button>
-                ) : null}
-                {onRetry ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="shrink-0"
-                    onClick={() => void onRetry()}
-                  >
-                    {actionLabel}
-                  </Button>
-                ) : null}
+          {publicFailed ? null : (
+            <div className="dk-nocturne-surface w-full max-w-xl rounded-lg p-5 text-sm text-muted-foreground">
+              <div className="flex flex-wrap items-center justify-center gap-2 text-center">
+                <span>{title}</span>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {onRefreshStatus ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0"
+                      onClick={() => void onRefreshStatus()}
+                    >
+                      {viewerMessages.refresh}
+                    </Button>
+                  ) : null}
+                  {onRetry ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="shrink-0"
+                      onClick={() => void onRetry()}
+                    >
+                      {actionLabel}
+                    </Button>
+                  ) : null}
+                </div>
               </div>
             </div>
-          </div>
-          {signedUrl ? (
-            <UnsupportedWithDownload
-              src={signedUrl}
-              message="Preview isn't available yet. Download the original file to view it."
-              allowDownload={allowDownload}
-              tracking={publicTracking}
-            />
-          ) : (
-            <div className="w-full max-w-md">
-              <Skeleton className="h-24 rounded-lg" />
-            </div>
           )}
+          {status === "failed" &&
+          publicPreviewFallback === null &&
+          conversionFailure ? (
+            <ConversionFailureNotice failure={conversionFailure} />
+          ) : null}
+          {publicFailed && publicPreviewFallback === "contact_sender" ? (
+            <UnsupportedWithDownload
+              src=""
+              message={messages.messages.previewFailed}
+              allowDownload={false}
+              previewFallback="contact_sender"
+            />
+          ) : offersOriginal ? (
+            downloadFallback
+          ) : null}
         </div>
       );
     }
@@ -988,6 +1132,27 @@ const Viewer: React.FC<DocumentViewerProps> = ({
     theme === "system" ? systemTheme : theme;
   const isDarkTheme = resolvedTheme === "dark" || resolvedTheme === "midnight";
   const pdfTheme: "light" | "dark" = isDarkTheme ? "dark" : "light";
+  // DK-17: a public PDF that can't be shown is replaced by V1 or V2, and the
+  // file is not requested again.
+  if (publicPreviewFailed && publicPreviewFallback) {
+    return (
+      <div
+        className={cn(
+          "flex h-full min-h-70 flex-col items-center justify-center gap-4 rounded-lg border border-border/70 bg-card/30 p-4",
+          className,
+        )}
+      >
+        <UnsupportedWithDownload
+          src={signedUrl}
+          message={messages.messages.previewFailed}
+          allowDownload={allowDownload}
+          previewFallback={publicPreviewFallback}
+          tracking={publicTracking}
+        />
+      </div>
+    );
+  }
+
   if (isPdfDocument) {
     const handlePageChange = (e: { currentPage: number }) => {
       commitPageDwell();
@@ -1073,6 +1238,8 @@ const Viewer: React.FC<DocumentViewerProps> = ({
         )}
         allowDownload={allowDownload}
         tracking={publicTracking}
+        watermark={onScreenWatermark}
+        previewFallback={publicPreviewFallback}
       />
     </RenderControllerProvider>
   );

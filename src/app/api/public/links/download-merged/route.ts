@@ -21,15 +21,12 @@ import {
   type WatermarkTemplateRow,
 } from "@/lib/watermarks";
 import {
-  signCookie,
   signVerifiedEmailCookie,
-  verifyCookie,
   verifyVerifiedEmailCookie,
 } from "@/server/cookieHelper";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
 import { getMimeType, sanitizeFileName } from "@/server/storage/downloadUtils";
@@ -55,6 +52,7 @@ import {
   type LogicalBucket,
 } from "@/server/storage";
 import { isWatermarkEligibleDocument } from "@/server/watermarkPolicy";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 import {
   createOperationDeadline,
   remainingOperationTimeMs,
@@ -66,6 +64,10 @@ import {
   toPublicEngineErrorResponse,
   type EngineFailureResult,
 } from "@/server/engineErrors";
+import {
+  isLinkAccessCookieValid,
+  signLinkAccessCookie,
+} from "@/server/linkAccessCookie";
 
 export const maxDuration = 300;
 
@@ -402,6 +404,7 @@ const RequestSchema = z.object({
 });
 
 const MAX_MERGE_DOCS = 25;
+const ROOM_LIST_FAILED_MESSAGE = "This room's files couldn't load.";
 
 const createBandwidthLimitResponse = () =>
   NextResponse.json(
@@ -429,7 +432,7 @@ export async function POST(req: NextRequest) {
     const { data: link } = await supabase
       .from("links")
       .select(
-        "id, workspace_id, can_download, apply_watermark, email_verification, nda_gate, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at",
+        "id, workspace_id, can_download, apply_watermark, email_verification, nda_gate, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
       )
       .eq("id", linkId)
       .eq(resourceColumn, resourceId)
@@ -473,14 +476,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const accessPayload =
-      accessCookieValue && verifyCookie<AccessCookiePayload>(accessCookieValue);
     if (
-      !accessPayload ||
-      accessPayload.resourceId !== resourceId ||
-      accessPayload.resourceType !== resourceType ||
-      accessPayload.linkId !== linkId ||
-      (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
+      !isLinkAccessCookieValid(accessCookieValue, {
+        resourceType,
+        resourceId,
+        linkId,
+        passwordHash: link.password_hash,
+      })
     ) {
       return NextResponse.json({ error: "Access expired" }, { status: 401 });
     }
@@ -546,21 +548,38 @@ export async function POST(req: NextRequest) {
         allowlistStatus.normalizedEmail ?? emailPayload.email ?? null;
     }
 
-    const { data: docs, error: docsError } = await supabase
-      .from("documents")
-      .select(
-        "id, title, file_type, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id, folder_id",
-      )
-      .eq("data_room_id", dataRoomId);
+    // The room's whole file list: a merged PDF is never built from part of
+    // it, and MAX_MERGE_DOCS counts every file it would take.
+    const roomDocuments = await loadWholeLists(
+      fetchAllRows<DocumentRecord>((from, to) =>
+        supabase
+          .from("documents")
+          .select(
+            "id, title, file_type, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id, folder_id",
+          )
+          .eq("data_room_id", dataRoomId)
+          .order("id", { ascending: true })
+          .range(from, to),
+      ),
+      ROOM_LIST_FAILED_MESSAGE,
+    );
 
-    if (docsError) {
-      return NextResponse.json(
-        { error: "Unable to load documents" },
-        { status: 500 },
+    if (!roomDocuments.ok) {
+      console.error(
+        "[Public Download Merged] Room files did not load in full",
+        {
+          linkId,
+          dataRoomId,
+          reason: roomDocuments.error.reason,
+          cause: roomDocuments.error.cause,
+        },
       );
+      return NextResponse.json(roomDocuments.failure.body, {
+        status: roomDocuments.failure.status,
+      });
     }
 
-    let documents = ((docs ?? []) as DocumentRecord[])
+    let documents = roomDocuments.lists
       .filter((d) => d.id && d.storage_path)
       .sort((a, b) => (a.title || "").localeCompare(b.title || ""));
 
@@ -592,31 +611,36 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const { data: folders, error: foldersError } = await supabase
-        .from("folders")
-        .select("id, parent_folder_id")
-        .eq("data_room_id", dataRoomId);
+      // Folder rules are judged on the room's whole folder tree.
+      const alcFolders = await loadWholeLists(
+        fetchAllRows((from, to) =>
+          supabase
+            .from("folders")
+            .select("id, parent_folder_id")
+            .eq("data_room_id", dataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        ),
+        ROOM_LIST_FAILED_MESSAGE,
+      );
 
-      if (foldersError) {
+      if (!alcFolders.ok) {
         console.error(
-          "[Public Download Merged] Failed to load folders for ALC",
+          "[Public Download Merged] Folders for ALC did not load in full",
           {
             linkId,
             dataRoomId,
-            error: foldersError,
+            reason: alcFolders.error.reason,
+            cause: alcFolders.error.cause,
           },
         );
-        return NextResponse.json(
-          { error: "Access denied", code: "ALC_NOT_ALLOWED" },
-          { status: 403 },
-        );
+        return NextResponse.json(alcFolders.failure.body, {
+          status: alcFolders.failure.status,
+        });
       }
 
       const filtered = filterDataRoomContentByAlc({
-        folders: (folders ?? []) as Array<{
-          id: string;
-          parent_folder_id: string | null;
-        }>,
+        folders: alcFolders.lists,
         documents,
         roomAllowed: alcSeeds.roomAllowed,
         allowedFolderSeedIds: alcSeeds.allowedFolderSeedIds,
@@ -818,11 +842,11 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    const refreshedAccessValue = signCookie({
+    const refreshedAccessValue = signLinkAccessCookie({
       resourceType,
       resourceId,
       linkId,
-      exp: Date.now() + 60 * 60 * 1000,
+      passwordHash: link.password_hash,
     });
     response.cookies.set(accessCookieName, refreshedAccessValue, {
       httpOnly: true,

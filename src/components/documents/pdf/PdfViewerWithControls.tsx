@@ -14,6 +14,7 @@ import {
   CaretDown,
   CaretLeft,
   CaretRight,
+  DotsThree,
   DownloadSimple,
   ListDashes,
   Minus,
@@ -42,6 +43,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
@@ -53,6 +55,15 @@ import {
 } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import {
+  formatPublicPercent,
+  type PublicMessages,
+} from "@/modules/public-links/i18n";
+import {
+  usePublicLanguage,
+  usePublicMessages,
+} from "@/modules/public-links/PublicMessagesContext";
+import type { PublicLanguage } from "@/modules/public-links/types";
 
 type SidebarTab = "thumbnails" | "bookmarks" | "attachments";
 
@@ -78,17 +89,25 @@ type PdfViewerWithControlsProps = {
   onPageCountResolved?: (pageCount: number) => void;
 };
 
-const ZOOM_LEVELS: Array<{ label: string; value: PdfZoomValue }> = [
-  { label: "50%", value: 0.5 },
-  { label: "75%", value: 0.75 },
-  { label: "100%", value: 1 },
-  { label: "125%", value: 1.25 },
-  { label: "150%", value: 1.5 },
-  { label: "200%", value: 2 },
-  { label: "Page fit", value: "fit-page" },
-  { label: "Page width", value: "fit-width" },
-  { label: "Actual size", value: "actual-size" },
+const ZOOM_RATIOS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+
+const getZoomLevels = (
+  messages: PublicMessages["viewer"]["pdf"],
+  language: PublicLanguage,
+): Array<{ label: string; value: PdfZoomValue }> => [
+  ...ZOOM_RATIOS.map((value) => ({
+    label: formatPublicPercent(value, language),
+    value,
+  })),
+  { label: messages.pageFit, value: "fit-page" },
+  { label: messages.pageWidth, value: "fit-width" },
+  { label: messages.actualSize, value: "actual-size" },
 ];
+
+// Below 640 px the toolbar keeps page navigation and zoom steps on screen and
+// moves the rest into one "More actions" menu, so it fits a 360 px phone in
+// every language.
+const WIDE_ONLY = "hidden sm:inline-flex";
 
 const isMacPlatform = (): boolean =>
   typeof navigator !== "undefined" &&
@@ -109,6 +128,12 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
   onPageChange,
   onPageCountResolved,
 }) => {
+  const { pdf: messages } = usePublicMessages().viewer;
+  const language = usePublicLanguage();
+  const zoomLevels = useMemo(
+    () => getZoomLevels(messages, language),
+    [messages, language],
+  );
   const engineRef = useRef<MozillaPdfViewerHandle | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const pointerInsideRef = useRef(false);
@@ -291,6 +316,15 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
     };
   }, []);
 
+  const rotateLeft = () => {
+    engineRef.current?.rotateCounterclockwise();
+    setRotation((current) => (current + 270) % 360);
+  };
+  const rotateRight = () => {
+    engineRef.current?.rotateClockwise();
+    setRotation((current) => (current + 90) % 360);
+  };
+
   const disablePrev = currentPage <= 1;
   const disableNext = pageCount > 0 ? currentPage >= pageCount : true;
 
@@ -311,15 +345,15 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
       <TabsList className="mx-3 mt-3 grid h-auto grid-cols-3">
         <TabsTrigger value="thumbnails" className="gap-1.5 text-xs">
           <ListDashes aria-hidden className="h-3.5 w-3.5" />
-          Pages
+          {messages.pages}
         </TabsTrigger>
         <TabsTrigger value="bookmarks" className="gap-1.5 text-xs">
           <Bookmark aria-hidden className="h-3.5 w-3.5" />
-          Outline
+          {messages.outline}
         </TabsTrigger>
         <TabsTrigger value="attachments" className="gap-1.5 text-xs">
           <Paperclip aria-hidden className="h-3.5 w-3.5" />
-          Files
+          {messages.files}
         </TabsTrigger>
       </TabsList>
       <TabsContent value="thumbnails" className="flex-1 overflow-auto p-3">
@@ -359,15 +393,18 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
         pointerInsideRef.current = false;
       }}
     >
-      <div className="no-scrollbar flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border/70 bg-[var(--dk-surface-overlay)] px-2 py-1.5 [box-shadow:var(--dk-shadow-card)]">
-        <div className="flex shrink-0 items-center gap-1">
+      <div
+        data-dk-pdf-toolbar=""
+        className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/70 bg-[var(--dk-surface-overlay)] px-2 py-1.5 [box-shadow:var(--dk-shadow-card)] sm:gap-2"
+      >
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           <Button
             type="button"
             variant="ghost"
             size="icon"
             className="h-8 w-8 lg:hidden"
             onClick={() => setMobileSidebarOpen(true)}
-            aria-label="Open sidebar"
+            aria-label={messages.openSidebar}
           >
             <SidebarSimple aria-hidden className="h-4 w-4" />
           </Button>
@@ -377,7 +414,9 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
             size="icon"
             className="hidden h-8 w-8 lg:inline-flex"
             onClick={() => setSidebarOpen((prev) => !prev)}
-            aria-label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+            aria-label={
+              sidebarOpen ? messages.hideSidebar : messages.showSidebar
+            }
           >
             <SidebarSimple aria-hidden className="h-4 w-4" />
           </Button>
@@ -391,9 +430,9 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
           />
         </div>
 
-        <Separator orientation="vertical" className="h-6" />
+        <Separator orientation="vertical" className="hidden h-6 sm:block" />
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           <Button
             type="button"
             variant="ghost"
@@ -401,7 +440,7 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
             className="h-8 w-8"
             onClick={() => engineRef.current?.previousPage()}
             disabled={disablePrev}
-            aria-label="Previous page"
+            aria-label={messages.previousPage}
           >
             <CaretLeft aria-hidden className="h-4 w-4" />
           </Button>
@@ -417,7 +456,7 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
               }}
               inputMode="numeric"
               className="h-7 w-10 rounded border border-input bg-card px-2 text-center text-xs outline-none focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid"
-              aria-label="Current page"
+              aria-label={messages.currentPage}
             />
             <span className="text-muted-foreground">/</span>
             <span className="text-muted-foreground">
@@ -431,20 +470,20 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
             className="h-8 w-8"
             onClick={() => engineRef.current?.nextPage()}
             disabled={disableNext}
-            aria-label="Next page"
+            aria-label={messages.nextPage}
           >
             <CaretRight aria-hidden className="h-4 w-4" />
           </Button>
         </div>
 
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
           <Button
             type="button"
             variant="ghost"
             size="icon"
             className="h-8 w-8"
             onClick={() => engineRef.current?.zoomOut()}
-            aria-label="Zoom out"
+            aria-label={messages.zoomOut}
           >
             <Minus aria-hidden className="h-4 w-4" />
           </Button>
@@ -454,15 +493,15 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-8 gap-1 px-2 text-xs"
-                aria-label="Zoom level"
+                className={cn("h-8 gap-1 px-2 text-xs", WIDE_ONLY)}
+                aria-label={`${messages.zoomLevel} ${formatPublicPercent(scale, language)}`}
               >
-                <span>{Math.round(scale * 100)}%</span>
+                <span>{formatPublicPercent(scale, language)}</span>
                 <CaretDown aria-hidden className="h-3 w-3" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-[160px]">
-              {ZOOM_LEVELS.map((level) => (
+              {zoomLevels.map((level) => (
                 <DropdownMenuItem
                   key={level.label}
                   onSelect={() => engineRef.current?.setZoom(level.value)}
@@ -478,23 +517,23 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
             size="icon"
             className="h-8 w-8"
             onClick={() => engineRef.current?.zoomIn()}
-            aria-label="Zoom in"
+            aria-label={messages.zoomIn}
           >
             <Plus aria-hidden className="h-4 w-4" />
           </Button>
 
-          <Separator orientation="vertical" className="mx-1 h-6" />
+          <Separator
+            orientation="vertical"
+            className="mx-1 hidden h-6 sm:block"
+          />
 
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
-            onClick={() => {
-              engineRef.current?.rotateCounterclockwise();
-              setRotation((current) => (current + 270) % 360);
-            }}
-            aria-label="Rotate left"
+            className={cn("h-8 w-8", WIDE_ONLY)}
+            onClick={rotateLeft}
+            aria-label={messages.rotateLeft}
           >
             <ArrowCounterClockwise aria-hidden className="h-4 w-4" />
           </Button>
@@ -502,12 +541,9 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
-            onClick={() => {
-              engineRef.current?.rotateClockwise();
-              setRotation((current) => (current + 90) % 360);
-            }}
-            aria-label="Rotate right"
+            className={cn("h-8 w-8", WIDE_ONLY)}
+            onClick={rotateRight}
+            aria-label={messages.rotateRight}
           >
             <ArrowClockwise aria-hidden className="h-4 w-4" />
           </Button>
@@ -517,9 +553,9 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
               type="button"
               variant="ghost"
               size="icon"
-              className="h-8 w-8"
+              className={cn("h-8 w-8", WIDE_ONLY)}
               onClick={onDownload}
-              aria-label="Download"
+              aria-label={messages.download}
             >
               <DownloadSimple aria-hidden className="h-4 w-4" />
             </Button>
@@ -529,13 +565,58 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
               type="button"
               variant="ghost"
               size="icon"
-              className="h-8 w-8"
+              className={cn("h-8 w-8", WIDE_ONLY)}
               onClick={onPrint}
-              aria-label="Print"
+              aria-label={messages.print}
             >
               <Printer aria-hidden className="h-4 w-4" />
             </Button>
           ) : null}
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 sm:hidden"
+                aria-label={messages.moreActions}
+              >
+                <DotsThree aria-hidden className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-[180px]">
+              {zoomLevels.map((level) => (
+                <DropdownMenuItem
+                  key={level.label}
+                  onSelect={() => engineRef.current?.setZoom(level.value)}
+                >
+                  {level.label}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={rotateLeft}>
+                <ArrowCounterClockwise aria-hidden className="h-4 w-4" />
+                {messages.rotateLeft}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={rotateRight}>
+                <ArrowClockwise aria-hidden className="h-4 w-4" />
+                {messages.rotateRight}
+              </DropdownMenuItem>
+              {allowDownload && onDownload ? (
+                <DropdownMenuItem onSelect={onDownload}>
+                  <DownloadSimple aria-hidden className="h-4 w-4" />
+                  {messages.download}
+                </DropdownMenuItem>
+              ) : null}
+              {allowDownload && onPrint ? (
+                <DropdownMenuItem onSelect={onPrint}>
+                  <Printer aria-hidden className="h-4 w-4" />
+                  {messages.print}
+                </DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
@@ -569,7 +650,7 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
           className="bg-[var(--dk-surface-overlay)] p-0"
         >
           <SheetHeader className="border-b border-border px-4 py-3">
-            <SheetTitle>Document navigation</SheetTitle>
+            <SheetTitle>{messages.documentNavigation}</SheetTitle>
           </SheetHeader>
           <div className="h-[calc(100dvh-4.5rem)]">{sidebarContent}</div>
         </SheetContent>

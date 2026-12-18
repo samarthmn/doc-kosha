@@ -5,11 +5,11 @@ description: "Turn on text-anchored viewer comments, a one-way feedback button, 
 
 Three separate features share one idea — letting a viewer say something back — but they behave very differently. Pick the one that matches what you actually want.
 
-| Feature     | Direction                        | Viewer must verify email | Where you read it                            |
-| ----------- | -------------------------------- | ------------------------ | -------------------------------------------- |
-| Comments    | Two-way threads anchored to text | Yes                      | Document → **Comments**                      |
-| Feedback    | One-way, free text               | No                       | Stored against the link; no in-app inbox yet |
-| Curated Q&A | One-way, you write both sides    | No                       | You author it on the link                    |
+| Feature     | Direction                        | Viewer must verify email | Where you read it                          |
+| ----------- | -------------------------------- | ------------------------ | ------------------------------------------ |
+| Comments    | Two-way threads anchored to text | Yes                      | Document → **Comments**                    |
+| Feedback    | One-way, free text               | No                       | **Analytics** → **Feedback**, and by email |
+| Curated Q&A | One-way, you write both sides    | No                       | You author it on the link                  |
 
 All three are part of the one normal application edition.
 
@@ -23,7 +23,7 @@ Comments let a viewer highlight text in the PDF viewer and start a thread on tha
 2. Turn on **Allow comments**.
 3. Save.
 
-Comments are available on document links. The panel notes that viewers must verify their email (OTP) before posting.
+Comments are available on document links. The panel notes that viewers must verify their email (OTP) before posting, and that everyone who opens the link can read every comment.
 
 ### What the viewer does
 
@@ -64,9 +64,30 @@ The feedback button is a one-way channel: the viewer sends you a short note, and
 2. Turn on **Allow feedback** ("Show feedback button to viewers").
 3. Save.
 
-A **Feedback** button then appears in the viewer header, in the link's public language. The viewer types free text and submits it; the submission is stored against the workspace, the link and the shared resource. If the viewer had already verified an email on that link, the verified address is stored with the message; on an anonymous link the message is all you get.
+A **Feedback** button then appears in the viewer header, in the link's public language. The viewer types a message and sends it. While **Allow feedback** is off, DocKosha refuses feedback on that link, even from a viewer who still has the page open.
 
-Honest limit: **there is no in-app feedback inbox today.** Submissions are recorded, but the product does not yet surface them in a dashboard view. If you need a conversation you can read and answer, use comments instead.
+### Who sent it
+
+When the link collects emails and the viewer verified theirs, the verified address is kept with the message. Otherwise only the message is kept, and the list shows "Email not collected". An address the viewer's browser sends by itself is never trusted or stored.
+
+### Read it in the workspace
+
+Open the file or the data room and go to **Analytics**. The **Feedback** list shows each message, newest first, with who sent it, the link it came through, the file (in a data room) and when it arrived. Any workspace member who can open the file or the data room can read the list.
+
+- A file's list shows all feedback on that file, whichever link it came through.
+- A data room's list shows the feedback sent through the room's links, including feedback about a file inside the room.
+
+Each new message is also emailed to the link's creator and the workspace's creator. See [feedback emails](/docs/guides/notifications#feedback-emails).
+
+### Export
+
+The workspace owner can download the list as a CSV file with **Export CSV**. Other members see the list but not the button. A cell that starts like a spreadsheet formula, such as `=1+1`, is written with an apostrophe in front (`'=1+1`), so a spreadsheet shows it as text instead of running it.
+
+Honest limits:
+
+- One viewer can send at most 5 messages per link per hour.
+- An export holds at most 5,000 messages (4 MB). A larger export is refused.
+- Feedback is one-way. If you need a conversation you can read and answer, use comments instead.
 
 ## Curated Q&A
 

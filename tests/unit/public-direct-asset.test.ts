@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
-import { resolvePublicDirectAssetSelection } from "@/server/publicDirectAssetSelection";
+import {
+  isViewerDisplayableOriginal,
+  mayReleaseDirectAsset,
+  resolvePublicDirectAssetSelection,
+  type PublicDirectAssetDocument,
+} from "@/server/publicDirectAssetSelection";
 
 const baseDocument = {
   id: "document-1",
@@ -140,4 +147,167 @@ test("returns no direct asset when neither repaired nor original bytes exist", a
   });
 
   assert.equal(result, null);
+});
+
+// Review round 1, F1 (ruling R17): a link with downloads off releases only
+// originals the viewer shows itself (PDF, image, video, audio). An Office
+// original, asked for directly or reached when the converted copy is missing,
+// failed, pending or unavailable, would be a download, so it is refused.
+type SelectionCase = {
+  label: string;
+  document: PublicDirectAssetDocument;
+  requestedVariant: "original" | "converted";
+  availability?: "available" | "missing" | "unavailable";
+};
+
+const selectAsset = (selection: SelectionCase) =>
+  resolvePublicDirectAssetSelection({
+    document: selection.document,
+    requestedVariant: selection.requestedVariant,
+    checkConverted: async () => selection.availability ?? "available",
+    repairMissingConverted: async () => null,
+  });
+
+const officeOriginalCases: SelectionCase[] = [
+  {
+    label: "variant=original",
+    document: baseDocument,
+    requestedVariant: "original",
+  },
+  {
+    label: "converted copy missing and not repaired",
+    document: baseDocument,
+    requestedVariant: "converted",
+    availability: "missing",
+  },
+  {
+    label: "conversion failed",
+    document: {
+      ...baseDocument,
+      conversion_status: "failed",
+      converted_storage_path: null,
+    },
+    requestedVariant: "converted",
+  },
+  {
+    label: "conversion pending",
+    document: {
+      ...baseDocument,
+      conversion_status: "pending",
+      converted_storage_path: null,
+    },
+    requestedVariant: "converted",
+  },
+  {
+    label: "converted copy unavailable in storage",
+    document: baseDocument,
+    requestedVariant: "converted",
+    availability: "unavailable",
+  },
+];
+
+test("a no-download link refuses an Office original on every path to it", async () => {
+  for (const selection of officeOriginalCases) {
+    const asset = await selectAsset(selection);
+    assert.ok(asset, selection.label);
+    assert.equal(asset.variant, "original", selection.label);
+    assert.equal(asset.path, baseDocument.storage_path, selection.label);
+    assert.equal(
+      mayReleaseDirectAsset(asset, { canDownload: false }),
+      false,
+      selection.label,
+    );
+  }
+});
+
+test("a download link still gets the Office original", async () => {
+  for (const selection of officeOriginalCases) {
+    const asset = await selectAsset(selection);
+    assert.ok(asset, selection.label);
+    assert.equal(
+      mayReleaseDirectAsset(asset, { canDownload: true }),
+      true,
+      selection.label,
+    );
+  }
+});
+
+test("a no-download link still gets the converted PDF and viewable originals", async () => {
+  const converted = await selectAsset({
+    label: "converted",
+    document: baseDocument,
+    requestedVariant: "converted",
+  });
+  assert.equal(converted?.variant, "converted");
+  assert.equal(mayReleaseDirectAsset(converted!, { canDownload: false }), true);
+
+  for (const [fileType, storagePath] of [
+    ["pdf", "workspaces/workspace-1/documents/deck.pdf"],
+    ["PDF", "workspaces/workspace-1/documents/deck.PDF"],
+    ["png", "workspaces/workspace-1/documents/chart.png"],
+    ["jpeg", "workspaces/workspace-1/documents/photo.jpg"],
+    ["mp4", "workspaces/workspace-1/documents/demo.mp4"],
+    ["mp3", "workspaces/workspace-1/documents/call.mp3"],
+    [".webm", "workspaces/workspace-1/documents/clip.webm"],
+  ] as const) {
+    const asset = await selectAsset({
+      label: fileType,
+      document: {
+        ...baseDocument,
+        file_type: fileType,
+        storage_path: storagePath,
+        converted_storage_path: null,
+        conversion_status: null,
+      },
+      requestedVariant: "original",
+    });
+    assert.equal(asset?.variant, "original", fileType);
+    assert.equal(
+      mayReleaseDirectAsset(asset!, { canDownload: false }),
+      true,
+      fileType,
+    );
+  }
+});
+
+test("only originals the viewer shows count as viewable", () => {
+  const viewable = (file_type: string | null, storage_path: string | null) =>
+    isViewerDisplayableOriginal({ file_type, storage_path });
+
+  assert.equal(viewable("pdf", "a/b/deck.pdf"), true);
+  assert.equal(viewable("pdf", "a/b/no-extension"), true);
+  assert.equal(viewable(null, "a/b/deck.pdf"), true);
+  assert.equal(viewable("webp", "a/b/image.webp"), true);
+  assert.equal(viewable("wav", "a/b/sound.wav"), true);
+  // Office and other download-only types.
+  for (const type of ["docx", "pptx", "xlsx", "xlsm", "csv", "md", "doc"]) {
+    assert.equal(viewable(type, `a/b/file.${type}`), false, type);
+  }
+  assert.equal(viewable("zip", "a/b/archive.zip"), false);
+  assert.equal(viewable("txt", "a/b/notes.txt"), false);
+  // A declared type and a stored extension that disagree, or neither known.
+  assert.equal(viewable("pdf", "a/b/report.docx"), false);
+  assert.equal(viewable("docx", "a/b/report.pdf"), false);
+  assert.equal(viewable(null, "a/b/no-extension"), false);
+  assert.equal(viewable("", null), false);
+});
+
+test("the file route refuses a forbidden original before it signs a URL", () => {
+  const source = readFileSync(
+    path.join(process.cwd(), "src/app/api/public/links/file/route.ts"),
+    "utf8",
+  );
+  const gate = source.search(
+    /mayReleaseDirectAsset\(directAsset,\s*\{\s*canDownload:\s*linkSettings\.can_download === true,?\s*\}\)/,
+  );
+  assert.ok(gate > 0, "the route gates the direct asset on can_download");
+  assert.ok(
+    gate > source.indexOf("await resolvePublicDirectAsset({"),
+    "the gate judges the asset the selection chose, fallback included",
+  );
+  assert.ok(
+    gate < source.indexOf("await presignGetObject({"),
+    "the gate runs before any URL is signed",
+  );
+  assert.match(source, /code: "DOWNLOADS_DISABLED"/);
 });

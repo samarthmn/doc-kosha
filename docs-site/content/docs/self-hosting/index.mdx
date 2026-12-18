@@ -16,10 +16,9 @@ production deployment, backups, and upgrades. It is synchronized from the
 repository's canonical guide so fixes reach both readers.
 
 You need Node.js 24.x, pnpm 11.25.0, Supabase, S3-compatible storage, and SMTP.
-Local services use Docker. DocYantra `0.0.28` runs inside the application through
-its packages; there is no separate conversion service. Installing those public
-packages from GitHub Packages requires a classic GitHub token with
-`read:packages` access.
+Local services use Docker. DocYantra `0.0.29` runs inside the application through
+its packages; there is no separate conversion service. Those public packages
+install from npmjs.com with no token or registry login.
 
 ## Inspect the application and engine
 

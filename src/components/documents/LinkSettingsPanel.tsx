@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -120,6 +120,10 @@ export interface LinkSettings {
 
 type NdaTemplateOption = Pick<Tables<"nda_templates">, "id" | "name">;
 
+// Copy O4 (DK-13): what the watermark does to each kind of file.
+const WATERMARK_MODES_NOTE =
+  "PDF and Office files get the mark burned in. Images and video show it on screen, and their downloads are not marked. Audio has no mark.";
+
 type UserGroupOption = {
   id: string;
   name: string;
@@ -213,6 +217,8 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
 }) => {
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const emailSchema = useMemo(() => z.string().email(), []);
+  const commentsVisibilityId = useId();
+  const watermarkModesNoteId = useId();
   const [newAllowlistEmail, setNewAllowlistEmail] = useState("");
   const [allowlistError, setAllowlistError] = useState<string | null>(null);
   const [newBlocklistEmail, setNewBlocklistEmail] = useState("");
@@ -1407,7 +1413,8 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                         <div>
                           <Label>Email notifications</Label>
                           <p className="text-xs text-muted-foreground">
-                            Notify the workspace when this link is viewed
+                            Emails the link&apos;s creator and the
+                            workspace&apos;s creator after each visit.
                           </p>
                         </div>
                         <Switch
@@ -1441,6 +1448,13 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                                 Let viewers create text-anchored comments in the
                                 PDF viewer.
                               </p>
+                              <p
+                                id={commentsVisibilityId}
+                                className="text-xs text-muted-foreground"
+                              >
+                                Everyone who opens this link can read every
+                                comment.
+                              </p>
                             </div>
                             <Switch
                               checked={settings.commentsEnabled}
@@ -1448,6 +1462,7 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                                 update("commentsEnabled", value)
                               }
                               aria-label="Toggle comments"
+                              aria-describedby={commentsVisibilityId}
                             />
                           </div>
                           {settings.commentsEnabled ? (
@@ -1772,6 +1787,12 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                                 Stamp your chosen watermark template on shared
                                 PDFs.
                               </p>
+                              <p
+                                id={watermarkModesNoteId}
+                                className="text-xs text-muted-foreground"
+                              >
+                                {WATERMARK_MODES_NOTE}
+                              </p>
                             </div>
                             <Switch
                               checked={
@@ -1780,6 +1801,7 @@ const LinkSettingsPanel: React.FC<LinkSettingsPanelProps> = ({
                               onCheckedChange={(v) => update("watermark", v)}
                               disabled={!watermarkFeatureEnabled}
                               aria-label="Toggle watermark"
+                              aria-describedby={watermarkModesNoteId}
                             />
                           </div>
                           {!watermarkFeatureEnabled ? (

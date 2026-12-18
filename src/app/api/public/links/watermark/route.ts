@@ -4,16 +4,17 @@ import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
   type PublicResourceType,
 } from "@/server/cookieConstants";
-import { verifyCookie, verifyVerifiedEmailCookie } from "@/server/cookieHelper";
+import { verifyVerifiedEmailCookie } from "@/server/cookieHelper";
+import { isLinkAccessCookieValid } from "@/server/linkAccessCookie";
 import {
   resolveRequiredWatermarkDefinition,
   type BrandingRecord,
   type WatermarkDynamicValues,
 } from "@/lib/branding";
 import type { WatermarkDefinition } from "@/lib/branding";
+import { buildWatermarkPayload } from "@/lib/watermarkPayload";
 import { extractClientIp } from "@/server/requestIp";
 import {
   materializeWatermark,
@@ -30,6 +31,7 @@ import {
   isAlcSeedEmpty,
   isLinkAlcActive,
 } from "@/server/linkAlc";
+import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 
 const RequestSchema = z.object({
   linkId: z.string().uuid(),
@@ -66,23 +68,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const accessPayload =
-      accessCookieValue && verifyCookie<AccessCookiePayload>(accessCookieValue);
-
-    if (
-      !accessPayload ||
-      accessPayload.resourceId !== resourceId ||
-      accessPayload.resourceType !== resourceType ||
-      accessPayload.linkId !== linkId ||
-      (typeof accessPayload.exp === "number" && accessPayload.exp < Date.now())
-    ) {
-      return NextResponse.json({ error: "Access expired" }, { status: 401 });
-    }
-
     const { data: linkRow, error: linkError } = await supabase
       .from("links" as never)
       .select(
-        "workspace_id, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, email_verification, watermark_id, open_once, revoked_at, expires_at",
+        "workspace_id, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, email_verification, watermark_id, open_once, revoked_at, expires_at, password_hash",
       )
       .eq("id", linkId)
       .eq(resourceColumn, resourceId)
@@ -101,9 +90,21 @@ export async function POST(req: NextRequest) {
             revoked_at: string | null;
             expires_at: string | null;
             open_once: boolean;
+            password_hash: string | null;
           }
         | null
         | undefined) ?? null;
+
+    if (
+      !isLinkAccessCookieValid(accessCookieValue, {
+        resourceType,
+        resourceId,
+        linkId,
+        passwordHash: link?.password_hash ?? null,
+      })
+    ) {
+      return NextResponse.json({ error: "Access expired" }, { status: 401 });
+    }
 
     if (linkError || !link) {
       return NextResponse.json({ apply: false }, { status: 200 });
@@ -226,27 +227,37 @@ export async function POST(req: NextRequest) {
               );
             }
 
-            const { data: folders, error: foldersError } = await supabase
-              .from("folders")
-              .select("id, parent_folder_id")
-              .eq("data_room_id", dataRoomId);
+            // Folder rules are judged on the room's whole folder tree; a
+            // partial tree would refuse files in folders past the first page.
+            const alcFolders = await loadWholeLists(
+              fetchAllRows((from, to) =>
+                supabase
+                  .from("folders")
+                  .select("id, parent_folder_id")
+                  .eq("data_room_id", dataRoomId)
+                  .order("id", { ascending: true })
+                  .range(from, to),
+              ),
+              "This room's files couldn't load.",
+            );
 
-            if (foldersError) {
+            if (!alcFolders.ok) {
               console.error(
-                "[public.links.watermark] failed to load folders for ALC",
-                { linkId, dataRoomId, error: foldersError },
+                "[public.links.watermark] folders for ALC did not load in full",
+                {
+                  linkId,
+                  dataRoomId,
+                  reason: alcFolders.error.reason,
+                  cause: alcFolders.error.cause,
+                },
               );
-              return NextResponse.json(
-                { error: "Access denied", code: "ALC_NOT_ALLOWED" },
-                { status: 403 },
-              );
+              return NextResponse.json(alcFolders.failure.body, {
+                status: alcFolders.failure.status,
+              });
             }
 
             const { allowedDocumentIds } = filterDataRoomContentByAlc({
-              folders: (folders ?? []) as Array<{
-                id: string;
-                parent_folder_id: string | null;
-              }>,
+              folders: alcFolders.lists,
               documents: [{ id: documentId, folder_id: docFolderId }],
               roomAllowed: alcSeeds.roomAllowed,
               allowedFolderSeedIds: alcSeeds.allowedFolderSeedIds,
@@ -374,6 +385,9 @@ export async function POST(req: NextRequest) {
       definition,
       dynamic: dynamicValues ?? null,
       image_signed_url: imageSignedUrl,
+      // The lines a PDF on this link gets burned in; images and video show
+      // them on screen (DK-13).
+      lines: buildWatermarkPayload(definition, dynamicValues).lines,
     });
   } catch (error) {
     console.error("[public.links.watermark] unexpected error", error);

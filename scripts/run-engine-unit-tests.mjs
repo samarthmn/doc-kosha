@@ -122,7 +122,7 @@ export const runEngineUnitGate = async ({
     }
   } catch (error) {
     console.error(
-      "The DocYantra packages are required. Authenticate to GitHub Packages with a read:packages token and install the locked packages in the DocKosha checkout.",
+      "The DocYantra packages are required. Run pnpm install in the DocKosha checkout; the locked packages install from npmjs.com with no token. If a local engine swap left them missing, run pnpm engine:release.",
     );
     console.error(
       error instanceof Error

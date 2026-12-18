@@ -85,6 +85,8 @@ values
   ('service_role', 'trusted', 'public.claim_lifecycle_email_jobs(integer,timestamptz)'),
   ('service_role', 'trusted', 'public.finalize_lifecycle_email_job(uuid,text,text)'),
   ('service_role', 'trusted', 'public.reschedule_lifecycle_email_job(uuid,timestamptz)'),
+  ('service_role', 'trusted', 'public.record_link_visit_activity(uuid,uuid,public.resource_type,text,text,bigint,timestamptz,timestamptz,text,uuid)'),
+  ('service_role', 'trusted', 'public.claim_link_visit_alert(uuid,timestamptz,timestamptz)'),
   ('service_role', 'trusted', 'public.list_inactive_workspace_owner_candidates(timestamptz,integer)'),
   ('service_role', 'trusted', 'public.invoke_lifecycle_email_worker()'),
   ('service_role', 'trusted', 'public.delete_workspace_cascade(uuid)'),

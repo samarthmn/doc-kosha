@@ -1,6 +1,6 @@
 ---
 title: "Notifications"
-description: "Set your account security email preferences, turn on per-link view notifications, and understand which comment and lifecycle emails DocKosha sends."
+description: "Set your account security email preferences, turn on per-link view notifications, and understand which feedback, comment and lifecycle emails DocKosha sends."
 ---
 
 DocKosha sends three kinds of email: **account security**, **activity on your content**, and **lifecycle and billing** messages. Only some of them are switchable, and this page says plainly which.
@@ -25,20 +25,49 @@ Two details worth knowing:
 
 ## Get an email when a link is viewed
 
-This is set per link, not per account.
+This is set per link, not per account, and works for document links and data room links.
 
 1. Open the link's settings.
-2. Turn on **Email notifications** ("Notify the workspace when this link is viewed").
+2. Turn on **Email notifications** ("Emails the link's creator and the workspace's creator after each visit.").
 3. Save the link.
 
-When the link is opened, DocKosha emails the **person who created the link** and the **workspace owner**. The email names the document and links straight to that document's analytics page.
+DocKosha's server sends one email per visit, about two minutes after the viewer's last activity. It goes to the **person who created the link**, while they are still a member of the workspace, and to the **person who created the workspace**. When that is the same person, they get one email. The email says:
+
+- **who** visited: the viewer's email address when the link collects emails, otherwise "Someone"
+- **what** they opened: the file, or the data room and the files opened in it
+- **when** the visit started
+- the **reading time**
+
+It links to the file's or the data room's analytics page.
 
 Honest limits:
 
-- View notifications fire for **document** links. Data room links do not send them.
-- The workspace needs an active entitlement; without one the notification is not sent.
-- There is no digest, threshold or quiet-hours control. Every qualifying view sends a message, so turn it off on high-traffic links and read [analytics](/docs/guides/analytics) instead.
-- Delivery is best effort. A failed send is logged and does not block the viewer.
+- One email per viewer per link per hour, and at most 50 an hour and 200 a day for one link. Visits past these limits still show in [analytics](/docs/guides/analytics).
+- A visit still going after 4 hours is reported then.
+- The workspace needs an active entitlement when the email is due; without one it is not sent. Turning the switch off before then stops it too.
+- Bots, link previews and headless browsers are not visits and send nothing.
+- A failed send is retried. Sending never blocks the viewer.
+- Self-hosting note: view emails go out only through the lifecycle queue, so a self-hosted install must call `/api/internal/lifecycle/process` on a schedule or it sends none. See the [self-hosting guide](/docs/self-hosting/self-hosting).
+
+## Feedback emails
+
+When a link has **Allow feedback** on, each message a viewer sends is emailed. There is no separate switch, and the **Email notifications** switch does not change it: turning **Allow feedback** off stops both the feedback and its emails.
+
+The email goes to the same people as a view email: the **person who created the link**, while they are still a member of the workspace, and the **person who created the workspace**. When that is the same person, they get one email. The email says:
+
+- **who** sent it: the viewer's verified email when the link collects emails, otherwise "Someone"
+- **what** it is about: the file, or the data room and the file in it
+- the **link** it came through and **when** it arrived
+- the **message**
+
+It links to the feedback list on the file's or the data room's analytics page.
+
+Honest limits:
+
+- At most 5 feedback emails per link in any hour. Messages past the limit still show in the feedback list.
+- The workspace needs an active entitlement when the email is due; without one it is not sent. Turning **Allow feedback** off before then stops it too.
+- A failed send is retried. Sending never blocks the viewer.
+- Self-hosting note: feedback emails also go out only through the lifecycle queue, so without the scheduled call to `/api/internal/lifecycle/process` none are sent; the messages still show in the feedback list.
 
 ## Comment emails
 

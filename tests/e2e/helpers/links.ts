@@ -174,8 +174,10 @@ export const postPublicEvent = async (args: {
   durationMs?: number;
   pageNumber?: number;
   sectionOffset?: number;
-}): Promise<void> => {
+  headers?: Record<string, string>;
+}): Promise<Record<string, unknown>> => {
   const res = await args.request.post("/api/public/events", {
+    headers: args.headers,
     data: {
       kind: "event",
       linkId: args.linkId,
@@ -190,6 +192,44 @@ export const postPublicEvent = async (args: {
     },
   });
   expect(res.status()).toBe(200);
+  return (await res.json()) as Record<string, unknown>;
+};
+
+export const resolvePublicDataRoomLink = async (args: {
+  request: APIRequestContext;
+  linkId: string;
+  dataRoomId: string;
+  documentId?: string;
+}): Promise<number> => {
+  const res = await args.request.post("/api/public/links/resolve", {
+    data: {
+      linkId: args.linkId,
+      dataRoomId: args.dataRoomId,
+      documentId: args.documentId,
+    },
+  });
+  return res.status();
+};
+
+export const postPublicDataRoomView = async (args: {
+  request: APIRequestContext;
+  linkId: string;
+  dataRoomId: string;
+  sessionId: string;
+}): Promise<Record<string, unknown>> => {
+  const res = await args.request.post("/api/public/events", {
+    data: {
+      kind: "event",
+      linkId: args.linkId,
+      resourceId: args.dataRoomId,
+      resourceType: "data_room",
+      documentId: null,
+      event: "view",
+      sessionId: args.sessionId,
+    },
+  });
+  expect(res.status()).toBe(200);
+  return (await res.json()) as Record<string, unknown>;
 };
 
 export const postFeedback = async (args: {
@@ -206,24 +246,6 @@ export const postFeedback = async (args: {
       resourceId: args.documentId,
       resourceType: "document",
       submission: { message: args.message, email: args.email ?? undefined },
-    },
-  });
-  expect(res.status()).toBe(200);
-};
-
-export const postQuestion = async (args: {
-  request: APIRequestContext;
-  linkId: string;
-  documentId: string;
-  question: string;
-}): Promise<void> => {
-  const res = await args.request.post("/api/public/events", {
-    data: {
-      kind: "qa",
-      linkId: args.linkId,
-      resourceId: args.documentId,
-      resourceType: "document",
-      question: args.question,
     },
   });
   expect(res.status()).toBe(200);
