@@ -14,7 +14,7 @@
 -- owner-only row policy on audit_events (audit_events_select_owners) stays the
 -- guard: anyone else gets no rows.
 --
--- Export (doc-kosha-premium) walks list_audit_events with the same filters by
+-- The paid add-on's export walks list_audit_events with the same filters by
 -- repeating keyset pages until a page comes back shorter than its size.
 --
 -- Note: the index is built inside the migration, so writes to audit_events
