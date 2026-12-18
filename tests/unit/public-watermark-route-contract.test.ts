@@ -5,13 +5,31 @@ import test from "node:test";
 
 const routeSource = (name: string): string =>
   readFileSync(
-    path.join(process.cwd(), "src/app/api/public/links", name, "route.ts"),
+    path.join(process.cwd(), "src/app/api/public/links", name, "handler.ts"),
     "utf8",
   );
 
 test("single-file routes gate watermark enforcement by document eligibility", () => {
-  for (const route of ["download", "file", "signed-url"]) {
-    const source = routeSource(route);
+  // signed-url refuses a watermark-eligible file in its gate stage, so its
+  // check sits in legacy.ts and in the shared decision rather than handler.ts.
+  const signedUrlGates = [
+    readFileSync(
+      path.join(process.cwd(), "src/app/api/public/links/signed-url/legacy.ts"),
+      "utf8",
+    ),
+    readFileSync(
+      path.join(
+        process.cwd(),
+        "src/modules/public-links/server/accessContentOperations.ts",
+      ),
+      "utf8",
+    ),
+  ];
+  for (const source of [
+    routeSource("download"),
+    routeSource("file"),
+    ...signedUrlGates,
+  ]) {
     assert.match(source, /isWatermarkEligibleDocument/);
     assert.match(source, /fileType: .*\.file_type/);
     assert.match(source, /storagePath: .*\.storage_path/);

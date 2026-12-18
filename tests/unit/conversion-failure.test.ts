@@ -25,6 +25,13 @@ const ENGINE_PROBLEM: ConversionFailureDescription = {
   nextStep: "Try again later. If it keeps failing, upload a PDF.",
 };
 
+// Sprint 3 (task 10): a transient code is retried automatically, so a
+// document shows it only after the retries ran out, and its reason says so.
+const ENGINE_PROBLEM_RETRIED: ConversionFailureDescription = {
+  reason: "The preview engine had a problem. Automatic retries have ended.",
+  nextStep: ENGINE_PROBLEM.nextStep,
+};
+
 const FREE_OFFICE: ConversionFailureDescription = {
   reason: "Free workspaces can't convert Office files.",
   nextStep: "Upload a PDF, or move to a paid plan to convert Office files.",
@@ -71,16 +78,16 @@ const TABLE: Record<ProviderErrorCode, ConversionFailureDescription> = {
   },
   internal_error: ENGINE_PROBLEM,
   deadline_exceeded: {
-    reason: "The preview took too long.",
+    reason: "The preview took too long. Automatic retries have ended.",
     nextStep: "Try again. A very large file may need splitting.",
   },
   queue_busy: {
-    reason: "The preview service was busy.",
+    reason: "The preview service was busy. Automatic retries have ended.",
     nextStep: "Try again in a few minutes.",
   },
-  worker_boot_failed: ENGINE_PROBLEM,
-  engine_unavailable: ENGINE_PROBLEM,
-  trap: ENGINE_PROBLEM,
+  worker_boot_failed: ENGINE_PROBLEM_RETRIED,
+  engine_unavailable: ENGINE_PROBLEM_RETRIED,
+  trap: ENGINE_PROBLEM_RETRIED,
   protocol_error: ENGINE_PROBLEM,
 };
 

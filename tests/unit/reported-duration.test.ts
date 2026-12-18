@@ -37,7 +37,7 @@ test("negative, fractional or non-finite durations never add more than the cap",
 });
 
 test("the events route clamps the duration of every recorded page_view and section_time", () => {
-  const routeSource = readSource("src/app/api/public/events/route.ts");
+  const routeSource = readSource("src/app/api/public/events/handler.ts");
   const handler = routeSource.slice(
     routeSource.indexOf("async function handleEvent("),
     routeSource.indexOf("async function handleFeedback("),

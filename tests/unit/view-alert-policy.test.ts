@@ -201,7 +201,7 @@ test("a local value that is not whole milliseconds, or longer than two minutes, 
 });
 
 test("the events route records visits only inside handleEvent, after the bot filter, from the viewer key hash", () => {
-  const routeSource = readSource("src/app/api/public/events/route.ts");
+  const routeSource = readSource("src/app/api/public/events/handler.ts");
   const handler = routeSource.slice(
     routeSource.indexOf("async function handleEvent("),
     routeSource.indexOf("async function handleFeedback("),
@@ -220,7 +220,7 @@ test("the events route records visits only inside handleEvent, after the bot fil
   // a bot or a headless browser without the local allowance never reaches
   // the visit.
   const postHandler = routeSource.slice(
-    routeSource.indexOf("export async function POST"),
+    routeSource.indexOf("export const handleEvents"),
   );
   assert.ok(
     postHandler.indexOf('skippedReason: "bot"') <
@@ -245,7 +245,7 @@ test("the browser no longer asks for alerts: no view token, no client call, no r
     false,
   );
   for (const file of [
-    "src/app/api/public/events/route.ts",
+    "src/app/api/public/events/handler.ts",
     "src/hooks/usePublicSubmissions.ts",
     "src/components/pages/PublicDocumentViewerClient.tsx",
   ]) {
