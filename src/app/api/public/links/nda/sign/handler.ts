@@ -12,6 +12,7 @@ import { TrackerResourceType } from "@/lib/analytics/publicTracker";
 import { STORAGE_BUCKET_NAME } from "@/lib/constants";
 import { deleteObject, putBuffer } from "@/server/storage";
 import { finalizeNdaSignature } from "@/modules/nda/server/finalizeSignature";
+import { formatNdaRecordedDates } from "@/modules/nda/agreementText";
 import { ensurePendingNdaSignatureRecord } from "@/modules/nda/server/signatureRecord";
 import {
   parseDocumentArtifactCandidate,
@@ -523,7 +524,18 @@ export const handleNdaSign = async (
       );
     }
 
-    return NextResponse.json({ success: true });
+    // The PDF above was drawn from `ensuredSignature.signedAt` in `locale`,
+    // in this same process; the same calls give the same strings, so the
+    // signer's screen shows the dates exactly as the signed PDF does.
+    const recorded = formatNdaRecordedDates(ensuredSignature.signedAt, locale);
+    return NextResponse.json({
+      success: true,
+      signed_record: {
+        signed_at: recorded.signedAt,
+        effective_date: recorded.effectiveDate,
+        signed_date_time: recorded.signedDateTime,
+      },
+    });
   } catch (err) {
     console.error("[NDA Sign API] Error:", err);
     return NextResponse.json(
