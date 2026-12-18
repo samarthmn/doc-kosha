@@ -11,8 +11,8 @@ const FONTS = "@samarthmn/doc-yantra-fonts";
 const ENGINES = ["@samarthmn/doc-yantra", "@samarthmn/doc-yantra-office"];
 const VERSION = "0.0.29";
 // The four 0.0.29 integrity values, each equal to
-// `npm view @samarthmn/<name>@0.0.29 dist.integrity` on npmjs.com, so a
-// lockfile change can never swap the released bytes.
+// `npm view <package>@0.0.29 dist.integrity` on npmjs.com for the package it
+// is keyed by, so a lockfile change can never swap the released bytes.
 const LOCKED_INTEGRITY: Record<string, string> = {
   [ADAPTER]:
     "sha512-Uzy50B7qvBQ9XNirx3MMgg0yhuVYijPeqKoKRaHhOU18rKxKRGigtS96855/4LtqIGrseYJEYuABhs66y59E/g==",
