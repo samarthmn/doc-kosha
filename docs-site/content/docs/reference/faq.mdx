@@ -29,8 +29,10 @@ Yes, and they are processing limits rather than plan limits:
 - PDF processing — watermarking, redaction, page counting — accepts at most
   **100 MiB**.
 - A merged PDF download accepts at most **100 MiB** of combined input.
-- A data room ZIP download covers at most **100 documents** and **500 MiB** of
-  combined input.
+- A direct data room ZIP download covers at most **100 documents** and
+  **500 MiB** of combined input. A larger room or folder can be prepared as
+  one ZIP in the background, up to **20,000 files** and **10 GiB**. See
+  [Download a large data room as one ZIP](/docs/guides/download-a-large-data-room).
 
 Separately, your plan caps total workspace storage (250 MB on Free, up to
 200 GB on Max) and, on Free, public bandwidth at 2 GB per month.
@@ -161,8 +163,8 @@ alerts are not: they are kept until their link is deleted.
 
 Collection and presentation are separate questions. Viewer analytics,
 page-level events, country aggregates, media sections, and the shipped export
-surfaces are ordinary application capabilities. Cloud plans may limit hosted
-capacity without creating a second source edition.
+surfaces are part of the open-source core. Cloud plans may limit hosted
+capacity.
 
 ### What is deliberately not collected?
 
@@ -207,6 +209,19 @@ DocYantra `0.0.29` dependency is open source under AGPL-3.0-or-later. You can
 self-host at your own risk, but self-hosting is not officially supported:
 you operate the database, storage, email, backups, upgrades, and monitoring.
 DocKosha Cloud is the supported hosted product.
+
+### What is in the open-source core, and what is paid?
+
+Open-source core with optional paid add-ons. DocKosha’s core is open source.
+You can inspect the code, contribute and self-host it. Optional paid add-ons
+provide advanced capabilities for teams that need them.
+
+Every existing feature is in the core, including the owner-only audit log with
+its paging and filters, private comments, and background ZIPs for large rooms.
+Audit log export is paid: workspace owners on Essential, Plus and Max,
+including the Essential free trial, can export audit logs. Self-hosted
+installations get the open-source core. The
+[capability matrix](/docs/reference/capability-matrix) has the full list.
 
 ### Can I install DocKosha and DocYantra?
 
