@@ -184,3 +184,55 @@ export const abortMultipartUpload = async (
     return { ok: false, status, message };
   }
 };
+
+type UploadPartOptions = {
+  logicalBucket: LogicalBucket;
+  path: string;
+  uploadId: string;
+  partNumber: number;
+  body: Uint8Array;
+  signal?: AbortSignal;
+};
+
+type UploadPartResult =
+  { ok: true; etag: string } | { ok: false; status: number; message: string };
+
+/**
+ * Uploads one part of a multipart upload from the server (the background
+ * room ZIP writes its archive this way). Every part but the last must be at
+ * least 5 MiB.
+ */
+export const uploadMultipartPart = async (
+  options: UploadPartOptions,
+): Promise<UploadPartResult> => {
+  const client = getR2Client();
+  const bucket = getR2Bucket();
+  const key = toR2Key(options.logicalBucket, options.path);
+
+  try {
+    const command = new UploadPartCommand({
+      Bucket: bucket,
+      Key: key,
+      UploadId: options.uploadId,
+      PartNumber: options.partNumber,
+      Body: options.body,
+      ContentLength: options.body.byteLength,
+    });
+    const res = await client.send(command, {
+      abortSignal: options.signal,
+    });
+    const etag = normalizeEtag(res.ETag);
+    if (!etag) {
+      return { ok: false, status: 502, message: "Part ETag missing" };
+    }
+    return { ok: true, etag };
+  } catch (error) {
+    const err = error as {
+      $metadata?: { httpStatusCode?: number };
+      message?: string;
+    };
+    const status = err.$metadata?.httpStatusCode ?? 500;
+    const message = err.message ?? "Failed to upload part";
+    return { ok: false, status, message };
+  }
+};
