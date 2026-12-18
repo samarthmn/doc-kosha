@@ -1,76 +1,19 @@
 import "server-only";
 
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import type { Json } from "@/types/generated/supabase";
 
 /**
- * The `room_zip_jobs` table from `20261218100700_room_zip_jobs.sql`: one
- * archive record per `room.zip` job. The generated database types are
- * regenerated once at integration, so this module reads and writes the table
- * through a narrow local schema and validates every row it reads.
+ * The `room_zip_jobs` table from `20261218100700_room_zip_jobs.sql` and
+ * `20261218101000_room_zip_delivery_check.sql`: one archive record per
+ * `room.zip` job. Read and written through the generated database types;
+ * every row read is validated against `rowSchema`.
  */
 
 export type RoomZipRecordStatus = "preparing" | "ready" | "failed" | "expired";
 
-type RoomZipRow = {
-  job_id: string;
-  workspace_id: string;
-  data_room_id: string;
-  scope: "room" | "folder";
-  folder_id: string | null;
-  requester_kind: "member" | "link";
-  requester_user_id: string | null;
-  link_id: string | null;
-  viewer_key: string | null;
-  viewer_email: string | null;
-  link_password_stamp: string | null;
-  viewer_email_key: string | null;
-  access_fingerprint: string | null;
-  run_id: string;
-  status: RoomZipRecordStatus;
-  storage_key: string | null;
-  archive_name: string | null;
-  size_bytes: number | null;
-  file_count: number | null;
-  total_files: number | null;
-  writer_state: Json | null;
-  state_version: number;
-  ready_at: string | null;
-  expires_at: string | null;
-  created_at: string;
-  updated_at: string;
-};
-
-type RoomZipInsert = Omit<
-  RoomZipRow,
-  "created_at" | "updated_at" | "state_version" | "writer_state"
-> & {
-  updated_at?: string;
-  state_version?: number;
-  writer_state?: Json | null;
-};
-
-type RoomZipDatabase = {
-  public: {
-    Tables: {
-      room_zip_jobs: {
-        Row: RoomZipRow;
-        Insert: RoomZipInsert;
-        Update: Partial<RoomZipRow>;
-        Relationships: [];
-      };
-    };
-    Views: Record<string, never>;
-    Functions: Record<string, never>;
-    Enums: Record<string, never>;
-    CompositeTypes: Record<string, never>;
-  };
-};
-
-const recordsClient = (): SupabaseClient<RoomZipDatabase> =>
-  createSupabaseServiceClient() as unknown as SupabaseClient<RoomZipDatabase>;
+const recordsClient = () => createSupabaseServiceClient();
 
 const idSchema = z.string().min(1).max(64);
 
