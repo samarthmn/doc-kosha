@@ -1,5 +1,12 @@
 import { z } from "zod";
 import { PUBLIC_LANGUAGE_VALUES } from "@/modules/public-links/types";
+import {
+  COMMENTS_VISIBILITY_VALUES,
+  DEFAULT_COMMENTS_VISIBILITY,
+} from "@/lib/commentsVisibility";
+
+/** `links.comments_visibility`: shared (default) or private threads. */
+export const CommentsVisibilitySchema = z.enum(COMMENTS_VISIBILITY_VALUES);
 
 const QAPairSchema = z.object({
   question: z.string().min(1).max(500),
@@ -30,6 +37,9 @@ export const LinkSettingsSchema = z
     curated_qas: z.array(QAPairSchema).optional().default([]),
     show_feedback: z.boolean().optional().default(true),
     comments_enabled: z.boolean().optional().default(false),
+    comments_visibility: CommentsVisibilitySchema.optional().default(
+      DEFAULT_COMMENTS_VISIBILITY,
+    ),
     collect_email_for_analytics: z.boolean().optional().default(false),
     public_language_override: z
       .enum(PUBLIC_LANGUAGE_VALUES)

@@ -23,6 +23,8 @@ export const config = {
     "/settings/:path*",
     "/testimonial/:path*",
     "/user-groups/:path*",
+    // Add-on screens (src/app/(authenticated)/x/).
+    "/x/:path*",
     "/((?!_next|api|.*\\..*).*)",
   ],
 };

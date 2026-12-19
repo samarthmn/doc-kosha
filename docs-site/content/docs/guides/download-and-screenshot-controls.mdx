@@ -20,6 +20,8 @@ With downloads off, the download controls are absent from the viewer and the dow
 
 Downloads in a data room respect [access lists](/docs/guides/access-lists). A viewer's ZIP contains only what their rules grant them.
 
+A room or folder with more than 100 files or 500 MiB is too large for a direct ZIP. The viewer can have it prepared as one ZIP in the background instead, up to 20,000 files and 10 GiB. See [Download a large data room as one ZIP](/docs/guides/download-a-large-data-room).
+
 ## What a viewer actually receives
 
 | Link configuration                                                    | What is delivered                                                                                                                                                        |
@@ -34,6 +36,7 @@ When a link requires a watermark, DocKosha will not fall back to unmarked bytes 
 
 - A **single-file download** whose required watermark cannot be produced returns an error. The viewer does not get the file.
 - A **ZIP download** omits any file whose required watermark failed, and adds a `_MISSING_FILES.txt` entry inside the archive listing what was left out and suggesting the viewer retry or contact the owner.
+- A **background ZIP** of a large room is not created at all when any required watermark fails.
 
 That is the intended behaviour: a missing file is recoverable, an unmarked leak is not.
 
@@ -98,6 +101,7 @@ If the real requirement is "I need to know who leaked this", use controls that s
 ## Next steps
 
 - [Watermarking](/docs/guides/watermarking)
+- [Download a large data room as one ZIP](/docs/guides/download-a-large-data-room)
 - [Require an NDA before viewing](/docs/guides/nda-gates)
 - [Security model](/docs/how-it-works/security-model)
 - [Room, folder, and document access lists](/docs/guides/access-lists)

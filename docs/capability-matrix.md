@@ -1,32 +1,62 @@
 # DocKosha capability matrix
 
-DocKosha has one public source edition. The repository is
-licensed under the **GNU Affero General Public License, version 3
-(AGPL-3.0-or-later)**. Enterprise licensing is available only through a separate
-signed agreement; see [Commercial Licensing](../COMMERCIAL-LICENSING.md).
+Open-source core with optional paid add-ons.
+
+DocKosha’s core is open source. You can inspect the code, contribute and
+self-host it. Optional paid add-ons provide advanced capabilities for teams
+that need them.
+
+The core is this repository. It is licensed under the **GNU Affero General
+Public License, version 3 (AGPL-3.0-or-later)**, and it builds and runs on its
+own, without any add-on. Enterprise licensing is available only through a
+separate signed agreement; see [Commercial Licensing](../COMMERCIAL-LICENSING.md).
 DocKosha Cloud is the supported managed product. Self-hosting is available at
 your own risk without official support. DocYantra, the mandatory direct `0.0.29`
-dependency, is open source under AGPL-3.0-or-later and installs from GitHub
-Packages.
+dependency, is open source under AGPL-3.0-or-later and installs from npmjs.com.
 
-## Application capabilities
+## Core capabilities
 
-These capabilities are ordinary application modules in this repository:
+These capabilities are ordinary application modules in this repository. They
+work with or without an add-on:
 
 - Password, email-OTP, expiry, revocation, open-once, allowlist, and blocklist
   link gates
 - Data rooms with room, folder, and document access lists
 - NDA gates, comments, viewer feedback, and Q&A
+- Private comments per document link: each verified viewer sees only their own
+  conversation with the team
 - Static and dynamic server-side watermarking and download controls
-- Redaction workflows and owner audit logs
+- Data room and folder ZIP downloads, including one background ZIP for a large
+  room
+- Redaction workflows
+- The owner-only audit log for a document or a data room: viewing, paging, and
+  filters by time, action, and actor
 - Viewer analytics, including page views, time, downloads, country aggregates,
   and exports where the product exposes them
 - Document version history and owner-configured retention from 1 to 20 prior
   versions
 - User groups, group-based access, custom domains, and branding controls
+- Background jobs that retry a failed document conversion automatically
 
-Cloud plans can limit capacity or charge for hosted operations. A billing plan
-does not move application capability into a separate source edition.
+Cloud plans set hosted capacity, such as storage, bandwidth, and workspace
+members.
+
+## Paid add-on capabilities
+
+Paid capabilities are not part of this repository. The app reaches an add-on
+only through its public extension points (see
+[Architecture](./architecture.md#optional-add-on)).
+
+| Capability       | What it does                                                                  | Who can use it       | Plans                                                       |
+| ---------------- | ----------------------------------------------------------------------------- | -------------------- | ----------------------------------------------------------- |
+| Audit log export | Downloads the audit entries that match the current filters, across every page | Workspace owner only | Essential, Plus and Max, including the Essential free trial |
+
+Viewing, paging, and filtering the audit log stay in the core on every plan,
+Free included. Only the export is paid.
+
+A build without the add-on shows no export control, and its pricing and plan
+pages list no paid capability. Self-hosted installations get the open-source
+core.
 
 ## Document-processing capability
 

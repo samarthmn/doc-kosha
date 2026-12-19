@@ -116,6 +116,7 @@ type ResolveErrorPayload = {
   verified_email?: unknown;
   nda_template_snapshot_html?: unknown;
   public_language?: unknown;
+  covered_name?: unknown;
 };
 
 type PublicResolveError = Error & {
@@ -124,6 +125,11 @@ type PublicResolveError = Error & {
   verifiedEmail?: string | null;
   ndaTemplateSnapshotHtml?: string | null;
   publicLanguage?: string;
+  /**
+   * The covered document or room name on an NDA answer. Null unless the
+   * server sent one: the NDA preview shows the name only then.
+   */
+  coveredName?: string | null;
 };
 
 export const usePublicResolve = () => {
@@ -169,6 +175,10 @@ export const usePublicResolve = () => {
         } else if (err.nda_template_snapshot_html === null) {
           resolveError.ndaTemplateSnapshotHtml = null;
         }
+        resolveError.coveredName =
+          typeof err.covered_name === "string" && err.covered_name.trim()
+            ? err.covered_name
+            : null;
         throw resolveError;
       }
 

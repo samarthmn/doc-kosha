@@ -1,0 +1,474 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createClient } from "@supabase/supabase-js";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { PDFDocument, StandardFonts } from "pdf-lib";
+import { STORAGE_BUCKET_NAME } from "../../src/lib/constants";
+import { describeConversionFailure } from "../../src/lib/conversionFailure";
+import type { Database } from "../../src/types/generated/supabase";
+import { getAuthUserIdByEmail } from "./helpers/db";
+import { getE2EEnv } from "./helpers/env";
+import { provisionCoreWorkspace } from "./helpers/provision";
+import { putTestObject } from "./helpers/storage";
+
+// Sprint 3 (DK-70), task 10: the job tick and the dead list need the
+// processor secret; the time controls do not exist outside staging; a job
+// with no handler ends in the dead list with a safe reason and no payload;
+// a conversion retry left waiting by a passing failure
+// recovers on the next run with no second upload; a file that cannot be
+// converted stops with its safe reason on the document screens.
+
+const BACKGROUND_JOBS_OFF = process.env.BACKGROUND_JOBS === "off";
+
+type Service = ReturnType<typeof createClient<Database>>;
+let service: Service | null = null;
+const db = (): Service => {
+  if (service) return service;
+  const env = getE2EEnv();
+  service = createClient<Database>(
+    env.NEXT_PUBLIC_SUPABASE_URL,
+    env.SUPABASE_SERVICE_ROLE_KEY,
+    { auth: { persistSession: false, autoRefreshToken: false } },
+  );
+  return service;
+};
+
+const processorSecrets = (): string[] => {
+  const secrets = [
+    process.env.LIFECYCLE_PROCESSOR_SECRET,
+    process.env.COOKIE_SECRET,
+  ].filter((value): value is string => Boolean(value));
+  try {
+    const text = readFileSync(".env.local", "utf8");
+    for (const key of ["LIFECYCLE_PROCESSOR_SECRET", "COOKIE_SECRET"]) {
+      const match = text.match(new RegExp(`^${key}=["']?([^"'\\n]+)`, "m"));
+      if (match) secrets.push(match[1]);
+    }
+  } catch {
+    // no local env file
+  }
+  return secrets;
+};
+
+type JobRow = {
+  status: string;
+  attempts: number;
+  steps: number;
+  last_error_code: string | null;
+};
+const jobRow = async (id: string): Promise<JobRow> =>
+  (
+    await db()
+      .from("background_jobs" as never)
+      .select("status, attempts, steps, last_error_code")
+      .eq("id", id)
+      .single()
+  ).data as unknown as JobRow;
+
+const enqueue = async (args: {
+  type: string;
+  workspaceId: string;
+  payload: Record<string, unknown>;
+  maxAttempts?: number;
+}) => {
+  const { data, error } = await db().rpc(
+    "enqueue_background_job" as never,
+    {
+      p_type: args.type,
+      p_workspace_id: args.workspaceId,
+      p_payload: args.payload,
+      p_actor: { type: "system", ref: "e2e" },
+      p_idempotency_key: `ground-floor-jobs:${randomUUID()}`,
+      p_max_attempts: args.maxAttempts ?? null,
+    } as never,
+  );
+  if (error) throw new Error(error.message);
+  return String((data as { id: string }).id);
+};
+
+const makePdf = async (pages: number) => {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  for (let i = 0; i < pages; i += 1) {
+    pdf
+      .addPage([612, 792])
+      .drawText(`Jobs page ${i + 1}`, { x: 60, y: 700, font, size: 24 });
+  }
+  return pdf.save();
+};
+
+test.describe("Ground floor: background jobs and conversion retries @ground-floor", () => {
+  let context: BrowserContext;
+  let page: Page;
+  let workspaceId: string;
+  let ownerId: string;
+  let authorization = "";
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(240_000);
+    context = await browser.newContext();
+    page = await context.newPage();
+    const workspace = await provisionCoreWorkspace(page);
+    workspaceId = workspace.workspaceId;
+    ownerId = await getAuthUserIdByEmail(workspace.email);
+    for (const secret of processorSecrets()) {
+      const res = await page.request.get("/api/internal/jobs/dead?limit=1", {
+        headers: { authorization: `Bearer ${secret}` },
+      });
+      if (res.status() === 200) {
+        authorization = `Bearer ${secret}`;
+        break;
+      }
+    }
+    expect(authorization, "a processor secret the server accepts").not.toBe("");
+  });
+
+  test.afterAll(async () => {
+    await context?.close();
+  });
+
+  const tick = async (budgetMs: number) => {
+    const res = await page.request.post("/api/internal/jobs/process", {
+      headers: { authorization },
+      data: { wait: true, budgetMs },
+    });
+    expect(res.status()).toBe(200);
+    return (await res.json()) as Record<string, unknown>;
+  };
+
+  test("the tick, the dead list and the time controls refuse callers without the right to use them", async ({
+    browser,
+  }) => {
+    const anonymous = await browser.newContext();
+    try {
+      for (const headers of [
+        {} as Record<string, string>,
+        { authorization: "Bearer not-the-secret" },
+      ]) {
+        expect(
+          (
+            await anonymous.request.get("/api/internal/jobs/dead", { headers })
+          ).status(),
+        ).toBe(401);
+        expect(
+          (
+            await anonymous.request.post("/api/internal/jobs/process", {
+              headers,
+              data: {},
+            })
+          ).status(),
+        ).toBe(401);
+      }
+      // Not staging: the controls are not there, signed in or not.
+      expect(
+        (await anonymous.request.get("/api/internal/jobs/control")).status(),
+      ).toBe(404);
+      expect(
+        (await page.request.get("/api/internal/jobs/control")).status(),
+      ).toBe(404);
+      expect(
+        (
+          await page.request.post("/api/internal/jobs/control", {
+            data: {
+              action: "set-date",
+              date: new Date(Date.now() + 86_400_000).toISOString(),
+            },
+          })
+        ).status(),
+      ).toBe(404);
+    } finally {
+      await anonymous.close();
+    }
+  });
+
+  test("a job with no handler ends in the dead list with a safe reason and no payload", async () => {
+    test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no jobs");
+    const id = await enqueue({
+      type: "e2e.no-handler",
+      workspaceId,
+      payload: { secret: "must-not-be-listed@example.test" },
+      maxAttempts: 1,
+    });
+    await expect
+      .poll(
+        async () => {
+          await tick(5_000);
+          return (await jobRow(id)).status;
+        },
+        { timeout: 60_000 },
+      )
+      .toBe("dead");
+    const res = await page.request.get(
+      "/api/internal/jobs/dead?limit=500&type=e2e.no-handler",
+      {
+        headers: { authorization },
+      },
+    );
+    expect(res.status()).toBe(200);
+    const text = await res.text();
+    const { jobs } = JSON.parse(text) as { jobs: Record<string, unknown>[] };
+    const listed = jobs.find((job) => Object.values(job).includes(id));
+    expect(listed, "the dead job is listed").toBeTruthy();
+    console.log(
+      `[fact] dead list entry keys: ${Object.keys(listed!).sort().join(", ")}`,
+    );
+    expect(JSON.stringify(listed)).toContain("handler_missing");
+    expect(text).not.toContain("must-not-be-listed@example.test");
+    for (const key of ["payload", "actor", "lease_token", "leaseToken"]) {
+      expect(Object.keys(listed!), key).not.toContain(key);
+    }
+    const reason = Object.entries(listed!).find(([key]) => /reason/i.test(key));
+    expect(reason?.[1], "a safe reason sentence").toEqual(expect.any(String));
+  });
+
+  test("a conversion retry recovers on the next run, with no second upload", async () => {
+    test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no retries");
+    test.setTimeout(180_000);
+    // The engine runs in-process here and cannot be made to fail on demand,
+    // so the test starts from the state a passing failure leaves behind: the
+    // document still waiting on the same upload and a retry job queued. The
+    // first run finds the document held by another worker (a passing reason
+    // too) and must retry, not fail; the next run converts it.
+    const storagePath = `${workspaceId}/ground-floor-jobs/${randomUUID()}.pdf`;
+    await putTestObject(
+      { logicalBucket: STORAGE_BUCKET_NAME, path: storagePath },
+      await makePdf(3),
+    );
+    const { data: document, error } = await db()
+      .from("documents")
+      .insert({
+        workspace_id: workspaceId,
+        created_by: ownerId,
+        title: `Retry ${randomUUID().slice(0, 8)}.pdf`,
+        file_type: "pdf",
+        size_bytes: 1024,
+        storage_path: storagePath,
+        conversion_status: "in_progress",
+        conversion_claim_id: randomUUID(),
+        updated_at: new Date().toISOString(),
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+    const { count: before } = await db()
+      .from("documents")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId);
+    const id = await enqueue({
+      type: "document.convert",
+      workspaceId,
+      payload: { documentId: document.id, workspaceId, storagePath },
+    });
+
+    await expect
+      .poll(
+        async () => {
+          await tick(30_000);
+          return (await jobRow(id)).attempts;
+        },
+        { timeout: 60_000 },
+      )
+      .toBeGreaterThan(0);
+    const first = await jobRow(id);
+    console.log(
+      `[fact] first run while the document is held: job ${first.status}, attempts ${first.attempts}, code ${first.last_error_code ?? "none"}`,
+    );
+    expect(first.status, "a passing reason is retried").toBe("failed");
+    expect(first.last_error_code).toBe("document_busy");
+
+    // What the runner writes after a transient engine failure.
+    const { error: releaseError } = await db()
+      .from("documents")
+      .update({ conversion_status: "pending", conversion_claim_id: null })
+      .eq("id", document.id);
+    if (releaseError) throw new Error(releaseError.message);
+    const { error: dueError } = await db().rpc(
+      "run_background_job_now" as never,
+      { p_job_id: id } as never,
+    );
+    if (dueError) throw new Error(dueError.message);
+    await expect
+      .poll(
+        async () => {
+          await tick(30_000);
+          return (await jobRow(id)).status;
+        },
+        { timeout: 120_000 },
+      )
+      .toBe("succeeded");
+    const done = await jobRow(id);
+    const { data: after } = await db()
+      .from("documents")
+      .select("conversion_status, storage_path")
+      .eq("id", document.id)
+      .single();
+    const { count: afterCount } = await db()
+      .from("documents")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId);
+    console.log(
+      `[fact] recovered: job ${done.status} after ${done.attempts} attempts; document ${after?.conversion_status}`,
+    );
+    expect(done.attempts).toBeGreaterThan(1);
+    expect(after?.conversion_status).toBe("completed");
+    expect(after?.storage_path, "the same upload").toBe(storagePath);
+    expect(afterCount, "no second document").toBe(before);
+  });
+
+  test("a file that cannot be converted stops, shows its safe reason on both document screens and is in the dead list", async () => {
+    test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no retries");
+    test.setTimeout(180_000);
+    // A broken PDF is still shown as the original file (completed with a
+    // reason), so the persistent failure uses an Office file.
+    const storagePath = `${workspaceId}/ground-floor-jobs/${randomUUID()}.docx`;
+    await putTestObject(
+      { logicalBucket: STORAGE_BUCKET_NAME, path: storagePath },
+      new TextEncoder().encode("this is not a Word file at all"),
+    );
+    const title = `Broken ${randomUUID().slice(0, 8)}.docx`;
+    const { data: document, error } = await db()
+      .from("documents")
+      .insert({
+        workspace_id: workspaceId,
+        created_by: ownerId,
+        title,
+        file_type: "docx",
+        size_bytes: 30,
+        storage_path: storagePath,
+        conversion_status: "pending",
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+    const id = await enqueue({
+      type: "document.convert",
+      workspaceId,
+      payload: { documentId: document.id, workspaceId, storagePath },
+    });
+    await expect
+      .poll(
+        async () => {
+          await tick(30_000);
+          return (await jobRow(id)).status;
+        },
+        { timeout: 120_000 },
+      )
+      .not.toMatch(/^(queued|running)$/);
+    const job = await jobRow(id);
+    const { data: failed } = await db()
+      .from("documents")
+      .select("conversion_status, conversion_fallback_reason")
+      .eq("id", document.id)
+      .single();
+    console.log(
+      `[fact] unconvertible file: job ${job.status} (${job.last_error_code}), attempts ${job.attempts}; document ${failed?.conversion_status} (${failed?.conversion_fallback_reason})`,
+    );
+    expect(failed?.conversion_status).toBe("failed");
+    expect(job.status, "a persistent failure is not retried").toBe("dead");
+    expect(job.attempts).toBe(1);
+
+    const res = await page.request.get(
+      "/api/internal/jobs/dead?limit=500&type=document.convert",
+      { headers: { authorization } },
+    );
+    expect(res.status()).toBe(200);
+    const text = await res.text();
+    const listed = (
+      JSON.parse(text) as { jobs: Record<string, unknown>[] }
+    ).jobs.find((entry) => entry.id === id);
+    expect(listed, "the failed conversion is in the dead list").toBeTruthy();
+    expect(listed!.safeReason).toEqual(expect.any(String));
+    expect(Object.keys(listed!)).not.toContain("payload");
+    expect(JSON.stringify(listed)).not.toContain(storagePath);
+
+    const reasons = [true, false].map(
+      (workspaceIsFree) =>
+        describeConversionFailure({
+          code: failed?.conversion_fallback_reason ?? null,
+          fileExtension: "docx",
+          workspaceIsFree,
+        }).reason,
+    );
+    const reasonText = new RegExp(
+      reasons.map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
+    );
+    await page.goto(`/documents/view/${document.id}`);
+    await expect(page.getByText(reasonText).first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await page.goto("/documents");
+    // The list has a desktop and a phone layout; one of them is shown.
+    await expect(
+      page.getByText(title).filter({ visible: true }).first(),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(reasonText).first()).toBeAttached();
+    await expect(
+      page.getByText("Preview failed").filter({ visible: true }).first(),
+    ).toBeVisible();
+  });
+  test("a conversion whose worker keeps stopping ends failed with a safe reason, not converting forever", async () => {
+    test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no retries");
+    test.setTimeout(120_000);
+    // A worker that stops mid-step (a function timeout, a crash) leaves its
+    // lease to run out. After the last allowed attempt the job goes dead
+    // as lease_expired; the document must then show a safe reason too.
+    const storagePath = `${workspaceId}/ground-floor-jobs/${randomUUID()}.pdf`;
+    await putTestObject(
+      { logicalBucket: STORAGE_BUCKET_NAME, path: storagePath },
+      await makePdf(1),
+    );
+    const { data: document, error } = await db()
+      .from("documents")
+      .insert({
+        workspace_id: workspaceId,
+        created_by: ownerId,
+        title: `Stopped ${randomUUID().slice(0, 8)}.pdf`,
+        file_type: "pdf",
+        size_bytes: 1024,
+        storage_path: storagePath,
+        conversion_status: "pending",
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+    const id = await enqueue({
+      type: "document.convert",
+      workspaceId,
+      payload: { documentId: document.id, workspaceId, storagePath },
+      maxAttempts: 2,
+    });
+    // The last allowed attempt was claimed and its worker stopped.
+    const { error: stopError } = await db()
+      .from("background_jobs" as never)
+      .update({
+        status: "running",
+        attempts: 2,
+        lease_token: randomUUID(),
+        lease_until: new Date(Date.now() - 60_000).toISOString(),
+      } as never)
+      .eq("id", id);
+    if (stopError) throw new Error(stopError.message);
+    await expect
+      .poll(
+        async () => {
+          await tick(5_000);
+          return (await jobRow(id)).status;
+        },
+        { timeout: 60_000 },
+      )
+      .toBe("dead");
+    const job = await jobRow(id);
+    const { data: after } = await db()
+      .from("documents")
+      .select("conversion_status, conversion_fallback_reason")
+      .eq("id", document.id)
+      .single();
+    console.log(
+      `[fact] worker kept stopping: job ${job.status} (${job.last_error_code}); document ${after?.conversion_status} (${after?.conversion_fallback_reason ?? "no reason"})`,
+    );
+    expect(after?.conversion_status, "no longer shown as converting").toBe(
+      "failed",
+    );
+    expect(after?.conversion_fallback_reason).toEqual(expect.any(String));
+  });
+});

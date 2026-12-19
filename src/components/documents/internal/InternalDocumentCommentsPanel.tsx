@@ -6,6 +6,7 @@ import {
   CaretDown,
   ChatCircle,
   CircleNotch,
+  LockKey,
   Tag,
   X,
 } from "@phosphor-icons/react";
@@ -47,6 +48,9 @@ type ThreadRow = {
   resolved_at: string | null;
   created_at: string;
   updated_at: string;
+  /** Sprint 3 (task 14): the mode the thread was created in. */
+  visibility?: string | null;
+  party_key?: string | null;
 };
 
 type MessageRow = {
@@ -56,11 +60,42 @@ type MessageRow = {
   state?: "active" | "deleted";
   author_label: string;
   author_email?: string | null;
+  author_type?: string | null;
   author_color: string;
   created_at: string;
 };
 
-type LinkMeta = { id: string; name: string | null };
+type LinkMeta = {
+  id: string;
+  name: string | null;
+  commentsPrivate?: boolean;
+};
+
+const isPrivateThread = (thread: ThreadRow): boolean =>
+  thread.visibility === "private";
+
+/**
+ * Who can see a private thread besides the team: the verified viewer who
+ * started it, or nobody (a thread the team started stays team-only).
+ */
+const privateThreadParty = (item: {
+  thread: ThreadRow;
+  messages: MessageRow[];
+}): string | null => {
+  if (!item.thread.party_key) return null;
+  const starter = item.messages.find(
+    (message) => message.author_type === "verified_email",
+  );
+  return starter?.author_email?.trim() || starter?.author_label || null;
+};
+
+const privateThreadLabel = (item: {
+  thread: ThreadRow;
+  messages: MessageRow[];
+}): string => {
+  const party = privateThreadParty(item);
+  return party ? `Private · ${party} and team` : "Private · Team only";
+};
 
 type ThreadWithMessages = {
   thread: ThreadRow;
@@ -178,7 +213,7 @@ const InternalDocumentCommentsPanel: React.FC = () => {
     try {
       const { data, error } = await supabase
         .from("links")
-        .select("id,name,comments_enabled")
+        .select("*")
         .eq("document_id", doc.id)
         .eq("workspace_id", workspaceId)
         .eq("comments_enabled", true)
@@ -190,10 +225,18 @@ const InternalDocumentCommentsPanel: React.FC = () => {
         return;
       }
 
-      const rows = (data ?? []) as Array<
-        LinkMeta & { comments_enabled?: boolean | null }
-      >;
-      setLinks(rows.map((row) => ({ id: row.id, name: row.name ?? null })));
+      const rows = (data ?? []) as Array<{
+        id: string;
+        name: string | null;
+        comments_visibility?: string | null;
+      }>;
+      setLinks(
+        rows.map((row) => ({
+          id: row.id,
+          name: row.name ?? null,
+          commentsPrivate: row.comments_visibility === "private",
+        })),
+      );
     } finally {
       setLinksLoading(false);
     }
@@ -208,9 +251,7 @@ const InternalDocumentCommentsPanel: React.FC = () => {
     try {
       const { data: rawThreads, error: threadError } = await supabase
         .from("comment_threads")
-        .select(
-          "id,workspace_id,link_id,document_id,page_number,anchor,state,resolved_at,created_at,updated_at",
-        )
+        .select("*")
         .eq("document_id", doc.id)
         .eq("workspace_id", workspaceId)
         .order("updated_at", { ascending: false });
@@ -239,7 +280,7 @@ const InternalDocumentCommentsPanel: React.FC = () => {
         supabase
           .from("comment_messages")
           .select(
-            "id,thread_id,body,state,author_label,author_email,author_color,created_at",
+            "id,thread_id,body,state,author_label,author_email,author_type,author_color,created_at",
           )
           .in("thread_id", threadIds)
           .order("created_at", { ascending: true }),
@@ -726,10 +767,24 @@ const InternalDocumentCommentsPanel: React.FC = () => {
                           {links.map((link) => (
                             <SelectItem key={link.id} value={link.id}>
                               {link.name ?? "Untitled link"}
+                              {link.commentsPrivate ? " (private)" : ""}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
+                      {links.find((link) => link.id === createLinkId)
+                        ?.commentsPrivate ? (
+                        <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                          <LockKey
+                            className="mt-0.5 size-3.5 shrink-0"
+                            aria-hidden
+                          />
+                          <span>
+                            This link keeps comments private. A thread you start
+                            here is visible to your team only.
+                          </span>
+                        </p>
+                      ) : null}
                     </div>
 
                     <CommentThreadCard
@@ -775,6 +830,11 @@ const InternalDocumentCommentsPanel: React.FC = () => {
                         quote={selectedThread.quote}
                         title={title}
                         subtitle={subtitle}
+                        privateNotice={
+                          isPrivateThread(selectedThread.thread)
+                            ? privateThreadLabel(selectedThread)
+                            : null
+                        }
                         avatarInitial={title.slice(0, 1) || "V"}
                         avatarColor={firstMessage?.author_color ?? null}
                         onClose={() => setSelectedThreadId(null)}
@@ -890,6 +950,16 @@ const InternalDocumentCommentsPanel: React.FC = () => {
                           >
                             {item.linkName}
                           </p>
+                          {isPrivateThread(item.thread) ? (
+                            <Badge
+                              variant="outline"
+                              className="h-5 shrink-0 gap-1 px-1.5 text-[10px] font-medium"
+                              title={privateThreadLabel(item)}
+                            >
+                              <LockKey className="size-3" aria-hidden />
+                              Private
+                            </Badge>
+                          ) : null}
                           {item.thread.state === "resolved" ? (
                             <Badge
                               variant="secondary"
@@ -904,6 +974,11 @@ const InternalDocumentCommentsPanel: React.FC = () => {
                         <p className="line-clamp-2 text-xs font-medium text-pretty break-words">
                           {label}
                         </p>
+                        {isPrivateThread(item.thread) ? (
+                          <p className="truncate text-[10px] text-muted-foreground">
+                            {privateThreadLabel(item)}
+                          </p>
+                        ) : null}
                         <p className="text-[10px] text-muted-foreground">
                           {formatTime(item.thread.updated_at)}
                         </p>

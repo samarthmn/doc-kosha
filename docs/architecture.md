@@ -55,6 +55,148 @@ It provides the validated PDF and Office conversion, merge, watermark, page
 count, and redaction operations. Work outside its documented envelope returns a
 typed failure and never falls back to a lower-fidelity converter.
 
+## Optional add-on
+
+DocKosha builds and runs on its own. Paid features live in a separate,
+optional add-on, and the public app reaches it only through one seam: the
+types in `packages/extension-api` (`@dockosha/extension-api`) and the
+registry in `src/extensions/`.
+
+The app imports two entry points, `@dockosha/premium/server` and
+`@dockosha/premium/client`. Each exports one `manifest`.
+
+- **No add-on.** Both names resolve to an empty stub in
+  `src/extensions/none/` whose `manifest` is `null`. Every extension point is
+  empty: no routes, no screens, nothing in a slot. A public checkout has no
+  unresolved import and shows no button that leads nowhere.
+- **Add-on linked.** Both names resolve to the add-on's built files in
+  `.premium/` at the repository root. The folder is gitignored, holds built
+  JavaScript only, and is never part of the public source: the manifest and
+  export checks reject `.premium/` and any `doc-kosha-premium` path.
+
+`next.config.ts` picks the target once, at start, for webpack (`pnpm build`)
+and Turbopack (`pnpm dev`): `.premium/` when it holds `dockosha-addon.json`,
+`server.js` and `client.js`, otherwise the stub. `tsconfig.json` maps the
+same names to `.premium/` first and the stub second.
+
+The registry checks the manifest before using any of it. When `apiVersion`
+differs from `EXTENSION_API_VERSION`, or anything else is malformed, it logs
+the reason once and the app behaves as if no add-on were linked.
+
+### The seven extension points
+
+| Point        | Where in the app                                                                       | Without an add-on |
+| ------------ | -------------------------------------------------------------------------------------- | ----------------- |
+| Routes       | `src/app/api/x/[...path]/route.ts` serves `/api/x/<path>`                              | 404               |
+| Screens      | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members | not found         |
+| Slots        | `<ExtensionSlot id="audit-log.actions" />` inside existing screens                     | renders nothing   |
+| Server hooks | `runExtensionHook("dataRoom.created" \| "document.uploadFinished" \| "job.dead", …)`   | does nothing      |
+| Job handlers | `getExtensionJobHandler(type)`; the app's own job types come first                     | none              |
+| Emails       | `getExtensionEmail(id)`, or the host's `sendEmail`                                     | none              |
+| Viewer text  | `viewerMessages` in English, French, Spanish and German                                | empty             |
+
+`src/extensions/server.ts` holds the server side and
+`src/extensions/client.tsx` the browser side. A hook that throws or takes
+longer than five seconds is logged and Core carries on; a route that throws
+answers 500; a slot or screen that fails to render is replaced by nothing or by
+an error message. Add-on routes and screens get a host object from the app
+(signed-in user, database clients, paid-feature check, email), so an add-on
+never imports app code. The host's paid-feature check fails closed.
+
+Workspace names that would produce the share-link prefix `x` get another
+prefix, because `/x/` belongs to add-on screens.
+
+### Linking and unlinking
+
+Like `engine:local`, these commands never change `package.json` or
+`pnpm-lock.yaml`:
+
+```bash
+pnpm premium:link                    # build ../doc-kosha-premium and copy its dist/ into .premium/
+pnpm premium:link --path <dir>       # another checkout, or a folder of built files
+pnpm premium:link --no-build         # copy the checkout's existing dist/ without building
+pnpm premium:status                  # "standalone", or the linked id, revision and API version
+pnpm premium:unlink                  # delete .premium/; the app is standalone again
+```
+
+Restart `pnpm dev`, or rebuild, after linking or unlinking. `premium:link`
+refuses a build made for another API version and leaves the current state
+as it was. After `premium:unlink`, `git status` is clean.
+`tests/fixtures/sample-addon/` is a public example add-on that uses all seven
+points; link it with
+`pnpm premium:link --path tests/fixtures/sample-addon/prebuilt`.
+
+### Pairing rule
+
+An app branch pairs with the add-on branch of the same name: app `staging`
+with add-on `staging`, app `main` with add-on `main`. Build an add-on against
+the app branch it will run with, and link it again after any change to
+`packages/extension-api`.
+
+### Add-on database objects
+
+An add-on applies its own migrations after Core's. Its security-definer
+functions start their comment with the marker `dockosha-addon:`. Core's
+privilege test (`supabase/tests/database/security_definer_execute_privileges.test.sql`)
+pins every security-definer function that Core defines and leaves marked
+functions out, so it passes on a Core-only and on a paired database without
+naming add-on objects. The add-on pins the grants of its own marked
+functions in its own tests.
+
+### Paired builds
+
+`pnpm build`, `pnpm build:staging` and `pnpm build:production` first run
+`node scripts/premium.mjs prebuild`, then `next build`. Without any of the
+settings below that step only prints that the build is standalone, so a
+public clone builds as before. The hosted builds use the same commands, so
+running one locally with the same settings reproduces it. If a hosting
+project overrides its build command, the override must still run one of
+these commands.
+
+| Setting                     | Meaning                                                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `DOCKOSHA_PREMIUM_REQUIRED` | `1`: stop the build unless `.premium/` holds a usable add-on at `DOCKOSHA_PREMIUM_REF`. `0` or unset: allowed. |
+| `DOCKOSHA_PREMIUM_REF`      | The add-on branch, tag or commit the build must include.                                                       |
+| `DOCKOSHA_PREMIUM_REPO`     | Where to fetch the add-on from: a Git URL, or a local Git checkout path for local testing. Unset: no fetch.    |
+| `DOCKOSHA_PREMIUM_TOKEN`    | Read-only token for a private repository over HTTPS. Never printed or written to disk.                         |
+
+The step runs two commands, which also work on their own:
+
+```bash
+pnpm premium:fetch    # clone DOCKOSHA_PREMIUM_REPO at DOCKOSHA_PREMIUM_REF, build it, install it into .premium/
+pnpm premium:verify   # with DOCKOSHA_PREMIUM_REQUIRED=1, fail unless .premium/ matches
+```
+
+- **Fetch** runs only when `DOCKOSHA_PREMIUM_REPO` is set. It clones the ref
+  into `tmp/premium-fetch/`, runs `pnpm install --frozen-lockfile` and
+  `pnpm run build` there with `DOCKOSHA_APP_DIR` pointing at this checkout,
+  and installs the built files into `.premium/` the way `premium:link` does.
+  It records the ref and the commit it resolved to, refuses a build whose
+  revision is not that commit, and always deletes the clone. The token goes
+  to Git through the environment, for the repository's host only.
+- **Verify** with `DOCKOSHA_PREMIUM_REQUIRED=1` stops the build, with a
+  readable reason and what to do, when `DOCKOSHA_PREMIUM_REF` is unset, no
+  add-on is linked, the linked one is unusable, it was built for another
+  extension API version, or its revision is not the one `DOCKOSHA_PREMIUM_REF`
+  names. A commit id matches the same commit (or one it starts with); a
+  branch or tag matches only the commit `premium:fetch` resolved it to.
+  `pnpm premium:status` then shows the linked revision.
+
+To reproduce a hosted build locally with a local Git remote as the source:
+
+```bash
+DOCKOSHA_PREMIUM_REQUIRED=1 \
+DOCKOSHA_PREMIUM_REPO=../doc-kosha-premium \
+DOCKOSHA_PREMIUM_REF=staging \
+pnpm build:staging
+pnpm premium:status   # the revision staging resolved to
+pnpm premium:unlink   # back to standalone; package.json and pnpm-lock.yaml are unchanged
+```
+
+`build:staging` and `build:production` also read the four settings from
+`.env.staging` and `.env.production`, whose values win over the shell's.
+`pnpm build` reads them from the shell only, not from `.env.local`.
+
 ## Public-link request path
 
 1. A route loads the public resource and renders the viewer shell.
@@ -69,3 +211,84 @@ typed failure and never falls back to a lower-fidelity converter.
 
 Browser screenshot controls are deterrence only. No browser can prevent an OS
 screen capture or a camera photograph.
+
+## Background jobs
+
+Work that must survive a request, such as retrying a conversion, runs as a
+background job. The table `background_jobs` holds one row per job: its type,
+status, payload, saved progress, who asked (actor), attempts, the time it may
+run next, its lease and the last error code. `(type, idempotency_key)` is
+unique, so asking twice gives the same job. Row-level security is on with no
+policies: only the service role reads or writes it, through the functions in
+`supabase/migrations/20261218100300_background_jobs.sql`.
+
+- **Handlers** (`src/server/jobs/`). Each job type has a typed handler that
+  runs one step inside a time budget and returns `continue` (progress saved,
+  more to do), `done`, `retry` (may work later) or `fail` (will not). Core
+  handlers are registered in `coreHandlers.ts`; add-on handlers plug in
+  through `resolveHandler` in `runner.ts`.
+- **Claims and leases.** A worker claims a due job with
+  `for update skip locked`. The claim adds one attempt and sets a new lease
+  token and lease end. Saving progress, finishing, retrying and failing all
+  check that token, so a worker whose lease was taken over cannot write. A job
+  whose worker stopped is claimed again once its lease ends.
+- **Retries.** A failed attempt waits 30 seconds, doubling each time up to 30
+  minutes, until `max_attempts` (5 by default). Then the job is `dead`. A
+  persistent failure is dead at once. A saved step resets the attempt count.
+- **The tick.** The existing cron job calls the `lifecycle-email-worker`
+  function every minute. The function calls
+  `POST /api/internal/jobs/process` with the processor secret
+  (`LIFECYCLE_PROCESSOR_SECRET`), next to the lifecycle email call. The route
+  answers at once and works for up to 20 seconds of claims after the
+  response. In local development the dev server ticks every 10 seconds itself
+  (not under Playwright, where tests call the route with `"wait": true`).
+- **Switch.** `BACKGROUND_JOBS=off` stops all of it: no retries are queued and
+  the tick does nothing. Jobs already queued wait until it is on again.
+- **Errors.** A job row stores only a short error code. The raw error goes to
+  the server log. `src/server/jobs/safeReasons.ts` maps each code to one fixed
+  sentence; that sentence is all a reader ever sees.
+
+### Conversion retries
+
+A conversion that fails for a transient reason (`queue_busy`,
+`deadline_exceeded`, `worker_boot_failed`, `engine_unavailable`, `trap`)
+queues a `document.convert` job pinned to the document's `storage_path`, and
+the document stays `pending`, which the screens show as converting. Each retry
+runs through the normal, claim-guarded conversion. If the document has a newer
+version, was deleted or is already converted, the job finishes without
+writing. When the retries run out, the job writes the final code to
+`documents.conversion_fallback_reason` and marks the document failed.
+Workspace members then see the reason, with "Automatic retries have ended", in
+the documents list and the in-app viewer. Link viewers see the usual
+failed-preview message. A persistent failure (a damaged file, for example) is
+final at once, as before.
+
+### Reading the dead list
+
+A dead job stays in the table until someone removes it; nothing retries it by
+itself. Whoever runs the deployment reads the list with the processor secret:
+
+```bash
+curl -H "Authorization: Bearer $LIFECYCLE_PROCESSOR_SECRET" \
+  "$APP_URL/api/internal/jobs/dead?limit=50&type=document.convert"
+```
+
+Each entry has the job id, type, workspace id, attempts, error code, safe
+reason, created, last-run and dead times, and the saved progress. It never
+includes the payload, an email address or a raw error. `limit` is 1 to 500
+(default 100); `type` is optional. For the cause behind a code, search the
+server log for the job id. There is no screen for the list yet.
+
+### Time controls on staging
+
+`POST /api/internal/jobs/control` exists only on staging
+(`NEXT_PUBLIC_APP_ENV=staging`) and only for a signed-in user whose email or
+user id is listed in `STAGING_JOB_OPERATORS`. Everywhere else it answers 404,
+and a user not on the list gets 403. Actions:
+
+- `{"action": "run-now", "jobId": "<id>"}` makes a waiting job due now and
+  runs it (without `jobId`, it runs whatever is due).
+- `{"action": "set-date", "date": "<future ISO time>"}` moves job time
+  forward, so back-off and expiry can be tested without waiting;
+  `{"action": "set-date", "date": null}` returns to real time. `GET` on the
+  same route shows the current job time.

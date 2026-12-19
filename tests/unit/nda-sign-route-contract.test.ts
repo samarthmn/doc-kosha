@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const routeSource = readFileSync(
-  new URL("../../src/app/api/public/links/nda/sign/route.ts", import.meta.url),
+  new URL(
+    "../../src/app/api/public/links/nda/sign/handler.ts",
+    import.meta.url,
+  ),
   "utf8",
 );
 

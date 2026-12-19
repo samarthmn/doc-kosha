@@ -33,6 +33,10 @@ import {
   type DocumentResolveResult,
 } from "@/hooks/usePublicResolve";
 import { generateNdaTemplate } from "@/modules/nda/template";
+import {
+  readNdaSignedRecord,
+  showNdaSignedRecord,
+} from "@/modules/nda/signedRecord";
 import PublicNdaGate, {
   createInitialOtpState,
   type NdaStep,
@@ -116,8 +120,11 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
   const [ndaSubmitting, setNdaSubmitting] = useState<boolean>(false);
   const [ndaPdfChecking, setNdaPdfChecking] = useState<boolean>(false);
   const [ndaSignError, setNdaSignError] = useState<string | null>(null);
-  const [ndaPreviewReferenceDate, setNdaPreviewReferenceDate] =
-    useState<Date | null>(null);
+  /**
+   * The covered document or room name, only as the NDA answer carried it
+   * (`covered_name`). Never taken from the document, the link or the page.
+   */
+  const [ndaCoveredName, setNdaCoveredName] = useState<string | null>(null);
   const [ndaSignatureResetKey, setNdaSignatureResetKey] = useState<number>(0);
   const [linkMeta, setLinkMeta] = useState<{
     can_download: boolean;
@@ -197,9 +204,6 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
   const localizedResourceCopy =
     messages.viewer.resources[describeFileType(doc?.file_type).category];
   const resourceActionVerb = localizedResourceCopy.actionVerb;
-  const resourceQuotedName = docTitle
-    ? `"${docTitle}"`
-    : localizedResourceCopy.plainName;
   const resourcePlainName = docTitle ?? localizedResourceCopy.plainName;
 
   const defaultBackToRoomHref = useMemo(() => {
@@ -285,31 +289,27 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
     return ndaDrawnSignature ?? ndaTypedSignature;
   }, [ndaDrawnSignature, ndaTypedSignature, ndaSignatureSource]);
 
-  useEffect(() => {
-    if (ndaStep === "sign" && !ndaPreviewReferenceDate) {
-      setNdaPreviewReferenceDate(new Date());
-    }
-    if (ndaStep !== "sign" && ndaPreviewReferenceDate) {
-      setNdaPreviewReferenceDate(null);
-    }
-  }, [ndaStep, ndaPreviewReferenceDate]);
-
   const ndaTemplateHtml =
     linkMeta?.nda_template_snapshot_html ?? ndaTemplateSnapshotHtml;
   const ndaTemplateBody = ndaTemplateHtml?.trim() ?? "";
+
+  // A document opened inside a room link signs the room's NDA, so the
+  // signed PDF names the room there.
+  const ndaCoveredPlaceholder = dataRoomId
+    ? messages.nda.coveredDataRoomPlaceholder
+    : messages.nda.coveredDocumentPlaceholder;
+  const ndaCoveredLabel = ndaCoveredName ?? ndaCoveredPlaceholder;
 
   const ndaPreviewHtml = useMemo(() => {
     if (ndaStep !== "sign" || !ndaTemplateBody) {
       return null;
     }
-    const referenceDate = ndaPreviewReferenceDate ?? new Date();
     const { previewHtml } = generateNdaTemplate({
       workspaceName: workspaceName || "The Workspace",
-      documentTitle: doc?.title ?? "Document",
+      documentTitle: ndaCoveredLabel,
       receivingPartyName: ndaFullName.trim() || null,
       receivingPartyEmail: ndaOtp.email.trim() || null,
-      effectiveDate: referenceDate,
-      signedDateTime: referenceDate,
+      signingTimeNotice: messages.nda.signingTimeNotice,
       signatureDataUrl: resolvedNdaSignature,
       showSignaturePlaceholder: !resolvedNdaSignature,
       bodyHtmlOverride: ndaTemplateBody,
@@ -318,9 +318,9 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
     return previewHtml;
   }, [
     ndaStep,
-    ndaPreviewReferenceDate,
     workspaceName,
-    doc?.title,
+    messages.nda.signingTimeNotice,
+    ndaCoveredLabel,
     ndaFullName,
     ndaOtp.email,
     resolvedNdaSignature,
@@ -622,6 +622,24 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
     [dataRoomId, documentId, linkId, messages.common, publicLanguage],
   );
 
+  /**
+   * Asks `resolve` again once the email is verified inside the NDA step: the
+   * NDA answer then names the covered document or room (`covered_name`) if
+   * the server allows it. Only the name is read; the screen state stays.
+   */
+  const refreshNdaCoveredName = useCallback(async () => {
+    try {
+      await rpcResolve({ documentId, dataRoomId, linkId });
+    } catch (e) {
+      const code = e instanceof Error ? e.message : null;
+      if (code === "NDA_SIGN_REQUIRED" || code === "NDA_PDF_PENDING") {
+        setNdaCoveredName(
+          (e as { coveredName?: string | null }).coveredName ?? null,
+        );
+      }
+    }
+  }, [dataRoomId, documentId, linkId, rpcResolve]);
+
   const fetchNdaStatus = useCallback(async () => {
     const res = await fetch("/api/public/links/nda/status", {
       method: "POST",
@@ -732,6 +750,7 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
           verifiedEmail?: string | null;
           ndaTemplateSnapshotHtml?: string | null;
           publicLanguage?: string;
+          coveredName?: string | null;
         };
         if (typeof resolveError.publicLanguage === "string") {
           onLanguageResolved(
@@ -763,6 +782,7 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
               resolveError.ndaTemplateSnapshotHtml ?? null,
             );
           }
+          setNdaCoveredName(resolveError.coveredName ?? null);
         }
         setError(message);
         setLoading(false);
@@ -1171,18 +1191,22 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
       setNdaSignError(null);
     };
 
+    // Before signing, the name comes only from the NDA answer.
+    const ndaResourceQuotedName = ndaCoveredName
+      ? `"${ndaCoveredName}"`
+      : ndaCoveredPlaceholder;
     const introDescription = workspaceName
       ? messages.nda.introDescription(
           workspaceName,
           resourceActionVerb,
-          resourceQuotedName,
-          resourcePlainName,
+          ndaResourceQuotedName,
+          ndaCoveredLabel,
         )
       : messages.nda.introDescription(
           null,
           resourceActionVerb,
-          resourceQuotedName,
-          resourcePlainName,
+          ndaResourceQuotedName,
+          ndaCoveredLabel,
         );
 
     const handleSendNdaCode = async () => {
@@ -1222,6 +1246,7 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
           setError("NDA_PDF_PENDING");
           return;
         }
+        await refreshNdaCoveredName();
         setNdaEmailVerified(true);
         clearNdaSignatureState();
         setNdaStep("sign");
@@ -1295,13 +1320,16 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
           credentials: "include",
           body: JSON.stringify({
             linkId,
-            ...(dataRoomId ? { dataRoomId } : { documentId }),
+            // A room link checks its password before the NDA step.
+            ...(dataRoomId
+              ? { dataRoomId, password: gatePassword.trim() || undefined }
+              : { documentId }),
             fullName: ndaFullName.trim(),
             signature: signaturePayload,
           }),
         });
+        const data = await res.json().catch(() => null);
         if (!res.ok) {
-          const data = await res.json().catch(() => null);
           throw new Error(
             pickPublicErrorMessage(
               publicLanguage,
@@ -1310,9 +1338,17 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
             ),
           );
         }
+        const signedRecord = readNdaSignedRecord(data);
         clearNdaSignatureState();
         setError(null);
         await resolve();
+        if (signedRecord) {
+          showNdaSignedRecord(
+            signedRecord,
+            publicLanguage,
+            messages.nda.recordedTimeLabel,
+          );
+        }
       } catch (signErr) {
         const message =
           signErr instanceof Error
@@ -1417,8 +1453,8 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
         }}
         copy={{
           workspaceName,
-          resourcePlainName,
-          resourceQuotedName,
+          resourcePlainName: ndaCoveredLabel,
+          resourceQuotedName: ndaResourceQuotedName,
           resourceActionVerb,
         }}
       />

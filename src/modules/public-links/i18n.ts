@@ -128,6 +128,33 @@ type ResourceCopy = {
 
 type TitledCopy = { title: string; description: string };
 
+/**
+ * The fixed reasons a viewer may see when a background job fails. The server
+ * maps each stored error code to one of these; raw errors are never shown.
+ */
+export const PUBLIC_JOB_FAILURE_REASONS = [
+  "generic",
+  "sourceMissing",
+  "watermarkFailed",
+  "accessRevoked",
+  "limitExceeded",
+  "timedOut",
+] as const;
+export type PublicJobFailureReason =
+  (typeof PUBLIC_JOB_FAILURE_REASONS)[number];
+
+/** A whole number in the link's language, e.g. "20,000" or "20 000". */
+const formatCount = (languageTag: string, value: number): string =>
+  new Intl.NumberFormat(languageTag, { maximumFractionDigits: 0 }).format(
+    value,
+  );
+
+/** Bytes as a number of GiB in the link's language, e.g. "10" or "1,5". */
+const formatGibibytes = (languageTag: string, bytes: number): string =>
+  new Intl.NumberFormat(languageTag, { maximumFractionDigits: 1 }).format(
+    bytes / 1024 ** 3,
+  );
+
 export type PublicMessages = {
   metadata: {
     documentViewerTitle: string;
@@ -252,6 +279,8 @@ export type PublicMessages = {
     resourcePlainName: string;
     resourceActionVerb: string;
     breadcrumbs: string;
+    /** The room was disabled after the viewer opened it. */
+    roomUnavailable: TitledCopy;
   };
   comments: {
     addComment: string;
@@ -274,6 +303,23 @@ export type PublicMessages = {
     openCommentThread: string;
     you: string;
     viewer: string;
+    /** Links whose comments are private to each viewer and the team. */
+    privateThreads: {
+      /** Badge on a private thread. */
+      badge: string;
+      /** Shown above the comments on a private-comments link. */
+      explanation: string;
+      emptyState: string;
+      /** An unverified viewer sees no private thread. */
+      verifyToView: string;
+    };
+    /** Comment requests refused by an identity gate. */
+    gateErrors: {
+      emailVerificationRequired: string;
+      ndaSignatureRequired: string;
+      /** 403 `NDA_PDF_PENDING`: signed, but the PDF is not ready yet. */
+      ndaPdfPending: string;
+    };
   };
   nda: {
     processingTitle: string;
@@ -313,6 +359,16 @@ export type PublicMessages = {
     enterFullName: string;
     provideSignature: string;
     failedToSign: string;
+    /** Before signing: no provisional timestamp, only this sentence. */
+    signingTimeNotice: string;
+    /**
+     * Stand in for the covered document or room name until the server sends
+     * it; they fit the resource slot of `agreementBetween`.
+     */
+    coveredDocumentPlaceholder: string;
+    coveredDataRoomPlaceholder: string;
+    /** Label beside the signing time recorded in the signed PDF. */
+    recordedTimeLabel: string;
     introDescription: (
       workspaceName: string | null,
       resourceActionVerb: string,
@@ -469,6 +525,42 @@ export type PublicMessages = {
     roomListFailed: string;
     /** V4 button. */
     tryAgain: string;
+  };
+  /** A large room prepared as one ZIP in the background. */
+  roomZip: {
+    requestTitle: string;
+    requestDescription: string;
+    requestButton: string;
+    requesting: string;
+    preparingTitle: string;
+    preparingDescription: string;
+    progress: (done: number, total: number) => string;
+    /** Accessible name of the progress bar. */
+    progressLabel: string;
+    readyTitle: string;
+    readyDescription: string;
+    download: string;
+    failedTitle: string;
+    retry: string;
+    prepareAgain: string;
+    requestFailed: string;
+    statusCheckFailed: string;
+    /** Title for either ceiling being exceeded. */
+    tooLargeTitle: string;
+    /** More than `BACKGROUND_ZIP_MAX_FILES` files. */
+    tooManyFiles: (maxFiles: number) => string;
+    /** More than `BACKGROUND_ZIP_MAX_BYTES` bytes. */
+    tooManyBytes: (maxBytes: number) => string;
+    /** A large room while background jobs are switched off. */
+    backgroundUnavailable: string;
+    /** The link's required watermark includes the viewer's IP address. */
+    ipWatermarkRefused: TitledCopy;
+    accessLost: string;
+    downloadsDisabled: string;
+    expired: string;
+    /** A ready ZIP no longer matches the viewer's access or watermark. */
+    outOfDate: string;
+    failureReasons: Record<PublicJobFailureReason, string>;
   };
   /** The analytics consent banner, which follows `<html lang>`. */
   cookieBanner: {
@@ -1092,6 +1184,11 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       resourcePlainName: "this data room",
       resourceActionVerb: "view",
       breadcrumbs: "Folder breadcrumbs",
+      roomUnavailable: {
+        title: "Data room unavailable",
+        description:
+          "This data room is no longer available. Please contact the person who shared it with you.",
+      },
     },
     comments: {
       addComment: "Add comment",
@@ -1114,6 +1211,22 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       openCommentThread: "Open comment thread",
       you: "You",
       viewer: "Viewer",
+      privateThreads: {
+        badge: "Only you and the team can see this thread",
+        explanation:
+          "Your comments here are private. Only you and the document’s team can see this conversation.",
+        emptyState:
+          "No comments yet. Start a private conversation with the document’s team.",
+        verifyToView:
+          "Verify your email to see or start your private conversation.",
+      },
+      gateErrors: {
+        emailVerificationRequired:
+          "Verify your email to use comments on this document.",
+        ndaSignatureRequired: "Sign the NDA to use comments on this document.",
+        ndaPdfPending:
+          "Your signed NDA is still being prepared. Comments will be available shortly.",
+      },
     },
     nda: {
       processingTitle: "Processing your NDA",
@@ -1154,6 +1267,11 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       enterFullName: "Please enter your full name.",
       provideSignature: "Please provide your signature (draw or type).",
       failedToSign: "Failed to sign NDA",
+      signingTimeNotice:
+        "The date and time will be recorded in UTC when you sign.",
+      coveredDocumentPlaceholder: "the shared document",
+      coveredDataRoomPlaceholder: "the shared data room",
+      recordedTimeLabel: "Recorded (UTC)",
       introDescription: (
         workspaceName,
         resourceActionVerb,
@@ -1343,6 +1461,57 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
         "This file can't be shown because its watermark couldn't be added. Please contact the person who shared it.",
       roomListFailed: "This room's files couldn't load.",
       tryAgain: "Try again",
+    },
+    roomZip: {
+      requestTitle: "Large download",
+      requestDescription:
+        "This is too large to download straight away. We can prepare it as one ZIP file in the background.",
+      requestButton: "Prepare ZIP",
+      requesting: "Starting…",
+      preparingTitle: "Preparing your ZIP",
+      preparingDescription: "You can keep browsing while we prepare it.",
+      progress: (done, total) =>
+        `${formatCount("en-US", done)} of ${formatCount("en-US", total)} files`,
+      progressLabel: "ZIP preparation progress",
+      readyTitle: "Your ZIP is ready",
+      readyDescription: "The download stays available for 24 hours.",
+      download: "Download ZIP",
+      failedTitle: "The ZIP couldn’t be prepared",
+      retry: "Try again",
+      prepareAgain: "Prepare a new ZIP",
+      requestFailed: "We couldn’t start preparing the ZIP. Please try again.",
+      statusCheckFailed:
+        "We couldn’t check on your ZIP right now. We’ll keep trying.",
+      tooLargeTitle: "This room is too large for one download",
+      tooManyFiles: (maxFiles) =>
+        `It has more than ${formatCount("en-US", maxFiles)} files, the most one ZIP can hold. Download it one folder at a time instead.`,
+      tooManyBytes: (maxBytes) =>
+        `It is larger than ${formatGibibytes("en-US", maxBytes)} GiB, the most one ZIP can hold. Download it one folder at a time instead.`,
+      backgroundUnavailable:
+        "This room is too large to download in one go right now. Download it one folder at a time instead.",
+      ipWatermarkRefused: {
+        title: "This room can’t be prepared as one ZIP",
+        description:
+          "This link’s watermark needs your IP address, which DocKosha never stores, so a large room can’t be prepared in the background. Smaller selections, such as a single folder, still download directly.",
+      },
+      accessLost:
+        "You no longer have access to this room, so the ZIP can’t be prepared or downloaded.",
+      downloadsDisabled: "Downloads are turned off for this link.",
+      expired: "This ZIP has expired. Prepare a new one to download the room.",
+      outOfDate:
+        "This room or your access to it has changed since this ZIP was prepared. Prepare a new one to download the room.",
+      failureReasons: {
+        generic:
+          "Something went wrong while preparing the ZIP. Please try again.",
+        sourceMissing:
+          "A file in this room is no longer available, so the ZIP couldn’t be completed.",
+        watermarkFailed:
+          "A required watermark couldn’t be added to one of the files, so no ZIP was created.",
+        accessRevoked:
+          "Your access to this room changed, so the ZIP was stopped.",
+        limitExceeded: "This room is now larger than one ZIP can hold.",
+        timedOut: "Preparing the ZIP took too long. Please try again.",
+      },
     },
     cookieBanner: {
       title: "Privacy Preferences",
@@ -1548,6 +1717,11 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       resourcePlainName: "cette data room",
       resourceActionVerb: "voir",
       breadcrumbs: "Fil d’Ariane des dossiers",
+      roomUnavailable: {
+        title: "Data room indisponible",
+        description:
+          "Cette data room n’est plus disponible. Veuillez contacter la personne qui vous l’a partagée.",
+      },
     },
     comments: {
       addComment: "Ajouter un commentaire",
@@ -1570,6 +1744,23 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       openCommentThread: "Ouvrir le fil de commentaires",
       you: "Vous",
       viewer: "Lecteur",
+      privateThreads: {
+        badge: "Seuls vous et l’équipe pouvez voir ce fil",
+        explanation:
+          "Vos commentaires ici sont privés. Seuls vous et l’équipe du document pouvez voir cette conversation.",
+        emptyState:
+          "Aucun commentaire pour l’instant. Démarrez une conversation privée avec l’équipe du document.",
+        verifyToView:
+          "Vérifiez votre adresse e-mail pour voir ou démarrer votre conversation privée.",
+      },
+      gateErrors: {
+        emailVerificationRequired:
+          "Vérifiez votre adresse e-mail pour utiliser les commentaires de ce document.",
+        ndaSignatureRequired:
+          "Signez l’accord de confidentialité pour utiliser les commentaires de ce document.",
+        ndaPdfPending:
+          "Votre accord de confidentialité signé est en cours de préparation. Les commentaires seront bientôt disponibles.",
+      },
     },
     nda: {
       processingTitle: "Traitement de votre accord de confidentialité",
@@ -1611,6 +1802,11 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       provideSignature:
         "Veuillez fournir votre signature (dessinée ou saisie).",
       failedToSign: "Échec de la signature de l’accord de confidentialité",
+      signingTimeNotice:
+        "La date et l'heure seront enregistrées en UTC au moment de votre signature.",
+      coveredDocumentPlaceholder: "ce document partagé",
+      coveredDataRoomPlaceholder: "cette data room partagée",
+      recordedTimeLabel: "Enregistré (UTC)",
       introDescription: (
         workspaceName,
         resourceActionVerb,
@@ -1809,6 +2005,63 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       roomListFailed:
         "Les fichiers de cette data room n’ont pas pu être chargés.",
       tryAgain: "Réessayer",
+    },
+    roomZip: {
+      requestTitle: "Téléchargement volumineux",
+      requestDescription:
+        "Ce contenu est trop volumineux pour être téléchargé immédiatement. Nous pouvons le préparer en arrière-plan dans un seul fichier ZIP.",
+      requestButton: "Préparer le ZIP",
+      requesting: "Démarrage…",
+      preparingTitle: "Préparation de votre ZIP",
+      preparingDescription:
+        "Vous pouvez continuer à naviguer pendant la préparation.",
+      progress: (done, total) =>
+        `${formatCount("fr-FR", done)} fichiers sur ${formatCount("fr-FR", total)}`,
+      progressLabel: "Progression de la préparation du ZIP",
+      readyTitle: "Votre ZIP est prêt",
+      readyDescription: "Le téléchargement reste disponible pendant 24 heures.",
+      download: "Télécharger le ZIP",
+      failedTitle: "Le ZIP n’a pas pu être préparé",
+      retry: "Réessayer",
+      prepareAgain: "Préparer un nouveau ZIP",
+      requestFailed:
+        "Impossible de lancer la préparation du ZIP. Veuillez réessayer.",
+      statusCheckFailed:
+        "Impossible de vérifier l’état de votre ZIP pour le moment. Nous continuons d’essayer.",
+      tooLargeTitle:
+        "Cette data room est trop volumineuse pour un seul téléchargement",
+      tooManyFiles: (maxFiles) =>
+        `Elle contient plus de ${formatCount("fr-FR", maxFiles)} fichiers, le maximum pour un seul ZIP. Téléchargez-la plutôt dossier par dossier.`,
+      tooManyBytes: (maxBytes) =>
+        `Elle dépasse ${formatGibibytes("fr-FR", maxBytes)} Gio, le maximum pour un seul ZIP. Téléchargez-la plutôt dossier par dossier.`,
+      backgroundUnavailable:
+        "Cette data room est trop volumineuse pour être téléchargée en une fois pour le moment. Téléchargez-la plutôt dossier par dossier.",
+      ipWatermarkRefused: {
+        title: "Cette data room ne peut pas être préparée en un seul ZIP",
+        description:
+          "Le filigrane de ce lien nécessite votre adresse IP, que DocKosha n’enregistre jamais. Une data room volumineuse ne peut donc pas être préparée en arrière-plan. Les sélections plus petites, comme un seul dossier, se téléchargent toujours directement.",
+      },
+      accessLost:
+        "Vous n’avez plus accès à cette data room : le ZIP ne peut être ni préparé ni téléchargé.",
+      downloadsDisabled: "Les téléchargements sont désactivés pour ce lien.",
+      expired:
+        "Ce ZIP a expiré. Préparez-en un nouveau pour télécharger la data room.",
+      outOfDate:
+        "Cette data room ou votre accès a changé depuis la préparation de ce ZIP. Préparez-en un nouveau pour télécharger la data room.",
+      failureReasons: {
+        generic:
+          "Un problème est survenu pendant la préparation du ZIP. Veuillez réessayer.",
+        sourceMissing:
+          "Un fichier de cette data room n’est plus disponible : le ZIP n’a pas pu être terminé.",
+        watermarkFailed:
+          "Un filigrane obligatoire n’a pas pu être ajouté à l’un des fichiers : aucun ZIP n’a été créé.",
+        accessRevoked:
+          "Votre accès à cette data room a changé : la préparation du ZIP a été arrêtée.",
+        limitExceeded:
+          "Cette data room dépasse désormais la taille maximale d’un seul ZIP.",
+        timedOut:
+          "La préparation du ZIP a pris trop de temps. Veuillez réessayer.",
+      },
     },
     cookieBanner: {
       title: "Préférences de confidentialité",
@@ -2014,6 +2267,11 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       resourcePlainName: "este data room",
       resourceActionVerb: "ver",
       breadcrumbs: "Ruta de carpetas",
+      roomUnavailable: {
+        title: "Data room no disponible",
+        description:
+          "Este data room ya no está disponible. Ponte en contacto con la persona que lo compartió contigo.",
+      },
     },
     comments: {
       addComment: "Agregar comentario",
@@ -2036,6 +2294,23 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       openCommentThread: "Abrir hilo de comentarios",
       you: "Tú",
       viewer: "Lector",
+      privateThreads: {
+        badge: "Visible solo para ti y el equipo",
+        explanation:
+          "Tus comentarios aquí son privados. Esta conversación solo es visible para ti y el equipo del documento.",
+        emptyState:
+          "Aún no hay comentarios. Inicia una conversación privada con el equipo del documento.",
+        verifyToView:
+          "Verifica tu correo para ver o iniciar tu conversación privada.",
+      },
+      gateErrors: {
+        emailVerificationRequired:
+          "Verifica tu correo para usar los comentarios de este documento.",
+        ndaSignatureRequired:
+          "Firma el NDA para usar los comentarios de este documento.",
+        ndaPdfPending:
+          "Tu NDA firmado todavía se está preparando. Los comentarios estarán disponibles en breve.",
+      },
     },
     nda: {
       processingTitle: "Procesando tu NDA",
@@ -2076,6 +2351,11 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       enterFullName: "Introduce tu nombre completo.",
       provideSignature: "Proporciona tu firma (dibujada o escrita).",
       failedToSign: "No se pudo firmar el NDA",
+      signingTimeNotice:
+        "La fecha y la hora se registrarán en UTC cuando firme.",
+      coveredDocumentPlaceholder: "el documento compartido",
+      coveredDataRoomPlaceholder: "el data room compartido",
+      recordedTimeLabel: "Registrado (UTC)",
       introDescription: (
         workspaceName,
         resourceActionVerb,
@@ -2273,6 +2553,60 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
         "Este archivo no se puede mostrar porque no se pudo añadir su marca de agua. Ponte en contacto con la persona que lo compartió.",
       roomListFailed: "No se pudieron cargar los archivos de este data room.",
       tryAgain: "Intentar de nuevo",
+    },
+    roomZip: {
+      requestTitle: "Descarga grande",
+      requestDescription:
+        "Es demasiado grande para descargarlo al instante. Podemos prepararlo en segundo plano como un solo archivo ZIP.",
+      requestButton: "Preparar ZIP",
+      requesting: "Iniciando…",
+      preparingTitle: "Preparando tu ZIP",
+      preparingDescription: "Puedes seguir navegando mientras lo preparamos.",
+      progress: (done, total) =>
+        `${formatCount("es-ES", done)} de ${formatCount("es-ES", total)} archivos`,
+      progressLabel: "Progreso de la preparación del ZIP",
+      readyTitle: "Tu ZIP está listo",
+      readyDescription: "La descarga estará disponible durante 24 horas.",
+      download: "Descargar ZIP",
+      failedTitle: "No se pudo preparar el ZIP",
+      retry: "Intentar de nuevo",
+      prepareAgain: "Preparar un nuevo ZIP",
+      requestFailed:
+        "No se pudo empezar a preparar el ZIP. Inténtalo de nuevo.",
+      statusCheckFailed:
+        "Ahora mismo no podemos comprobar el estado de tu ZIP. Seguiremos intentándolo.",
+      tooLargeTitle:
+        "Este data room es demasiado grande para una sola descarga",
+      tooManyFiles: (maxFiles) =>
+        `Tiene más de ${formatCount("es-ES", maxFiles)} archivos, el máximo que admite un ZIP. Descárgalo carpeta por carpeta.`,
+      tooManyBytes: (maxBytes) =>
+        `Ocupa más de ${formatGibibytes("es-ES", maxBytes)} GiB, el máximo que admite un ZIP. Descárgalo carpeta por carpeta.`,
+      backgroundUnavailable:
+        "Ahora mismo este data room es demasiado grande para descargarlo de una vez. Descárgalo carpeta por carpeta.",
+      ipWatermarkRefused: {
+        title: "Este data room no se puede preparar como un solo ZIP",
+        description:
+          "La marca de agua de este enlace necesita tu dirección IP, que DocKosha nunca guarda, así que un data room grande no se puede preparar en segundo plano. Las selecciones más pequeñas, como una sola carpeta, se siguen descargando directamente.",
+      },
+      accessLost:
+        "Ya no tienes acceso a este data room, así que el ZIP no se puede preparar ni descargar.",
+      downloadsDisabled: "Las descargas están desactivadas para este enlace.",
+      expired:
+        "Este ZIP ha caducado. Prepara uno nuevo para descargar el data room.",
+      outOfDate:
+        "Este data room o tu acceso han cambiado desde que se preparó este ZIP. Prepara uno nuevo para descargar el data room.",
+      failureReasons: {
+        generic: "Algo salió mal al preparar el ZIP. Inténtalo de nuevo.",
+        sourceMissing:
+          "Un archivo de este data room ya no está disponible, así que no se pudo completar el ZIP.",
+        watermarkFailed:
+          "No se pudo añadir una marca de agua obligatoria a uno de los archivos, así que no se creó ningún ZIP.",
+        accessRevoked:
+          "Tu acceso a este data room ha cambiado, así que se detuvo el ZIP.",
+        limitExceeded:
+          "Este data room ahora es más grande de lo que admite un solo ZIP.",
+        timedOut: "La preparación del ZIP tardó demasiado. Inténtalo de nuevo.",
+      },
     },
     cookieBanner: {
       title: "Preferencias de privacidad",
@@ -2481,6 +2815,11 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       resourcePlainName: "diesen Datenraum",
       resourceActionVerb: "ansehen",
       breadcrumbs: "Ordnerpfad",
+      roomUnavailable: {
+        title: "Datenraum nicht verfügbar",
+        description:
+          "Dieser Datenraum ist nicht mehr verfügbar. Bitte kontaktiere die Person, die ihn mit dir geteilt hat.",
+      },
     },
     comments: {
       addComment: "Kommentar hinzufügen",
@@ -2503,6 +2842,23 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       openCommentThread: "Kommentar-Thread öffnen",
       you: "Du",
       viewer: "Betrachter",
+      privateThreads: {
+        badge: "Nur du und das Team sehen diesen Thread",
+        explanation:
+          "Deine Kommentare hier sind privat. Nur du und das Team des Dokuments sehen diese Unterhaltung.",
+        emptyState:
+          "Noch keine Kommentare. Beginne eine private Unterhaltung mit dem Team des Dokuments.",
+        verifyToView:
+          "Verifiziere deine E-Mail, um deine private Unterhaltung zu sehen oder zu beginnen.",
+      },
+      gateErrors: {
+        emailVerificationRequired:
+          "Verifiziere deine E-Mail, um die Kommentare zu diesem Dokument zu nutzen.",
+        ndaSignatureRequired:
+          "Unterschreibe das NDA, um die Kommentare zu diesem Dokument zu nutzen.",
+        ndaPdfPending:
+          "Dein unterschriebenes NDA wird noch vorbereitet. Die Kommentare sind gleich verfügbar.",
+      },
     },
     nda: {
       processingTitle: "Dein NDA wird verarbeitet",
@@ -2544,6 +2900,11 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       provideSignature:
         "Bitte gib deine Unterschrift an (zeichnen oder tippen).",
       failedToSign: "NDA konnte nicht unterschrieben werden",
+      signingTimeNotice:
+        "Datum und Uhrzeit werden bei Ihrer Unterschrift in UTC erfasst.",
+      coveredDocumentPlaceholder: "das geteilte Dokument",
+      coveredDataRoomPlaceholder: "den geteilten Datenraum",
+      recordedTimeLabel: "Erfasst (UTC)",
       introDescription: (
         workspaceName,
         resourceActionVerb,
@@ -2743,6 +3104,62 @@ const dictionaries: Record<PublicLanguage, PublicMessages> = {
       roomListFailed:
         "Die Dateien dieses Datenraums konnten nicht geladen werden.",
       tryAgain: "Erneut versuchen",
+    },
+    roomZip: {
+      requestTitle: "Großer Download",
+      requestDescription:
+        "Das ist zu groß für einen sofortigen Download. Wir können es im Hintergrund als eine ZIP-Datei vorbereiten.",
+      requestButton: "ZIP vorbereiten",
+      requesting: "Wird gestartet…",
+      preparingTitle: "Deine ZIP-Datei wird vorbereitet",
+      preparingDescription: "Du kannst währenddessen weiter stöbern.",
+      progress: (done, total) =>
+        `${formatCount("de-DE", done)} von ${formatCount("de-DE", total)} Dateien`,
+      progressLabel: "Fortschritt der ZIP-Vorbereitung",
+      readyTitle: "Deine ZIP-Datei ist bereit",
+      readyDescription: "Der Download bleibt 24 Stunden lang verfügbar.",
+      download: "ZIP herunterladen",
+      failedTitle: "Die ZIP-Datei konnte nicht vorbereitet werden",
+      retry: "Erneut versuchen",
+      prepareAgain: "Neue ZIP-Datei vorbereiten",
+      requestFailed:
+        "Die Vorbereitung der ZIP-Datei konnte nicht gestartet werden. Bitte versuche es erneut.",
+      statusCheckFailed:
+        "Der Status deiner ZIP-Datei kann gerade nicht abgefragt werden. Wir versuchen es weiter.",
+      tooLargeTitle: "Dieser Datenraum ist zu groß für einen einzigen Download",
+      tooManyFiles: (maxFiles) =>
+        `Er enthält mehr als ${formatCount("de-DE", maxFiles)} Dateien, das Maximum für eine ZIP-Datei. Lade ihn stattdessen ordnerweise herunter.`,
+      tooManyBytes: (maxBytes) =>
+        `Er ist größer als ${formatGibibytes("de-DE", maxBytes)} GiB, das Maximum für eine ZIP-Datei. Lade ihn stattdessen ordnerweise herunter.`,
+      backgroundUnavailable:
+        "Dieser Datenraum ist gerade zu groß, um ihn auf einmal herunterzuladen. Lade ihn stattdessen ordnerweise herunter.",
+      ipWatermarkRefused: {
+        title:
+          "Dieser Datenraum kann nicht als eine ZIP-Datei vorbereitet werden",
+        description:
+          "Das Wasserzeichen dieses Links benötigt deine IP-Adresse, die DocKosha nie speichert. Deshalb kann ein großer Datenraum nicht im Hintergrund vorbereitet werden. Kleinere Auswahlen, etwa ein einzelner Ordner, lassen sich weiterhin direkt herunterladen.",
+      },
+      accessLost:
+        "Du hast keinen Zugriff mehr auf diesen Datenraum. Die ZIP-Datei kann daher weder vorbereitet noch heruntergeladen werden.",
+      downloadsDisabled: "Downloads sind für diesen Link deaktiviert.",
+      expired:
+        "Diese ZIP-Datei ist abgelaufen. Bereite eine neue vor, um den Datenraum herunterzuladen.",
+      outOfDate:
+        "Dieser Datenraum oder dein Zugriff hat sich geändert, seit diese ZIP-Datei vorbereitet wurde. Bereite eine neue vor, um den Datenraum herunterzuladen.",
+      failureReasons: {
+        generic:
+          "Beim Vorbereiten der ZIP-Datei ist etwas schiefgelaufen. Bitte versuche es erneut.",
+        sourceMissing:
+          "Eine Datei in diesem Datenraum ist nicht mehr verfügbar. Die ZIP-Datei konnte daher nicht fertiggestellt werden.",
+        watermarkFailed:
+          "Ein erforderliches Wasserzeichen konnte einer der Dateien nicht hinzugefügt werden. Es wurde keine ZIP-Datei erstellt.",
+        accessRevoked:
+          "Dein Zugriff auf diesen Datenraum hat sich geändert. Die ZIP-Vorbereitung wurde gestoppt.",
+        limitExceeded:
+          "Dieser Datenraum ist inzwischen größer, als eine einzelne ZIP-Datei fassen kann.",
+        timedOut:
+          "Die Vorbereitung der ZIP-Datei hat zu lange gedauert. Bitte versuche es erneut.",
+      },
     },
     cookieBanner: {
       title: "Datenschutzeinstellungen",

@@ -14,7 +14,7 @@ test("analytics disclosures keep their focus indicator inside clipped cards", as
       "utf8",
     );
     const clippedDetails = source.match(
-      /<details[\s\S]*?overflow-hidden[\s\S]*?<summary className="([^"]+)"/,
+      /<details[\s\S]*?overflow-hidden[\s\S]*?<summary(?:\s+[\w-]+=(?:"[^"]*"|\{[^}]*\}))*\s+className="([^"]+)"/,
     );
 
     assert.ok(clippedDetails, `${path} must keep its disclosure card contract`);

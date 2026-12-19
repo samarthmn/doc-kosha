@@ -1,0 +1,163 @@
+"use client";
+
+import {
+  useCallback,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { UpgradePrompt } from "@/components/billing/UpgradePrompt";
+import { useWorkspaceFeature } from "@/hooks/useWorkspaceFeature";
+import { isPaidFeature, type PaidFeature } from "@/modules/billing/features";
+
+// The one paid-feature control. It shows the paid control only when the
+// server says the add-on is installed, the caller owns the workspace and the
+// workspace's plan includes the feature. The browser decides nothing about
+// access here: the paid action re-checks on the server every time.
+
+export type PaidFeatureGateView =
+  /** Render nothing: loading, error, or the add-on is not installed. */
+  | "hidden"
+  /** Entitled owner: render the paid control. */
+  | "content"
+  /** Owner without the plan: the upgrade prompt. */
+  | "upgrade"
+  /** Not the owner: the owner-only note, no upgrade action. */
+  | "owner-only";
+
+export type PaidFeatureGateState = {
+  entitled: boolean;
+  installed: boolean;
+  isOwner: boolean;
+  isLoading: boolean;
+  error: string | null;
+};
+
+/**
+ * Which view the gate shows. Loading shows nothing (no flash of the prompt)
+ * and an error fails closed (no prompt and no control). Without the add-on
+ * there is nothing to offer, so nothing is shown and nothing is claimed.
+ */
+export const paidFeatureGateView = (
+  state: PaidFeatureGateState,
+): PaidFeatureGateView => {
+  if (state.isLoading || state.error !== null) return "hidden";
+  if (!state.installed) return "hidden";
+  if (!state.isOwner) return "owner-only";
+  return state.entitled ? "content" : "upgrade";
+};
+
+// "Not now" lasts for the browser tab's session, per workspace and feature.
+const DISMISS_KEY_PREFIX = "dockosha:upgrade-prompt-dismissed";
+const dismissListeners = new Set<() => void>();
+
+const subscribeToDismissals = (listener: () => void) => {
+  dismissListeners.add(listener);
+  return () => {
+    dismissListeners.delete(listener);
+  };
+};
+
+const readDismissed = (key: string | null): boolean => {
+  if (!key) return false;
+  try {
+    return window.sessionStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+};
+
+const writeDismissed = (key: string): void => {
+  try {
+    window.sessionStorage.setItem(key, "1");
+  } catch {
+    // Storage unavailable: the dismissal still holds for this mount.
+  }
+  for (const listener of dismissListeners) listener();
+};
+
+type PaidFeatureGateProps = {
+  workspaceId: string | null | undefined;
+  feature: PaidFeature;
+  /** The paid control, shown only to an entitled owner. */
+  children: ReactNode;
+  /**
+   * Called after "Not now" removes the prompt, so the host screen can move
+   * focus to a sensible place.
+   */
+  onDismiss?: () => void;
+  className?: string;
+};
+
+export function PaidFeatureGate({
+  workspaceId,
+  feature,
+  children,
+  onDismiss,
+  className,
+}: PaidFeatureGateProps) {
+  const access = useWorkspaceFeature(workspaceId, feature);
+  const dismissKey = workspaceId
+    ? `${DISMISS_KEY_PREFIX}:${workspaceId}:${feature}`
+    : null;
+  const storedDismissed = useSyncExternalStore(
+    subscribeToDismissals,
+    () => readDismissed(dismissKey),
+    () => false,
+  );
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const dismissed =
+    storedDismissed || (dismissKey !== null && dismissedKey === dismissKey);
+
+  const handleDismiss = useCallback(() => {
+    if (dismissKey) {
+      setDismissedKey(dismissKey);
+      writeDismissed(dismissKey);
+    }
+    onDismiss?.();
+  }, [dismissKey, onDismiss]);
+
+  const view = paidFeatureGateView(access);
+
+  switch (view) {
+    case "content":
+      return <>{children}</>;
+    case "upgrade":
+      return dismissed ? null : (
+        <UpgradePrompt
+          feature={feature}
+          audience="owner"
+          onDismiss={handleDismiss}
+          className={className}
+        />
+      );
+    case "owner-only":
+      return (
+        <UpgradePrompt
+          feature={feature}
+          audience="member"
+          className={className}
+        />
+      );
+    case "hidden":
+      return null;
+  }
+}
+
+/**
+ * A `wrap` for `<ExtensionSlot>`: puts an add-on control that declares a paid
+ * feature behind the gate. A control with no feature is shown as it is; one
+ * naming a feature the app does not know is not shown.
+ */
+export const paidFeatureSlotWrap =
+  (workspaceId: string | null | undefined) =>
+  (element: ReactElement, entry: { feature?: string }): ReactNode => {
+    if (entry.feature === undefined) return element;
+    if (!isPaidFeature(entry.feature)) return null;
+    return (
+      <PaidFeatureGate workspaceId={workspaceId} feature={entry.feature}>
+        {element}
+      </PaidFeatureGate>
+    );
+  };

@@ -70,6 +70,8 @@ test("the four dictionaries have the same keys at every depth", () => {
     "metadata",
     "nda",
     "player",
+    // Sprint 3 (task 16): the background room ZIP panel.
+    "roomZip",
     "viewer",
   ]);
 

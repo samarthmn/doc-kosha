@@ -59,6 +59,10 @@ export const OMIT_PATHS = [
   "public/pdfjs/",
   "doc-kosha-private/",
   "doc-yantra/",
+  // The private add-on: its checkout and the built copy pnpm premium:link
+  // puts in .premium/. Neither may reach the public source.
+  "doc-kosha-premium/",
+  ".premium/",
 ];
 
 const OMITTED_DIRECTORY_NAMES = new Set([
@@ -90,7 +94,13 @@ const OMITTED_DIRECTORY_NAMES = new Set([
   "tmp",
   "doc-kosha-private",
   "doc-yantra",
+  "doc-kosha-premium",
+  ".premium",
 ]);
+
+// Any path segment naming the private add-on repository, for example a
+// copied "doc-kosha-premium-main/" folder or a "doc-kosha-premium.tgz".
+const PRIVATE_ADDON_SEGMENT_PREFIX = "doc-kosha-premium";
 
 const GENERATED_DIRECTORY_NAMES = new Set([
   "node_modules",
@@ -176,6 +186,7 @@ const isSensitiveCandidate = (filePath) => {
         segment.startsWith(".env") ||
         segment === ".npmrc" ||
         segment.startsWith(".next") ||
+        segment.toLowerCase().startsWith(PRIVATE_ADDON_SEGMENT_PREFIX) ||
         OMITTED_DIRECTORY_NAMES.has(segment),
     ) ||
     basename === ".DS_Store" ||
@@ -376,7 +387,9 @@ const skippedDirectory = (relativePath) => {
         (part) =>
           part === "node_modules" ||
           part === "doc-kosha-private" ||
-          part === "doc-yantra",
+          part === "doc-yantra" ||
+          part === ".premium" ||
+          part.toLowerCase().startsWith(PRIVATE_ADDON_SEGMENT_PREFIX),
       )
   );
 };

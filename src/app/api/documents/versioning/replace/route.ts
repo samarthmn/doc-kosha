@@ -12,6 +12,7 @@ import {
   VersioningPreMutationConflictError,
 } from "@/modules/document-versioning/server/errors";
 import { validateVersioningReplaceStoragePaths } from "@/modules/document-versioning/server/replaceStoragePaths";
+import { verifyReplacementUpload } from "@/modules/documents/server/finishUpload";
 
 export async function POST(req: NextRequest) {
   try {
@@ -44,6 +45,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
+    // With UPLOAD_FINISH_MODE=server the stored file is checked here too
+    // (size from storage, real type from its first bytes), so this route
+    // cannot record what the finish route would refuse. In client mode the
+    // claimed size is used, as before.
+    const verified = await verifyReplacementUpload({
+      workspaceId: parsed.data.workspaceId,
+      storagePath: storagePaths.storagePath,
+      dataRoomId: parsed.data.uploaded.dataRoomId ?? null,
+      fileType: parsed.data.uploaded.fileType,
+      claimedSizeBytes: parsed.data.uploaded.sizeBytes,
+    });
+    if (!verified.ok) {
+      return NextResponse.json(verified.body, { status: verified.status });
+    }
+
     const result = await replaceWithVersioning({
       workspaceId: parsed.data.workspaceId,
       documentId: parsed.data.documentId,
@@ -51,7 +67,7 @@ export async function POST(req: NextRequest) {
         storagePath: storagePaths.storagePath,
         convertedStoragePath: storagePaths.convertedStoragePath,
         conversionStatus: parsed.data.uploaded.conversionStatus,
-        sizeBytes: parsed.data.uploaded.sizeBytes,
+        sizeBytes: verified.sizeBytes,
         numPages: parsed.data.uploaded.numPages ?? null,
         title: parsed.data.uploaded.title,
         fileType: parsed.data.uploaded.fileType,

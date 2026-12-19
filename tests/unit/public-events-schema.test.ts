@@ -311,11 +311,17 @@ test("each saved feedback queues one feedback-received email; a queue failure ke
 });
 
 test("the events route has no Q&A path and saves feedback through the feedback rules", () => {
-  const route = readSource("src/app/api/public/events/route.ts");
+  const route = readSource("src/app/api/public/events/handler.ts");
   assert.doesNotMatch(route, /from\("qas"\)/);
   assert.doesNotMatch(route, /PublicSubmissionKind\.Qa/);
   assert.match(route, /submitPublicFeedback\(/);
   assert.doesNotMatch(route, /from\("feedback"\)/);
-  // Both link lookups (document and data room) read the feedback switch.
-  assert.ok((route.match(/\bshow_feedback\b/g) ?? []).length >= 2);
+  // Both link lookups (document and data room) read the feedback switch, on
+  // the legacy path and in the shared access decision.
+  for (const gates of [
+    readSource("src/app/api/public/events/legacy.ts"),
+    readSource("src/modules/public-links/server/accessViewerOperations.ts"),
+  ]) {
+    assert.ok((gates.match(/\bshow_feedback\b/g) ?? []).length >= 2);
+  }
 });

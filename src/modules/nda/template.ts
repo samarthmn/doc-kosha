@@ -141,8 +141,16 @@ type GenerateNdaTemplateInput = {
   documentTitle: string;
   receivingPartyName?: string | null;
   receivingPartyEmail?: string | null;
-  effectiveDate: Date | string | number;
+  /** Ignored when `signingTimeNotice` is set. */
+  effectiveDate?: Date | string | number;
   signedDateTime?: Date | string | number | null;
+  /**
+   * Before signing: the link-language sentence saying the date and time are
+   * recorded in UTC at signing. When set, the Effective Date and Date Signed
+   * show this sentence instead of any timestamp, and the "signed
+   * electronically on" line is left out, since nothing is signed yet.
+   */
+  signingTimeNotice?: string | null;
   signatureDataUrl?: string | null;
   showSignaturePlaceholder?: boolean;
   /** Custom body HTML for the NDA clauses */
@@ -170,7 +178,10 @@ const escapeHtml = (input: string | null | undefined): string =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
 
-const toDate = (value: GenerateNdaTemplateInput["effectiveDate"]): Date => {
+const toDate = (value: Date | string | number | null | undefined): Date => {
+  if (value === null || value === undefined) {
+    return new Date();
+  }
   if (value instanceof Date) {
     return new Date(value.getTime());
   }
@@ -245,8 +256,16 @@ export const generateNdaTemplate = (
   const language = input.language ?? "en";
   const text = getNdaAgreementText(language);
   const label = (value: string): string => escapeHtml(value);
-  const effectiveDateFormatted = formatNdaDate(effectiveDate, language);
-  const signedDateTimeFormatted = formatNdaDateTime(signedDateTime, language);
+  const signingTimeNotice = input.signingTimeNotice?.trim()
+    ? escapeHtml(input.signingTimeNotice.trim())
+    : null;
+  const effectiveDateFormatted =
+    signingTimeNotice ?? formatNdaDate(effectiveDate, language);
+  const signedDateTimeFormatted =
+    signingTimeNotice ?? formatNdaDateTime(signedDateTime, language);
+  const footnote = signingTimeNotice
+    ? ""
+    : `<p class="nda-footnote">${label(text.signedElectronicallyOn)} ${signedDateTimeFormatted}</p>`;
 
   const signatureImageSrc = sanitizeSignature(input.signatureDataUrl);
   const shouldShowPlaceholder =
@@ -285,7 +304,7 @@ export const generateNdaTemplate = (
         </div>
         ${signatureContent}
       </div>
-      <p class="nda-footnote">${label(text.signedElectronicallyOn)} ${signedDateTimeFormatted}</p>
+      ${footnote}
     </div>
   `;
 

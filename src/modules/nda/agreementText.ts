@@ -130,3 +130,29 @@ export const formatNdaDateTime = (
     ...(timeZone ? { timeZone } : {}),
     timeZoneName: "short",
   }).format(date);
+
+/**
+ * The two dates of a signed NDA exactly as the signed PDF prints them: the
+ * Effective Date through `formatNdaDate` with no fixed zone (the server's
+ * own time zone) and the signing time through `formatNdaDateTime` in UTC.
+ * These are the calls `server/pdf.ts` makes with the recorded `signed_at`.
+ * Build it on the server, from the same `signedAt` and language the PDF was
+ * generated with, and show the strings as they come: the browser never
+ * formats them again, so its own time zone and date library cannot change
+ * what the signer reads.
+ */
+export type NdaRecordedDates = {
+  /** The recorded `signed_at`, ISO 8601 in UTC. */
+  signedAt: string;
+  effectiveDate: string;
+  signedDateTime: string;
+};
+
+export const formatNdaRecordedDates = (
+  signedAt: Date,
+  language: unknown,
+): NdaRecordedDates => ({
+  signedAt: signedAt.toISOString(),
+  effectiveDate: formatNdaDate(signedAt, language),
+  signedDateTime: formatNdaDateTime(signedAt, language, "UTC"),
+});

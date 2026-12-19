@@ -23,7 +23,9 @@
       "@/*": ["./src/*"],
       "@dockosha/provider-interface": [
         "./packages/provider-interface/src/index.ts"
-      ]
+      ],
+      "@dockosha/extension-api": ["./packages/extension-api/src/index.ts"],
+      "@dockosha/premium/*": ["./.premium/*", "./src/extensions/none/*"]
     }
   },
   "include": [
@@ -39,6 +41,7 @@
     "node_modules",
     "docs-site",
     "tmp",
+    ".premium",
     ".next/types/validator.ts",
     ".next/dev/types/validator.ts",
     "src/app/privacy-policy/policy.html"

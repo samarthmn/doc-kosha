@@ -53,6 +53,10 @@ import ScreenshotShield from "@/components/public/ScreenshotShield";
 import { usePublicViewerTracking } from "@/hooks/usePublicViewerTracking";
 import { showInfo } from "@/lib/toast";
 import { generateNdaTemplate } from "@/modules/nda/template";
+import {
+  readNdaSignedRecord,
+  showNdaSignedRecord,
+} from "@/modules/nda/signedRecord";
 import { z } from "zod";
 import { FolderTree } from "@/components/documents/FolderTree";
 import {
@@ -70,6 +74,13 @@ import PublicNdaGate, {
 import { createTypedNdaSignatureImage } from "@/components/public/ndaSignatureImage";
 import { PublicRoomListFailure } from "@/components/public/PublicRoomListFailure";
 import { LIST_INCOMPLETE_CODE } from "@/lib/pagedQuery";
+import { RoomZipPanel } from "@/components/data-rooms/RoomZipPanel";
+import {
+  readBackgroundZipAvailability,
+  useRoomZipJob,
+  type RoomZipEndpoints,
+} from "@/hooks/useRoomZipJob";
+import { DIRECT_ZIP_TOO_LARGE_CODE } from "@/modules/room-zip/types";
 import {
   formatPublicFileSize,
   getPublicMessages,
@@ -100,6 +111,12 @@ type PublicDataRoomViewerContentProps = Omit<
   "initialLanguage"
 > & {
   onLanguageResolved: (language: PublicLanguage) => void;
+};
+
+const PUBLIC_ROOM_ZIP_ENDPOINTS: RoomZipEndpoints = {
+  request: "/api/public/links/room-zip/request",
+  status: "/api/public/links/room-zip/status",
+  file: "/api/public/links/room-zip/file",
 };
 
 const NDA_EMAIL_MAX_LENGTH = 254;
@@ -188,8 +205,11 @@ const PublicDataRoomViewerContent: React.FC<
   const [ndaSubmitting, setNdaSubmitting] = useState<boolean>(false);
   const [ndaPdfChecking, setNdaPdfChecking] = useState<boolean>(false);
   const [ndaSignError, setNdaSignError] = useState<string | null>(null);
-  const [ndaPreviewReferenceDate, setNdaPreviewReferenceDate] =
-    useState<Date | null>(null);
+  /**
+   * The room's name, only as the NDA answer carried it (`covered_name`).
+   * Never taken from the room state, a cached answer or the page.
+   */
+  const [ndaCoveredName, setNdaCoveredName] = useState<string | null>(null);
   const [ndaSignatureResetKey, setNdaSignatureResetKey] = useState<number>(0);
   const [downloadingZip, setDownloadingZip] = useState<
     "room" | "folder" | null
@@ -213,6 +233,17 @@ const PublicDataRoomViewerContent: React.FC<
   const [ndaResendCooldownSec, setNdaResendCooldownSec] = useState<number>(0);
   const publicLanguage = usePublicLanguage();
   const messages = usePublicMessages();
+  const roomZipBody = useMemo(
+    () => ({ linkId, dataRoomId }),
+    [linkId, dataRoomId],
+  );
+  // A large room prepared as one ZIP in the background (task 16).
+  const roomZip = useRoomZipJob({
+    endpoints: PUBLIC_ROOM_ZIP_ENDPOINTS,
+    body: roomZipBody,
+    resumeOnMount: Boolean(room && linkSettings?.can_download && !error),
+  });
+  const offerRoomZip = roomZip.offer;
 
   const clearNdaSignatureState = () => {
     setNdaDrawnSignature(null);
@@ -252,31 +283,23 @@ const PublicDataRoomViewerContent: React.FC<
     return ndaDrawnSignature ?? ndaTypedSignature;
   }, [ndaDrawnSignature, ndaTypedSignature, ndaSignatureSource]);
 
-  useEffect(() => {
-    if (ndaStep === "sign" && !ndaPreviewReferenceDate) {
-      setNdaPreviewReferenceDate(new Date());
-    }
-    if (ndaStep !== "sign" && ndaPreviewReferenceDate) {
-      setNdaPreviewReferenceDate(null);
-    }
-  }, [ndaStep, ndaPreviewReferenceDate]);
-
   const ndaTemplateHtml =
     linkSettings?.nda_template_snapshot_html ?? ndaTemplateSnapshotHtml;
   const ndaTemplateBody = ndaTemplateHtml?.trim() ?? "";
+
+  const ndaCoveredLabel =
+    ndaCoveredName ?? messages.nda.coveredDataRoomPlaceholder;
 
   const ndaPreviewHtml = useMemo(() => {
     if (ndaStep !== "sign" || !ndaTemplateBody) {
       return null;
     }
-    const referenceDate = ndaPreviewReferenceDate ?? new Date();
     const { previewHtml } = generateNdaTemplate({
       workspaceName: workspaceName || "The Workspace",
-      documentTitle: room?.name ?? "Data Room",
+      documentTitle: ndaCoveredLabel,
       receivingPartyName: ndaFullName.trim() || null,
       receivingPartyEmail: ndaOtp.email.trim() || null,
-      effectiveDate: referenceDate,
-      signedDateTime: referenceDate,
+      signingTimeNotice: messages.nda.signingTimeNotice,
       signatureDataUrl: resolvedNdaSignature,
       showSignaturePlaceholder: !resolvedNdaSignature,
       bodyHtmlOverride: ndaTemplateBody,
@@ -285,9 +308,9 @@ const PublicDataRoomViewerContent: React.FC<
     return previewHtml;
   }, [
     ndaStep,
-    ndaPreviewReferenceDate,
     workspaceName,
-    room?.name,
+    messages.nda.signingTimeNotice,
+    ndaCoveredLabel,
     ndaFullName,
     ndaOtp.email,
     resolvedNdaSignature,
@@ -454,6 +477,28 @@ const PublicDataRoomViewerContent: React.FC<
     }
   };
 
+  /**
+   * Asks `resolve` again once the email is verified inside the NDA step: the
+   * NDA answer then names the room (`covered_name`) if the server allows it.
+   * Only the name is read; the screen state and the cache stay as they are.
+   */
+  const refreshNdaCoveredName = async () => {
+    try {
+      await resolve({
+        linkId,
+        dataRoomId,
+        password: gatePassword || undefined,
+      });
+    } catch (e) {
+      const code = e instanceof Error ? e.message : null;
+      if (code === "NDA_SIGN_REQUIRED" || code === "NDA_PDF_PENDING") {
+        setNdaCoveredName(
+          (e as { coveredName?: string | null }).coveredName ?? null,
+        );
+      }
+    }
+  };
+
   const fetchNdaStatus = useCallback(async () => {
     const res = await fetch("/api/public/links/nda/status", {
       method: "POST",
@@ -589,6 +634,18 @@ const PublicDataRoomViewerContent: React.FC<
 
         if (!res.ok) {
           const payload = await res.json().catch(() => null);
+          // Over 100 files or 500 MiB: offer one background ZIP instead.
+          if (
+            res.status === 413 &&
+            payload?.code === DIRECT_ZIP_TOO_LARGE_CODE
+          ) {
+            offerRoomZip(
+              scope,
+              folderId,
+              readBackgroundZipAvailability(payload),
+            );
+            return;
+          }
           // V4: the room's list could not load in full, so no ZIP was made.
           showInfo(
             payload?.code === LIST_INCOMPLETE_CODE
@@ -634,6 +691,7 @@ const PublicDataRoomViewerContent: React.FC<
       messages.dataRoom.noFolderSelectedForDownload,
       messages.dataRoom.unableToDownloadZip,
       messages.messages.roomListFailed,
+      offerRoomZip,
       publicLanguage,
       room?.name,
     ],
@@ -900,6 +958,7 @@ const PublicDataRoomViewerContent: React.FC<
         verifiedEmail?: string | null;
         ndaTemplateSnapshotHtml?: string | null;
         publicLanguage?: string;
+        coveredName?: string | null;
       };
       const nextLanguage =
         typeof resolveError.publicLanguage === "string"
@@ -933,6 +992,7 @@ const PublicDataRoomViewerContent: React.FC<
             resolveError.ndaTemplateSnapshotHtml ?? null,
           );
         }
+        setNdaCoveredName(resolveError.coveredName ?? null);
         setPasswordError(null);
         setError(message);
       } else {
@@ -1241,6 +1301,7 @@ const PublicDataRoomViewerContent: React.FC<
           setError("NDA_PDF_PENDING");
           return;
         }
+        await refreshNdaCoveredName();
         setNdaEmailVerified(true);
         clearNdaSignatureState();
         setNdaStep("sign");
@@ -1296,12 +1357,14 @@ const PublicDataRoomViewerContent: React.FC<
           body: JSON.stringify({
             linkId,
             dataRoomId,
+            // A room link checks its password before the NDA step.
+            password: gatePassword || undefined,
             fullName: ndaFullName.trim(),
             signature: signaturePayload,
           }),
         });
+        const data = await res.json().catch(() => null);
         if (!res.ok) {
-          const data = await res.json().catch(() => null);
           throw new Error(
             pickPublicErrorMessage(
               publicLanguage,
@@ -1310,9 +1373,17 @@ const PublicDataRoomViewerContent: React.FC<
             ),
           );
         }
+        const signedRecord = readNdaSignedRecord(data);
         clearNdaSignatureState();
         setError(null);
         await runResolve();
+        if (signedRecord) {
+          showNdaSignedRecord(
+            signedRecord,
+            publicLanguage,
+            messages.nda.recordedTimeLabel,
+          );
+        }
       } catch (signErr) {
         const message =
           signErr instanceof Error
@@ -1325,11 +1396,11 @@ const PublicDataRoomViewerContent: React.FC<
       }
     };
 
-    const resourcePlainName =
-      room?.name?.trim() || messages.dataRoom.resourcePlainName;
-    const resourceQuotedName = room?.name?.trim()
-      ? `"${room.name.trim()}"`
-      : messages.dataRoom.resourcePlainName;
+    // Before signing, the name comes only from the NDA answer.
+    const resourcePlainName = ndaCoveredLabel;
+    const resourceQuotedName = ndaCoveredName
+      ? `"${ndaCoveredName}"`
+      : messages.nda.coveredDataRoomPlaceholder;
     const resourceActionVerb = messages.dataRoom.resourceActionVerb;
 
     const introDescription = workspaceName
@@ -1550,6 +1621,18 @@ const PublicDataRoomViewerContent: React.FC<
           className="ph-no-capture mx-auto flex w-full max-w-6xl flex-col gap-6 px-3 py-5 sm:px-5 sm:py-7 lg:py-9"
           data-ph-no-capture
         >
+          <RoomZipPanel
+            state={roomZip.state}
+            messages={messages.roomZip}
+            closeLabel={messages.common.close}
+            downloadFailedText={messages.dataRoom.unableToDownloadZip}
+            onRequest={(scope, folderId) =>
+              void roomZip.request(scope, folderId)
+            }
+            onRetry={roomZip.retry}
+            onDownload={() => void roomZip.download()}
+            onDismiss={roomZip.dismiss}
+          />
           <SurfaceCard className="relative overflow-hidden border-border/70 bg-card/35">
             <div
               className="absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-primary/70 to-transparent"

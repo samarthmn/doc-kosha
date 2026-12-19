@@ -1,7 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ChatCircleDots, CircleNotch } from "@phosphor-icons/react";
+import {
+  ChatCircleDots,
+  CircleNotch,
+  LockKey,
+  WarningCircle,
+  X,
+} from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import type { PdfViewerOverlay } from "@/components/documents/pdf/engine/MozillaPdfViewer";
@@ -15,6 +21,7 @@ import {
   usePublicComments,
   type CommentThreadDetail,
   type CommentThreadSummary,
+  type CommentThreadVisibility,
 } from "@/hooks/usePublicComments";
 import { cn } from "@/lib/utils";
 import { showError } from "@/lib/toast";
@@ -24,6 +31,7 @@ import {
   pickPublicErrorMessage,
 } from "@/modules/public-links/i18n";
 import type { PublicLanguage } from "@/modules/public-links/types";
+import { usePublicMessages } from "@/modules/public-links/PublicMessagesContext";
 import {
   groupCommentSelectionByPage,
   pageAreasToStoredCommentAnchor,
@@ -46,6 +54,18 @@ const getVerticalCalloutTransform = (args: {
   const y = renderAbove ? "calc(-100% - 0.5rem)" : "0.5rem";
   return `translate(${x}, ${y})`;
 };
+
+const errorCodeOf = (error: unknown): string | null => {
+  if (!error || typeof error !== "object" || !("code" in error)) return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? code : null;
+};
+
+/** Codes that mean "verify your email, then try again". */
+const VERIFY_EMAIL_CODES = new Set([
+  "COMMENT_EMAIL_VERIFICATION_REQUIRED",
+  "EMAIL_VERIFICATION_REQUIRED",
+]);
 
 const toHighlightAreas = (thread: CommentThreadSummary) =>
   storedCommentAnchorToPageAreas({
@@ -122,7 +142,38 @@ export const usePublicCommentsOverlay = (
     deleteMessage,
   } = usePublicComments();
 
+  // Private-thread and identity-gate texts come straight from the link's
+  // language (English outside a provider).
+  const publicMessages = usePublicMessages();
+  const privateMessages = publicMessages.comments.privateThreads;
+  const gateMessages = publicMessages.comments.gateErrors;
+  const verifyLabel = publicMessages.common.verify;
+
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [linkVisibility, setLinkVisibility] =
+    useState<CommentThreadVisibility>("shared");
+  const [listError, setListError] = useState<{
+    message: string;
+    canVerify: boolean;
+  } | null>(null);
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
+
+  /** The viewer's text for a comment request an identity gate refused. */
+  const gateErrorMessage = useCallback(
+    (error: unknown): string | null => {
+      switch (errorCodeOf(error)) {
+        case "EMAIL_VERIFICATION_REQUIRED":
+          return gateMessages.emailVerificationRequired;
+        case "NDA_SIGNATURE_REQUIRED":
+          return gateMessages.ndaSignatureRequired;
+        case "NDA_PDF_PENDING":
+          return gateMessages.ndaPdfPending;
+        default:
+          return null;
+      }
+    },
+    [gateMessages],
+  );
   const [threads, setThreads] = useState<CommentThreadSummary[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [selectedThread, setSelectedThread] =
@@ -209,10 +260,21 @@ export const usePublicCommentsOverlay = (
         documentId,
       });
       setThreads(payload.threads);
-    } catch {
+      setLinkVisibility(payload.visibility);
+      setListError(null);
+    } catch (error) {
       setThreads([]);
+      const gateMessage = gateErrorMessage(error);
+      setListError(
+        gateMessage
+          ? {
+              message: gateMessage,
+              canVerify: errorCodeOf(error) === "EMAIL_VERIFICATION_REQUIRED",
+            }
+          : null,
+      );
     }
-  }, [documentId, enabled, linkId, listThreads]);
+  }, [documentId, enabled, gateErrorMessage, linkId, listThreads]);
 
   const loadThread = useCallback(
     async (threadId: string) => {
@@ -224,17 +286,24 @@ export const usePublicCommentsOverlay = (
         setResolvedExpanded(payload.thread.state === "open");
       } catch (error) {
         setThreadError(
-          pickPublicErrorMessage(
-            language,
-            error instanceof Error ? error.message : null,
-            messages.unableToLoadThread,
-          ),
+          gateErrorMessage(error) ??
+            pickPublicErrorMessage(
+              language,
+              error instanceof Error ? error.message : null,
+              messages.unableToLoadThread,
+            ),
         );
       } finally {
         setThreadLoading(false);
       }
     },
-    [getThread, language, linkId, messages.unableToLoadThread],
+    [
+      gateErrorMessage,
+      getThread,
+      language,
+      linkId,
+      messages.unableToLoadThread,
+    ],
   );
 
   useEffect(() => {
@@ -261,7 +330,8 @@ export const usePublicCommentsOverlay = (
       return;
     }
     void loadThreads();
-  }, [commentsOpen, enabled, loadThreads]);
+    // A new verified email changes which private threads the viewer sees.
+  }, [commentsOpen, enabled, loadThreads, verifiedEmail]);
 
   useEffect(() => {
     if (!enabled || !commentsOpen || !selectedThreadId) {
@@ -333,27 +403,27 @@ export const usePublicCommentsOverlay = (
 
   const handleCommentError = useCallback(
     (error: unknown, retry?: () => Promise<void>) => {
-      if (
-        retry &&
-        error &&
-        typeof error === "object" &&
-        "code" in error &&
-        (error as { code?: unknown }).code ===
-          "COMMENT_EMAIL_VERIFICATION_REQUIRED"
-      ) {
+      const code = errorCodeOf(error);
+      if (retry && code && VERIFY_EMAIL_CODES.has(code)) {
         onRequireVerification(retry);
         return;
       }
 
       showError(
-        pickPublicErrorMessage(
-          language,
-          error instanceof Error ? error.message : null,
-          messages.commentActionFailed,
-        ),
+        gateErrorMessage(error) ??
+          pickPublicErrorMessage(
+            language,
+            error instanceof Error ? error.message : null,
+            messages.commentActionFailed,
+          ),
       );
     },
-    [language, messages.commentActionFailed, onRequireVerification],
+    [
+      gateErrorMessage,
+      language,
+      messages.commentActionFailed,
+      onRequireVerification,
+    ],
   );
 
   const submitReply = useCallback(async () => {
@@ -573,6 +643,9 @@ export const usePublicCommentsOverlay = (
                   quote={composerNow.selectedText.trim() || null}
                   title={email ?? messages.you}
                   subtitle={messages.addComment}
+                  privateNotice={
+                    linkVisibility === "private" ? privateMessages.badge : null
+                  }
                   avatarInitial={(email?.slice(0, 1) || "Y").toUpperCase()}
                   onClose={() => {
                     setComposer(null);
@@ -728,6 +801,11 @@ export const usePublicCommentsOverlay = (
                   quote={quote}
                   title={title}
                   subtitle={subtitle}
+                  privateNotice={
+                    detail.thread.visibility === "private"
+                      ? privateMessages.badge
+                      : null
+                  }
                   avatarInitial={title.slice(0, 1) || "V"}
                   avatarColor={firstMessage?.author_color ?? null}
                   onClose={() => {
@@ -887,10 +965,12 @@ export const usePublicCommentsOverlay = (
       isDesktop,
       jumpToThread,
       language,
+      linkVisibility,
       loadThread,
       messages,
       openSelectionComposer,
       pendingSelection,
+      privateMessages.badge,
       replyBody,
       replySubmitting,
       resolveSubmitting,
@@ -923,7 +1003,76 @@ export const usePublicCommentsOverlay = (
     [enabled, onTextLayerReady, renderCommentsPageOverlay],
   );
 
-  const panel = (
+  // Above the document while comments are open: the private-comments
+  // explanation (with the empty or "verify to view" state), or the reason an
+  // identity gate refused the list.
+  const showNotice =
+    enabled &&
+    commentsOpen &&
+    !noticeDismissed &&
+    (listError !== null || linkVisibility === "private");
+  const showVerify = listError ? listError.canVerify : !verifiedEmail;
+  const notice = showNotice ? (
+    <div className="pointer-events-none absolute inset-x-2 top-2 z-40 flex justify-center">
+      <div
+        role="status"
+        className="dk-nocturne-overlay pointer-events-auto flex w-full max-w-md items-start gap-2 rounded-lg p-3 text-xs [box-shadow:var(--dk-shadow-dialog)]"
+      >
+        {listError ? (
+          <WarningCircle
+            className="mt-0.5 size-4 shrink-0 text-destructive"
+            aria-hidden
+          />
+        ) : (
+          <LockKey
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+            aria-hidden
+          />
+        )}
+        <div className="min-w-0 flex-1 space-y-1.5">
+          {listError ? (
+            <p className="text-destructive">{listError.message}</p>
+          ) : (
+            <>
+              <p>{privateMessages.explanation}</p>
+              {!verifiedEmail ? (
+                <p className="text-muted-foreground">
+                  {privateMessages.verifyToView}
+                </p>
+              ) : threads.length === 0 ? (
+                <p className="text-muted-foreground">
+                  {privateMessages.emptyState}
+                </p>
+              ) : null}
+            </>
+          )}
+          {showVerify ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => onRequireVerification(loadThreads)}
+            >
+              {verifyLabel}
+            </Button>
+          ) : null}
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0"
+          aria-label={messages.close}
+          title={messages.close}
+          onClick={() => setNoticeDismissed(true)}
+        >
+          <X className="size-4" aria-hidden />
+        </Button>
+      </div>
+    </div>
+  ) : null;
+
+  const sheet = (
     <Sheet
       open={
         enabled &&
@@ -951,6 +1100,9 @@ export const usePublicCommentsOverlay = (
               quote={composer.selectedText.trim() || null}
               title={verifiedEmail ?? messages.you}
               subtitle={messages.addComment}
+              privateNotice={
+                linkVisibility === "private" ? privateMessages.badge : null
+              }
               avatarInitial={(verifiedEmail?.slice(0, 1) || "Y").toUpperCase()}
               onClose={() => {
                 setComposer(null);
@@ -1030,6 +1182,11 @@ export const usePublicCommentsOverlay = (
                     quote={quote}
                     title={title}
                     subtitle={subtitle}
+                    privateNotice={
+                      selectedThread.thread.visibility === "private"
+                        ? privateMessages.badge
+                        : null
+                    }
                     avatarInitial={title.slice(0, 1) || "V"}
                     avatarColor={firstMessage?.author_color ?? null}
                     onClose={() => {
@@ -1084,13 +1241,23 @@ export const usePublicCommentsOverlay = (
     </Sheet>
   );
 
+  const panel = (
+    <>
+      {notice}
+      {sheet}
+    </>
+  );
+
   return {
     pdfOverlays,
     panel,
     headerActions: {
       showComments: enabled,
       commentsOpen,
-      onToggleComments: () => setCommentsOpen((open) => !open),
+      onToggleComments: () => {
+        setNoticeDismissed(false);
+        setCommentsOpen((open) => !open);
+      },
     },
   };
 };

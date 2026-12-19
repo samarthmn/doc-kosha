@@ -1,14 +1,14 @@
 ---
 title: "Plans and limits"
-description: "The Cloud plan capacities enforced in code, what happens when each limit is reached, and the one-edition document-processing envelope."
+description: "The Cloud plan capacities enforced in code, what happens when each limit is reached, which capability is paid, and the document-processing envelope."
 ---
 
-DocKosha has one normal application edition. Cloud plans control hosted
-capacity and billing; they do not describe separate source editions. The repository is licensed under AGPL-3.0-or-later. Enterprise licensing is available only through a separate signed agreement; see [Commercial Licensing](/COMMERCIAL-LICENSING.md).
+Open-source core with optional paid add-ons. Cloud plans control hosted
+capacity and billing, and one capability, audit log export, is paid. The repository is licensed under AGPL-3.0-or-later. Enterprise licensing is available only through a separate signed agreement; see [Commercial Licensing](/COMMERCIAL-LICENSING.md).
 
 ## Cloud plan capacities
 
-These values come from `src/modules/billing/plans.ts` and are enforced server-side. Sizes are binary units — "250 MB" is 250 MiB, "5 GB" is 5 GiB.
+These values come from `src/modules/billing/plans.ts`, and the audit log export row from `src/modules/billing/features.ts`. They are enforced server-side. Sizes are binary units — "250 MB" is 250 MiB, "5 GB" is 5 GiB.
 
 |                              | Free           | Essential             | Plus                  | Max                   |
 | ---------------------------- | -------------- | --------------------- | --------------------- | --------------------- |
@@ -21,6 +21,7 @@ These values come from `src/modules/billing/plans.ts` and are enforced server-si
 | Custom domains               | No             | Yes                   | Yes                   | Yes                   |
 | Remove "Powered by" branding | No             | Yes                   | Yes                   | Yes                   |
 | Trial available              | No             | Yes                   | No                    | No                    |
+| Audit log export             | No             | Yes, trial included   | Yes                   | Yes                   |
 
 Version retention is configured by the workspace owner in Subscription and Usage, from 1 to 20 **previous versions**; the current version is not counted. On the Free plan no previous versions are kept at all. See [document versioning and restore](/docs/guides/document-versioning-and-restore).
 
@@ -44,13 +45,27 @@ That last row is worth reading twice: an entitlement lapse does not merely hide 
 
 Billing, bandwidth metering, and plan enforcement are Cloud plumbing. They ship in the repository. If you self-host, see [Self-hosting](/docs/self-hosting).
 
-## Application capabilities
+## Core and paid capabilities
+
+DocKosha’s core is open source. You can inspect the code, contribute and
+self-host it. Optional paid add-ons provide advanced capabilities for teams
+that need them.
 
 Custom domains, user groups, advanced analytics, and versioning retention are
-ordinary application modules. Links and gates, data rooms, watermarking, NDA,
-redaction, audit trails, analytics, comments, Q&A, and version history are
-ordinary modules as well. Cloud plans may charge for hosted operations or
-limit capacity without moving a feature into a separate source edition.
+core modules. Links and gates, data rooms, watermarking, NDA, redaction,
+analytics, comments (private comments included), Q&A, version history, and
+background ZIPs for large rooms are core as well. So is the owner-only audit
+log, with its paging and filters, on every plan, Free included.
+
+Audit log export is paid. Workspace owners on Essential, Plus
+and Max, including the Essential free trial, can export audit logs. When an
+Essential trial ends on Free, export stops and audit viewing, paging, and
+filters stay. Only the workspace owner can export, and the server checks the
+plan on every export. See [Export the audit log](/docs/guides/audit-log#export-the-audit-log).
+
+A build without the add-on shows no export control, and its pricing and plan
+pages list no paid capability. Self-hosted installations get the open-source
+core.
 
 ## Document processing
 

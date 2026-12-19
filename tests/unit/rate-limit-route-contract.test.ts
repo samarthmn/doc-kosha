@@ -6,8 +6,20 @@ import test from "node:test";
 const readRoute = (relativePath: string): string =>
   readFileSync(path.join(process.cwd(), relativePath), "utf8");
 
-const otpSource = readRoute("src/app/api/public/links/otp/route.ts");
-const resolveSource = readRoute("src/app/api/public/links/resolve/route.ts");
+// Sprint 3 split each public route: `handler.ts` (parsing and serving, both
+// access paths), `legacy.ts` (the pre-Sprint 3 gates) and the shared access
+// decision. Each check reads the file that now holds its code.
+const otpSource = readRoute("src/app/api/public/links/otp/handler.ts");
+const resolveLegacySource = readRoute(
+  "src/app/api/public/links/resolve/legacy.ts",
+);
+const resolveSharedSource = readRoute(
+  "src/modules/public-links/server/accessResolveOperation.ts",
+);
+const resolveHelperSource = readRoute(
+  "src/modules/public-links/server/resolveGateHelpers.ts",
+);
+const resolveSource = `${resolveLegacySource}\n${resolveSharedSource}\n${resolveHelperSource}`;
 
 const sliceBetween = (
   source: string,
@@ -55,22 +67,33 @@ test("OTP rate limits run before email delivery and code comparison", () => {
 });
 
 test("all password branches share one limiter before bcrypt comparison", () => {
+  // Legacy path: one call in each of the three password branches.
   const helperCalls =
-    resolveSource.match(/\benforcePasswordRateLimit\(/g) ?? [];
+    resolveLegacySource.match(/\benforcePasswordRateLimit\(/g) ?? [];
   assert.equal(helperCalls.length, 3, "one call in each password branch");
+  // Shared path: one password gate that every resolve kind runs.
+  assert.equal(
+    (resolveSharedSource.match(/\benforcePasswordRateLimit\(/g) ?? []).length,
+    1,
+    "one call in the shared password gate",
+  );
 
   const branches = [
     sliceBetween(
-      resolveSource,
-      "const resolveDocument = async",
-      "const resolveDataRoom = async",
+      resolveLegacySource,
+      "const legacyDocumentGate = async",
+      "const legacyDataRoomGate = async",
     ),
     sliceBetween(
-      resolveSource,
-      "const resolveDataRoom = async",
-      "const resolveDataRoomDocument = async",
+      resolveLegacySource,
+      "const legacyDataRoomGate = async",
+      "const legacyDataRoomDocumentGate = async",
     ),
-    sliceBetween(resolveSource, "const resolveDataRoomDocument = async"),
+    sliceBetween(
+      resolveLegacySource,
+      "const legacyDataRoomDocumentGate = async",
+    ),
+    resolveSharedSource,
   ];
 
   for (const branch of branches) {
@@ -86,13 +109,13 @@ test("limiter breaches use the existing wrong-credential literals", () => {
   const invalidOtpResponse = sliceBetween(
     otpSource,
     "const invalidOtpResponse",
-    "export async function POST",
+    "export const handleOtp",
   );
   assert.match(invalidOtpResponse, /error: "Invalid or expired code"/);
 
   const passwordLimiter = sliceBetween(
-    resolveSource,
-    "const enforcePasswordRateLimit",
+    resolveHelperSource,
+    "export const enforcePasswordRateLimit",
     "const fetchWorkspaceName",
   );
   // The breach response and the wrong-credential response are now literally
@@ -100,16 +123,16 @@ test("limiter breaches use the existing wrong-credential literals", () => {
   // they cannot drift apart.
   assert.match(passwordLimiter, /return badPasswordResponse\(publicLanguage\)/);
   const badPasswordHelper = sliceBetween(
-    resolveSource,
+    resolveHelperSource,
     "const badPasswordResponse",
-    "const enforcePasswordRateLimit",
+    "export const enforcePasswordRateLimit",
   );
   assert.match(badPasswordHelper, /error: "Incorrect password"/);
   assert.match(badPasswordHelper, /code: "BAD_PASSWORD"/);
   // Charge atomically BEFORE bcrypt (a pre-read lets concurrent attempts pass
   // the same stale count) and release on success, so legitimate viewers
   // sharing one link consume nothing on net and cannot lock each other out.
-  assert.match(resolveSource, /const releasePasswordCharge/);
+  assert.match(resolveSource, /export const releasePasswordCharge/);
   assert.match(resolveSource, /increment: -1/);
   assert.doesNotMatch(passwordLimiter, /increment: 0/);
   assert.match(passwordLimiter, /PASSWORD_FAILURE_BUCKET/);

@@ -11,7 +11,7 @@ Three separate features share one idea — letting a viewer say something back �
 | Feedback    | One-way, free text               | No                       | **Analytics** → **Feedback**, and by email |
 | Curated Q&A | One-way, you write both sides    | No                       | You author it on the link                  |
 
-All three are part of the one normal application edition.
+All three are part of DocKosha's open-source core.
 
 ## Comments
 
@@ -21,14 +21,15 @@ Comments let a viewer highlight text in the PDF viewer and start a thread on tha
 
 1. Open the settings for a **document** link.
 2. Turn on **Allow comments**.
-3. Save.
+3. Under **Who sees comments**, keep **Shared** or choose **Private**.
+4. Save.
 
-Comments are available on document links. The panel notes that viewers must verify their email (OTP) before posting, and that everyone who opens the link can read every comment.
+Comments are available on document links. The panel notes that viewers must verify their email (OTP) before posting. With **Shared**, everyone who opens the link can read every comment. With **Private**, each verified viewer sees only their own conversation with your team; see [Keep viewer comments private](/docs/guides/private-comments).
 
 ### What the viewer does
 
 1. Opens the link and passes its gates.
-2. Verifies their email — posting without a verified email is refused.
+2. Verifies their email — posting without a verified email is refused. If the link requires email verification or an NDA, reading comments also waits until the viewer has verified and signed.
 3. Selects text in the viewer and writes a comment (up to 1,000 characters).
 4. Replies in the thread, or resolves it.
 
@@ -110,6 +111,7 @@ Honest limits:
 
 ## Related
 
+- [Keep viewer comments private](/docs/guides/private-comments)
 - [Create and share links](/docs/guides/create-and-share-links)
 - [Email OTP gate](/docs/guides/gate-email-otp)
 - [Audit log](/docs/guides/audit-log)

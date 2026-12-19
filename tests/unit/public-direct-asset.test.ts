@@ -294,7 +294,7 @@ test("only originals the viewer shows count as viewable", () => {
 
 test("the file route refuses a forbidden original before it signs a URL", () => {
   const source = readFileSync(
-    path.join(process.cwd(), "src/app/api/public/links/file/route.ts"),
+    path.join(process.cwd(), "src/app/api/public/links/file/handler.ts"),
     "utf8",
   );
   const gate = source.search(

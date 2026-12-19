@@ -1,0 +1,97 @@
+---
+title: "Download a large data room as one ZIP"
+description: "Prepare a data room or folder with more than 100 files or 500 MiB as one ZIP in the background, follow its progress, download it within 24 hours, and understand when DocKosha refuses."
+---
+
+A data room or folder ZIP downloads straight away when it holds up to 100 files and up to 500 MiB. A larger one is prepared as **one ZIP in the background** instead, and you download it when it is ready.
+
+The background ZIP is part of DocKosha's open-source core. It works for workspace members on the data room page and for viewers on a room link that allows downloads.
+
+## Who can use it
+
+- **Workspace members** who can open the data room: the owner, a member with access to all rooms, or a member of this room.
+- **Viewers** on a data room link with **Allow downloads** on. Their ZIP holds only the files their [access rules](/docs/guides/access-lists) grant them, as with any room download.
+
+## Prepare and download the ZIP
+
+1. Choose **Download entire data room (.zip)**, or **Download this folder (.zip)** for the folder you are in.
+2. When the selection is over 100 files or 500 MiB, a panel opens: _Large download_ — "This is too large to download straight away. We can prepare it as one ZIP file in the background."
+3. Select **Prepare ZIP**.
+4. The panel shows _Preparing your ZIP_, a progress bar and the count, for example "1,250 of 4,000 files". You can keep browsing while it works.
+5. When it says _Your ZIP is ready_, select **Download ZIP**.
+
+On a link that requires a watermark, a direct download can also be too large when the watermarked copies of its files would pass 450 MiB. The same panel then offers the background ZIP.
+
+The ZIP stays available for **24 hours** after it is ready. After that the panel says "This ZIP has expired. Prepare a new one to download the room.", and **Prepare a new ZIP** starts again.
+
+Only the person who asked sees the ZIP. For a member, that is their own account. For a viewer, it is the browser they asked from. Asking again for the same room or folder while a ZIP is being prepared, or while it is ready, shows that same ZIP rather than starting another.
+
+Members see the panel in English. Viewers see it in the link's language: English, French, Spanish or German.
+
+## What the ZIP contains
+
+- The room's or folder's files with their folder paths, as in a direct download.
+- Files are stored without compression, so the ZIP is about as large as the files in it. A very large ZIP uses the ZIP64 format.
+- On a link that requires a watermark, each eligible file carries the watermark under the link's rules, the same as a direct download. See [watermarking](/docs/guides/watermarking).
+
+A background ZIP is complete or it is not made at all. If a required watermark cannot be added to one file, the ZIP fails and no archive is created. This differs from a direct ZIP download, which leaves that file out and lists it in `_MISSING_FILES.txt`.
+
+## Limits
+
+| Limit                                     | Value                                        |
+| ----------------------------------------- | -------------------------------------------- |
+| Direct download, no background ZIP needed | Up to 100 files and up to 500 MiB            |
+| Most one background ZIP can hold          | 20,000 files and 10 GiB, each limit included |
+| How long a ready ZIP is kept              | 24 hours                                     |
+
+A selection over either background limit is refused before any work starts. The panel says _This room is too large for one download_ and names the limit:
+
+- "It has more than 20,000 files, the most one ZIP can hold. Download it one folder at a time instead."
+- "It is larger than 10 GiB, the most one ZIP can hold. Download it one folder at a time instead."
+
+If the room grows past a limit while the ZIP is being prepared, the ZIP stops with "This room is now larger than one ZIP can hold."
+
+A viewer's download counts toward the workspace's public bandwidth. On the Free plan, a download that would pass the 2 GB monthly cap is refused. See [plans and limits](/docs/how-it-works/plans-and-limits).
+
+## Links whose watermark includes the viewer's IP address
+
+DocKosha never stores IP addresses. A background ZIP is prepared after the request, so it cannot carry the viewer's IP address in a watermark. When a room link's watermark includes the viewer's IP, the background ZIP is refused:
+
+> This room can’t be prepared as one ZIP. This link’s watermark needs your IP address, which DocKosha never stores, so a large room can’t be prepared in the background. Smaller selections, such as a single folder, still download directly.
+
+Direct downloads of up to 100 files and 500 MiB keep working on that link, with the IP address in the watermark.
+
+The owner sees the same limitation in the link's watermark settings, under the IP address option of a data room link. If viewers need the whole room as one ZIP, turn off the IP address line, or share smaller folders.
+
+## Access is checked the whole way
+
+DocKosha repeats the requester's access check at every step of the work and again when the ZIP is downloaded. The ZIP stops, or the download is refused, when:
+
+- the link is revoked or has expired, or its password changed;
+- **Allow downloads** is turned off;
+- the data room is disabled;
+- the viewer's email is no longer allowed, or a required NDA signature is missing;
+- the member lost access to the room.
+
+The panel then says "Your access to this room changed, so the ZIP was stopped." or "You no longer have access to this room, so the ZIP can’t be prepared or downloaded." An archive that stops is deleted; no partial ZIP is ever offered.
+
+## When something goes wrong
+
+| What the panel says                                                                                 | What to do                                                                           |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| "A file in this room is no longer available, so the ZIP couldn’t be completed."                     | Check the room's files, then select **Try again**.                                   |
+| "A required watermark couldn’t be added to one of the files, so no ZIP was created."                | Select **Try again**. If it repeats, contact the owner.                              |
+| "Preparing the ZIP took too long. Please try again."                                                | Select **Try again**.                                                                |
+| "Something went wrong while preparing the ZIP. Please try again."                                   | Select **Try again**.                                                                |
+| "This room is too large to download in one go right now. Download it one folder at a time instead." | Background work is switched off on this installation. Download one folder at a time. |
+
+**Try again** appears when asking again can help. After a change in access or a limit, it does not appear: close the panel, and start a new download once the cause is fixed.
+
+On a self-hosted installation, background ZIPs are prepared by the background job runner. See the [architecture guide](/docs/self-hosting/architecture).
+
+## Related
+
+- [Download and screenshot controls](/docs/guides/download-and-screenshot-controls)
+- [Watermarking](/docs/guides/watermarking)
+- [Room, folder, and document access lists](/docs/guides/access-lists)
+- [Create a data room](/docs/guides/create-a-data-room)

@@ -214,11 +214,11 @@ test("local without PLAYWRIGHT=true does not allow headless browsers", () => {
 
 test("the events route filters bots before recording, with headless browsers allowed only by the local test allowance", () => {
   const routeSource = readFileSync(
-    path.join(process.cwd(), "src/app/api/public/events/route.ts"),
+    path.join(process.cwd(), "src/app/api/public/events/handler.ts"),
     "utf8",
   );
   const postHandler = routeSource.slice(
-    routeSource.indexOf("export async function POST"),
+    routeSource.indexOf("export const handleEvents"),
   );
   const allowance = postHandler.indexOf("isLocalHeadlessAllowed(req.headers)");
   const botCheck = postHandler.indexOf("isProbablyBot(req.headers");
