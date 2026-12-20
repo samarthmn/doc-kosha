@@ -1,4 +1,5 @@
 import {
+  GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -79,6 +80,20 @@ export const putTestObject = async (
       ContentType: "application/octet-stream",
     }),
   );
+};
+
+/** The bytes of a local test object. */
+export const readTestObject = async (
+  object: TestStorageObject,
+): Promise<Uint8Array> => {
+  const result = await getLocalClient().send(
+    new GetObjectCommand({
+      Bucket: bucket,
+      Key: toR2Key(object.logicalBucket, object.path),
+    }),
+  );
+  if (!result.Body) throw new Error("empty object body");
+  return result.Body.transformToByteArray();
 };
 
 export const expectTestObjectExists = async (

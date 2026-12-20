@@ -1,15 +1,18 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { STORAGE_BUCKET_NAME } from "../../src/lib/constants";
+import {
+  CONVERTED_STORAGE_BUCKET_NAME,
+  STORAGE_BUCKET_NAME,
+} from "../../src/lib/constants";
 import { describeConversionFailure } from "../../src/lib/conversionFailure";
 import type { Database } from "../../src/types/generated/supabase";
 import { getAuthUserIdByEmail } from "./helpers/db";
 import { getE2EEnv } from "./helpers/env";
 import { provisionCoreWorkspace } from "./helpers/provision";
-import { putTestObject } from "./helpers/storage";
+import { putTestObject, readTestObject } from "./helpers/storage";
 
 // Sprint 3 (DK-70), task 10: the job tick and the dead list need the
 // processor secret; the time controls do not exist outside staging; a job
@@ -98,21 +101,33 @@ const makePdf = async (pages: number) => {
 };
 
 /**
- * The document claim id `document.convert` takes for one attempt of a job
- * (round 3, finding a): a version-5-shaped UUID fixed by the job id and the
- * attempt number, as `jobAttemptClaimId` in src/server/jobs/documentConvert.ts.
+ * Claim ids `document.convert` takes for its attempts (rounds 3 and 4,
+ * finding a and F1), as in src/server/jobs/documentConvert.ts. The first 16
+ * hex digits are a tag fixed by the job id and the attempt number (version
+ * nibble 5); the last 16 are random for every claim (RFC variant), so a job
+ * restarted under the same key never repeats a claim id. The dead hook
+ * recognises the job's own claims by the tag.
  */
-const jobAttemptClaimId = (jobId: string, attempt: number): string => {
+const jobAttemptClaimTag = (jobId: string, attempt: number): string => {
   const hex = createHash("sha256")
     .update(`document.convert:${jobId}:${attempt}`)
     .digest("hex");
-  const variant = ((Number.parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 12)}5${hex.slice(13, 16)}`;
+};
+const claimTagOf = (claimId: string): string =>
+  claimId.replace(/-/g, "").toLowerCase().slice(0, 16);
+/** A claim id of the shape the product writes: the tag, then a random half. */
+const jobAttemptClaimId = (jobId: string, attempt: number): string => {
+  const tag = jobAttemptClaimTag(jobId, attempt);
+  const random = randomBytes(8);
+  random[0] = (random[0] & 0x3f) | 0x80;
+  const rest = random.toString("hex");
   return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    `5${hex.slice(13, 16)}`,
-    `${variant}${hex.slice(17, 20)}`,
-    hex.slice(20, 32),
+    tag.slice(0, 8),
+    tag.slice(8, 12),
+    tag.slice(12, 16),
+    rest.slice(0, 4),
+    rest.slice(4, 16),
   ].join("-");
 };
 
@@ -536,6 +551,12 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
         ageMs: OWN_AGE_MS,
         expected: "in_progress",
       },
+      {
+        name: "another job's live claim (same shape, its own tag), same age",
+        claim: () => jobAttemptClaimId(randomUUID(), 2),
+        ageMs: OWN_AGE_MS,
+        expected: "in_progress",
+      },
     ];
     const prepared: { name: string; jobId: string; documentId: string }[] = [];
     for (const entry of cases) {
@@ -631,7 +652,7 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
     }
   });
 
-  test("a conversion retry restarted under the same key, after the job converted the file before, converts again (round 3 a)", async () => {
+  test("a conversion retry restarted under the same key, after the job converted the file before, converts again (round 3 a, round 4 F1)", async () => {
     test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no retries");
     test.setTimeout(180_000);
     // Claim ids are fixed by the job id and the attempt number since round 3.
@@ -706,15 +727,40 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
           .single()
       ).data;
 
+    const candidates = async () =>
+      (
+        await db()
+          .from("document_artifact_candidates" as never)
+          .select("producer_token, phase, storage_path")
+          .eq("document_id", document.id)
+          .order("registered_at")
+      ).data as unknown as {
+        producer_token: string;
+        phase: string;
+        storage_path: string;
+      }[];
+    const sha = (bytes: Uint8Array) =>
+      createHash("sha256").update(bytes).digest("hex");
+
     const first = await enqueueWithKey(false);
     const firstRun = await runUntilFinished(first.id);
     const converted = await documentState();
     expect(firstRun.status).toBe("succeeded");
     expect(converted?.conversion_status).toBe("completed");
+    const firstPath = converted!.converted_storage_path!;
+    const firstClaim = firstPath
+      .split("/")
+      .pop()!
+      .replace(/\.pdf$/, "");
     expect(
-      converted?.converted_storage_path,
-      "the first run's PDF is named by its claim id",
-    ).toContain(jobAttemptClaimId(first.id, 1));
+      claimTagOf(firstClaim),
+      "the first run's PDF is named by a claim of attempt 1",
+    ).toBe(jobAttemptClaimTag(first.id, 1));
+    const firstObject = {
+      logicalBucket: CONVERTED_STORAGE_BUCKET_NAME,
+      path: firstPath,
+    } as const;
+    const firstHash = sha(await readTestObject(firstObject));
 
     // The same version fails again for a passing reason: the runner leaves
     // the document pending and the finished job is restarted.
@@ -733,5 +779,40 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
     );
     expect(secondRun.status).toBe("succeeded");
     expect(after?.conversion_status).toBe("completed");
+
+    // The restarted run's PDF has its own object and registration; the
+    // first run's PDF is still there, unchanged.
+    const secondPath = after!.converted_storage_path!;
+    const secondClaim = secondPath
+      .split("/")
+      .pop()!
+      .replace(/\.pdf$/, "");
+    const registered = await candidates();
+    const firstHashAfter = sha(await readTestObject(firstObject));
+    const secondHash = sha(
+      await readTestObject({
+        logicalBucket: CONVERTED_STORAGE_BUCKET_NAME,
+        path: secondPath,
+      }),
+    );
+    console.log(
+      `[fact] round 4 F1: first PDF ${firstClaim}, second PDF ${secondClaim}; registrations ${JSON.stringify(registered.map((c) => `${c.producer_token} ${c.phase}`))}; first PDF unchanged ${firstHashAfter === firstHash}`,
+    );
+    expect(secondPath, "a new object").not.toBe(firstPath);
+    expect(claimTagOf(secondClaim), "a claim of attempt 1 again").toBe(
+      jobAttemptClaimTag(first.id, 1),
+    );
+    expect(registered.map((c) => c.producer_token)).toEqual([
+      firstClaim,
+      secondClaim,
+    ]);
+    expect(registered.map((c) => c.storage_path)).toEqual([
+      firstPath,
+      secondPath,
+    ]);
+    expect(firstHashAfter, "the first run's PDF is not overwritten").toBe(
+      firstHash,
+    );
+    expect(secondHash).toEqual(expect.any(String));
   });
 });
