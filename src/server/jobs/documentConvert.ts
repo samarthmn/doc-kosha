@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   BACKGROUND_JOB_DEFAULT_MAX_ATTEMPTS,
@@ -88,6 +89,48 @@ const settledOutcome = (
   return null;
 };
 
+/**
+ * The document claim id for one attempt of this job: a UUID fixed by the job
+ * and the attempt number, so `onDead` can tell a claim this job took from
+ * another worker's.
+ */
+const jobAttemptClaimId = (jobId: string, attempt: number): string => {
+  const hex = createHash("sha256")
+    .update(`${DOCUMENT_CONVERT_JOB_TYPE}:${jobId}:${attempt}`)
+    .digest("hex");
+  const variant = ((Number.parseInt(hex[16] ?? "0", 16) & 0x3) | 0x8).toString(
+    16,
+  );
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `5${hex.slice(13, 16)}`,
+    `${variant}${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join("-");
+};
+
+/**
+ * True when `claimId` was taken by an attempt of this job whose worker is no
+ * longer running it. On `lease_expired` every attempt so far stopped (the
+ * current claim of the job runs no step). On the other dead paths the current
+ * attempt's worker returned or may still be running, so only the earlier
+ * attempts count.
+ */
+const isOwnStoppedClaim = (
+  job: { id: string; attempts: number },
+  code: string,
+  claimId: string | null,
+): boolean => {
+  if (!claimId) return false;
+  const lastStopped =
+    code === "lease_expired" ? job.attempts : job.attempts - 1;
+  for (let attempt = 1; attempt <= lastStopped; attempt += 1) {
+    if (jobAttemptClaimId(job.id, attempt) === claimId) return true;
+  }
+  return false;
+};
+
 const asEngineCode = (code: string | null | undefined): EngineErrorCode => {
   const parsed = engineErrorCodeSchema.safeParse(code);
   return parsed.success ? parsed.data : "internal_error";
@@ -131,7 +174,7 @@ export const documentConvertJobHandler: JobHandler<
   stepTimeoutMs: DOCUMENT_PROCESSING_OPERATION_TIMEOUT_MS,
   maxAttempts: BACKGROUND_JOB_DEFAULT_MAX_ATTEMPTS,
 
-  async runStep({ payload, deadlineAt }) {
+  async runStep({ job, payload, deadlineAt }) {
     const before = await readDocumentState(payload);
     const settledBefore = settledOutcome(before, payload);
     if (settledBefore || !before)
@@ -150,7 +193,7 @@ export const documentConvertJobHandler: JobHandler<
 
     const attempt = await runConversionRetryAttempt(
       { documentId: payload.documentId, workspaceId: payload.workspaceId },
-      { deadlineAt },
+      { deadlineAt, claimId: jobAttemptClaimId(job.id, job.attempts) },
     );
 
     const after = await readDocumentState(payload);
@@ -175,20 +218,24 @@ export const documentConvertJobHandler: JobHandler<
     }
   },
 
-  async onDead({ payload, code }) {
+  async onDead({ job, payload, code }) {
     if (!payload) return;
     // Retries are over: record the final reason where the document screens
     // read it. Only a document still waiting on this version is touched:
     // `pending` and unclaimed, or `in_progress` under a claim whose worker
-    // stopped (older than the processing lease), guarded on that exact
-    // claim. A live claim is left to its worker, which settles it.
+    // stopped, guarded on that exact claim. A claim stopped when it is older
+    // than the processing lease, or when an attempt of this job took it and
+    // that attempt's worker no longer runs it (the job lease can run out
+    // before the document lease). Any other live claim is left to its
+    // worker, which settles it.
     const state = await readDocumentState(payload);
     if (!state || state.storagePath !== payload.storagePath) return;
     const waiting =
       state.conversionStatus === "pending" && state.claimId == null;
     const stoppedClaim =
       state.conversionStatus === "in_progress" &&
-      isProcessingClaimStale(state.updatedAt);
+      (isProcessingClaimStale(state.updatedAt) ||
+        isOwnStoppedClaim(job, code, state.claimId));
     if (!waiting && !stoppedClaim) return;
 
     const supabase = createSupabaseServiceClient();

@@ -61,11 +61,27 @@ const conversionRetryIdempotencyKey = (
 ): string =>
   `${documentId}:${createHash("sha256").update(storagePath).digest("hex")}`;
 
-/** A conversion attempt the `document.convert` job is running right now. */
-type ConversionJobRun = { code: EngineErrorCode | null };
+/**
+ * A conversion attempt the `document.convert` job is running right now.
+ * `claimId` is the claim id the job chose for this attempt; the attempt's
+ * claim takes it once, so the job can later recognise a claim it took itself.
+ */
+type ConversionJobRun = {
+  code: EngineErrorCode | null;
+  claimId: string | null;
+};
 const conversionJobRuns = new Map<string, ConversionJobRun>();
 const conversionRunKey = (job: DocumentProcessingJob): string =>
   `${job.workspaceId}:${job.documentId}`;
+
+/** The job attempt's own claim id, handed out once, else null. */
+const takeJobClaimId = (job: DocumentProcessingJob): string | null => {
+  const run = conversionJobRuns.get(conversionRunKey(job));
+  if (!run?.claimId) return null;
+  const claimId = run.claimId;
+  run.claimId = null;
+  return claimId;
+};
 
 /**
  * Enqueues (or finds) the retry job for this document version. Returns true
@@ -130,10 +146,13 @@ const scheduleConversionRetry = async (input: {
  */
 export const runConversionRetryAttempt = async (
   job: DocumentProcessingJob,
-  options: { deadlineAt: number },
+  options: { deadlineAt: number; claimId?: string },
 ): Promise<{ code: EngineErrorCode | null }> => {
   const key = conversionRunKey(job);
-  const run: ConversionJobRun = { code: null };
+  const run: ConversionJobRun = {
+    code: null,
+    claimId: options.claimId ?? null,
+  };
   conversionJobRuns.set(key, run);
   try {
     await processDocumentProcessingJob(
@@ -180,7 +199,9 @@ export const isConversionRetryPending = async (
   );
 };
 
-const createRunnerDependencies = (): DocumentProcessingDependencies => {
+const createRunnerDependencies = (
+  runJob: DocumentProcessingJob,
+): DocumentProcessingDependencies => {
   const supabase = createSupabaseServiceClient();
 
   return {
@@ -426,7 +447,7 @@ const createRunnerDependencies = (): DocumentProcessingDependencies => {
     convertToPdf: convertToPdfDirect,
     countPdfPages: documentProcessingProvider.pageCount,
     uploadPdf: putBuffer,
-    createClaimId: randomUUID,
+    createClaimId: () => takeJobClaimId(runJob) ?? randomUUID(),
     createCandidateToken: randomUUID,
     nowIso: () => new Date().toISOString(),
     nowMs: Date.now,
@@ -524,7 +545,7 @@ const runDocumentProcessing = async (
   job: DocumentProcessingJob,
   options: DocumentProcessingOptions,
 ): Promise<void> => {
-  const runner = createDocumentProcessingRunner(createRunnerDependencies());
+  const runner = createDocumentProcessingRunner(createRunnerDependencies(job));
   await runner(job, options);
 };
 
