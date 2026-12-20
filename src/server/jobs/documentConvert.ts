@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import {
   BACKGROUND_JOB_DEFAULT_MAX_ATTEMPTS,
@@ -90,24 +90,41 @@ const settledOutcome = (
 };
 
 /**
- * The document claim id for one attempt of this job: a UUID fixed by the job
- * and the attempt number, so `onDead` can tell a claim this job took from
- * another worker's.
+ * Document claim ids of this job's attempts: UUID-shaped, the first half a
+ * tag fixed by the job and the attempt number (the first half of the round 3
+ * id, version nibble 5), the second half random. The tag lets `onDead` tell
+ * a claim this job took from another worker's (a random UUID matches a tag
+ * with odds of 1 in 2^60). The random half keeps every claim id unique, also
+ * when a finished job is restarted under the same key and counts its
+ * attempts from 1 again: the claim id names the converted PDF's object and
+ * its artifact registration, so it must never repeat.
  */
-const jobAttemptClaimId = (jobId: string, attempt: number): string => {
+const jobAttemptClaimTag = (jobId: string, attempt: number): string => {
   const hex = createHash("sha256")
     .update(`${DOCUMENT_CONVERT_JOB_TYPE}:${jobId}:${attempt}`)
     .digest("hex");
-  const variant = ((Number.parseInt(hex[16] ?? "0", 16) & 0x3) | 0x8).toString(
-    16,
-  );
+  return `${hex.slice(0, 12)}5${hex.slice(13, 16)}`;
+};
+
+const newJobAttemptClaimId = (jobId: string, attempt: number): string => {
+  const tag = jobAttemptClaimTag(jobId, attempt);
+  const random = randomBytes(8);
+  // RFC 9562 variant in the high bits of the second half.
+  random[0] = ((random[0] ?? 0) & 0x3f) | 0x80;
+  const rest = random.toString("hex");
   return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    `5${hex.slice(13, 16)}`,
-    `${variant}${hex.slice(17, 20)}`,
-    hex.slice(20, 32),
+    tag.slice(0, 8),
+    tag.slice(8, 12),
+    tag.slice(12, 16),
+    rest.slice(0, 4),
+    rest.slice(4, 16),
   ].join("-");
+};
+
+/** The tag half of a claim id (its first 16 hex digits), or null. */
+const claimTagOf = (claimId: string): string | null => {
+  const hex = claimId.replace(/-/g, "").toLowerCase();
+  return /^[0-9a-f]{32}$/.test(hex) ? hex.slice(0, 16) : null;
 };
 
 /**
@@ -115,18 +132,22 @@ const jobAttemptClaimId = (jobId: string, attempt: number): string => {
  * longer running it. On `lease_expired` every attempt so far stopped (the
  * current claim of the job runs no step). On the other dead paths the current
  * attempt's worker returned or may still be running, so only the earlier
- * attempts count.
+ * attempts count. A claim left by an earlier run of a restarted job carries
+ * the same tags; that run has finished, so its worker stopped too.
  */
 const isOwnStoppedClaim = (
   job: { id: string; attempts: number },
   code: string,
   claimId: string | null,
 ): boolean => {
-  if (!claimId) return false;
+  const tag = claimId ? claimTagOf(claimId) : null;
+  if (!tag) return false;
   const lastStopped =
     code === "lease_expired" ? job.attempts : job.attempts - 1;
   for (let attempt = 1; attempt <= lastStopped; attempt += 1) {
-    if (jobAttemptClaimId(job.id, attempt) === claimId) return true;
+    if (jobAttemptClaimTag(job.id, attempt) === tag) {
+      return true;
+    }
   }
   return false;
 };
@@ -193,7 +214,7 @@ export const documentConvertJobHandler: JobHandler<
 
     const attempt = await runConversionRetryAttempt(
       { documentId: payload.documentId, workspaceId: payload.workspaceId },
-      { deadlineAt, claimId: jobAttemptClaimId(job.id, job.attempts) },
+      { deadlineAt, claimId: newJobAttemptClaimId(job.id, job.attempts) },
     );
 
     const after = await readDocumentState(payload);
