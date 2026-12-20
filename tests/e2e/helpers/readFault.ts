@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect } from "@playwright/test";
 import { getE2EEnv } from "./env";
@@ -20,11 +20,31 @@ import { getE2EEnv } from "./env";
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0"]);
 const PROBE_PATH = "/link_alc_allowed_documents_groups";
 
-const dbContainer = (): string => {
+const localProjectId = (): string => {
   const config = readFileSync("supabase/config.toml", "utf8");
   const projectId = config.match(/^project_id\s*=\s*"([^"]+)"/m)?.[1];
   if (!projectId) throw new Error("supabase/config.toml has no project_id");
-  return `supabase_db_${projectId}`;
+  return projectId;
+};
+const dbContainer = (): string => `supabase_db_${localProjectId()}`;
+const restContainer = (): string => `supabase_rest_${localProjectId()}`;
+
+/** PostgREST's log lines since `since` (an ISO time; it logs to stderr). */
+const restLogLines = (since: string): string[] => {
+  const logs = spawnSync(
+    "docker",
+    ["logs", "--since", since, restContainer()],
+    {
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
+  if (logs.status !== 0) {
+    throw new Error(`docker logs failed: ${logs.stderr || logs.error}`);
+  }
+  return `${logs.stdout}${logs.stderr}`
+    .split("\n")
+    .filter((line) => line.trim() !== "");
 };
 
 const sql = (statement: string): string => {
@@ -150,6 +170,7 @@ export const withOneFailedRead = async <T>(
     disarm(path);
     return { result, fired: used };
   } finally {
+    const cleanupStartedAt = new Date(Date.now() - 1_000).toISOString();
     sql(`delete from e2e_fault.armed;
       alter role authenticator reset pgrst.db_pre_request;
       notify pgrst, 'reload config';`);
@@ -166,5 +187,24 @@ export const withOneFailedRead = async <T>(
       )
       .toBe(200);
     sql("drop schema if exists e2e_fault cascade;");
+    // Each config or schema reload re-creates PostgREST's connection pool,
+    // and a request in flight meanwhile gets a 502 from the gateway. Return
+    // only once the reloads have settled: the drop's schema reload is
+    // logged, the log stays unchanged between two reads, and a read passes.
+    let seen = -1;
+    await expect
+      .poll(
+        async () => {
+          const lines = restLogLines(cleanupStartedAt);
+          const settled =
+            lines.length === seen &&
+            /Schema cache loaded/.test(lines.at(-1) ?? "") &&
+            (await probeStatus()) === 200;
+          seen = lines.length;
+          return settled;
+        },
+        { timeout: 30_000, intervals: [1_000] },
+      )
+      .toBe(true);
   }
 };
