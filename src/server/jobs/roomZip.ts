@@ -63,6 +63,7 @@ import {
   type RoomZipSelectionEntry,
 } from "@/modules/room-zip/server/selection";
 import {
+  currentRoomZipWatermarkDigest,
   resolveRoomZipWatermark,
   watermarkedRoomZipFile,
   type RoomZipWatermark,
@@ -475,6 +476,13 @@ const planRun = async (
     return fail("limit_exceeded");
   }
 
+  // The watermark this run draws, as resolved now.
+  const watermarkDigest = await currentRoomZipWatermarkDigest({
+    supabase,
+    link: access.link,
+    verifiedEmail: access.verifiedEmail,
+  });
+
   const plan = entries.map(toPlanEntry);
   for (let page = 0; page * PLAN_PAGE_SIZE < plan.length; page += 1) {
     const body = Buffer.from(
@@ -526,6 +534,7 @@ const planRun = async (
       folderId: payload.folderId,
       entries,
       watermark: access.link,
+      watermarkDigest,
     }),
   });
   if (!saved) {

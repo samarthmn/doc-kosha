@@ -54,6 +54,7 @@ import {
   type RoomZipWatermarkSettings,
 } from "@/modules/room-zip/server/access";
 import { loadRoomZipSelection } from "@/modules/room-zip/server/selection";
+import { currentRoomZipWatermarkDigest } from "@/modules/room-zip/server/watermark";
 import { roomZipJobView } from "@/modules/room-zip/server/view";
 import {
   ROOM_ZIP_REFUSAL_CODES,
@@ -117,6 +118,9 @@ const backgroundUnavailable = () =>
 
 // --- Request ---------------------------------------------------------------
 
+/** The link settings a required watermark is resolved from. */
+type RoomZipWatermarkLink = RoomZipWatermarkSettings & { workspace_id: string };
+
 type Selected =
   | { ok: true; totalFiles: number; fingerprint: string }
   | { ok: false; response: Response };
@@ -129,7 +133,8 @@ const selectWithinCeilings = async (params: {
   folderId: string | null;
   permissions: RoomLinkPermissions;
   /** The link's watermark settings (members: null). */
-  watermark: RoomZipWatermarkSettings | null;
+  watermark: RoomZipWatermarkLink | null;
+  verifiedEmail: string | null;
 }): Promise<Selected> => {
   const result = await loadRoomZipSelection({
     supabase: createSupabaseServiceClient(),
@@ -204,6 +209,11 @@ const selectWithinCeilings = async (params: {
       folderId: params.folderId,
       entries,
       watermark: params.watermark,
+      watermarkDigest: await currentRoomZipWatermarkDigest({
+        supabase: createSupabaseServiceClient(),
+        link: params.watermark,
+        verifiedEmail: params.verifiedEmail,
+      }),
     }),
   };
 };
@@ -415,7 +425,8 @@ const archiveStillMatches = async (
   record: RoomZipRecord,
   access: {
     permissions: RoomLinkPermissions;
-    watermark: RoomZipWatermarkSettings | null;
+    watermark: RoomZipWatermarkLink | null;
+    verifiedEmail: string | null;
   },
 ): Promise<Response | null> => {
   if (!record.access_fingerprint) return outOfDateResponse();
@@ -444,6 +455,13 @@ const archiveStillMatches = async (
     folderId: record.folder_id,
     entries: result.selection.entries,
     watermark: access.watermark,
+    // The watermark as it would be drawn now: an in-place template edit
+    // makes the archive out of date.
+    watermarkDigest: await currentRoomZipWatermarkDigest({
+      supabase: createSupabaseServiceClient(),
+      link: access.watermark,
+      verifiedEmail: access.verifiedEmail,
+    }),
   });
   return current === record.access_fingerprint ? null : outOfDateResponse();
 };
@@ -574,6 +592,7 @@ export const handleMemberRoomZipRequest = (req: NextRequest) =>
       folderId,
       permissions: { restricted: false },
       watermark: null,
+      verifiedEmail: null,
     });
     if (!selected.ok) return selected.response;
 
@@ -643,6 +662,7 @@ export const handleMemberRoomZipFile = (req: NextRequest) =>
       return archiveStillMatches(record, {
         permissions: { restricted: false },
         watermark: null,
+        verifiedEmail: null,
       });
     });
     if (!archive.ok) return archive.response;
@@ -718,6 +738,7 @@ export const handlePublicRoomZipRequest = (req: NextRequest) =>
       folderId,
       permissions,
       watermark: link,
+      verifiedEmail: viewer.verifiedEmail,
     });
     if (!selected.ok) return selected.response;
 
@@ -831,7 +852,11 @@ export const handlePublicRoomZipFile = (req: NextRequest) =>
     // The access decided above, on this request's own cookies, must still
     // give exactly what the archive holds.
     const archive = await archiveUrl(record, () =>
-      archiveStillMatches(record, { permissions, watermark: link }),
+      archiveStillMatches(record, {
+        permissions,
+        watermark: link,
+        verifiedEmail: viewer.verifiedEmail,
+      }),
     );
     if (!archive.ok) return archive.response;
 

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "crypto";
 import {
   BRANDING_ASSETS_BUCKET_NAME,
   BRANDING_LOGO_MAX_FILE_SIZE_BYTES,
@@ -126,6 +127,53 @@ export const resolveRoomZipWatermark = async (params: {
     ),
     dynamicValues,
   };
+};
+
+/**
+ * A digest of what a resolved watermark draws: its definition, its image
+ * bytes and which dynamic lines it has (not their values). It changes when a
+ * template is edited in place, its image is replaced, the branding changes or
+ * a dynamic line is turned on or off.
+ */
+export const roomZipWatermarkDigest = (watermark: RoomZipWatermark): string =>
+  createHash("sha256")
+    .update(
+      JSON.stringify({
+        definition: watermark.definition,
+        image: watermark.imageBytes
+          ? createHash("sha256")
+              .update(new Uint8Array(watermark.imageBytes))
+              .digest("hex")
+          : null,
+        imageContentType: watermark.imageContentType ?? null,
+        lines: Object.keys(watermark.dynamicValues).sort(),
+      }),
+    )
+    .digest("base64url");
+
+/**
+ * The digest of the link's required watermark as it would be drawn now for
+ * this viewer, or null when the link requires none (members: null).
+ */
+export const currentRoomZipWatermarkDigest = async (params: {
+  supabase: ServiceClient;
+  link:
+    | (Parameters<typeof resolveRoomZipWatermark>[0]["link"] & {
+        apply_watermark: boolean | null;
+      })
+    | null;
+  verifiedEmail: string | null;
+}): Promise<string | null> => {
+  if (!params.link?.apply_watermark) return null;
+  return roomZipWatermarkDigest(
+    await resolveRoomZipWatermark({
+      supabase: params.supabase,
+      link: params.link,
+      verifiedEmail: params.verifiedEmail,
+      // The digest names the dynamic lines, not their values.
+      requestedAt: new Date(0),
+    }),
+  );
 };
 
 export type WatermarkedFileResult =

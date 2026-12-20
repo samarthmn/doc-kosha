@@ -103,11 +103,13 @@ export type RoomZipWatermarkSettings = {
 /**
  * A non-secret keyed digest of what an archive holds under the requester's
  * access: its scope, every file (document id, file version, watermarked or
- * not) and the link's required watermark settings (members: none). The job
- * stores it when it lists the files; the file route computes it again from
- * the requester's current access and hands the archive out only when both
- * match. (An IP line in the watermark refuses the background ZIP before
- * this, so it is not part of the digest.)
+ * not), the link's required watermark settings and the digest of the
+ * watermark as resolved (`roomZipWatermarkDigest`: template content, image,
+ * dynamic lines; members: none). The job stores it when it lists the files;
+ * the request and file routes compute it again from the requester's current
+ * access and reuse or hand out the archive only when both match. (An IP line
+ * in the watermark refuses the background ZIP before this, so it is not part
+ * of the digest.)
  */
 export const roomZipAccessFingerprint = (params: {
   scope: "room" | "folder";
@@ -118,12 +120,15 @@ export const roomZipAccessFingerprint = (params: {
     mode: "raw" | "watermark";
   }[];
   watermark: RoomZipWatermarkSettings | null;
+  /** `currentRoomZipWatermarkDigest` for the same link and viewer. */
+  watermarkDigest: string | null;
 }): string => {
   const watermark = params.watermark?.apply_watermark
     ? {
         id: params.watermark.watermark_id ?? null,
         email: Boolean(params.watermark.dynamic_watermark_email),
         datetime: Boolean(params.watermark.dynamic_watermark_datetime),
+        digest: params.watermarkDigest,
       }
     : null;
   const files = params.entries
@@ -132,7 +137,7 @@ export const roomZipAccessFingerprint = (params: {
   return createHmac("sha256", serverEnv.COOKIE_SECRET)
     .update(
       JSON.stringify({
-        v: 1,
+        v: 2,
         scope: params.scope,
         folderId: params.scope === "folder" ? params.folderId : null,
         watermark,
