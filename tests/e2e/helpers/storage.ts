@@ -1,4 +1,5 @@
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -78,6 +79,18 @@ export const putTestObject = async (
       Key: toR2Key(object.logicalBucket, object.path),
       Body: body,
       ContentType: "application/octet-stream",
+    }),
+  );
+};
+
+/** Removes a local test object. */
+export const deleteTestObject = async (
+  object: TestStorageObject,
+): Promise<void> => {
+  await getLocalClient().send(
+    new DeleteObjectCommand({
+      Bucket: bucket,
+      Key: toR2Key(object.logicalBucket, object.path),
     }),
   );
 };
