@@ -31,6 +31,7 @@ import { getE2EEnv } from "./helpers/env";
 import { verifyPublicDocumentEmail } from "./helpers/links";
 import { provisionCoreWorkspace } from "./helpers/provision";
 import { uniqueEmail, uniqueName } from "./helpers/random";
+import { withOneFailedRead } from "./helpers/readFault";
 import { putTestObject } from "./helpers/storage";
 
 // Sprint 3 (DK-70), bug B7 (tasks 15 and 18): `nda/sign` runs the checks
@@ -595,6 +596,106 @@ test.describe(`Ground floor: nda/sign runs the link's checks first (B7, ${MODE})
     expect(results["password: signatures stored"]).toBe("1");
     expect(stored.every((n) => n === 0)).toBe(true);
     expect(mailed.every((n) => n === 0)).toBe(true);
+  });
+
+  test("room link: one failed room-rules read refuses the signature; nothing is stored or sent (round 3 b)", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    // The owner's reproduction (DK-70 round 3, finding b): after email
+    // verification the link's allow list is restricted to another address.
+    // Signing then answers 403. With one failure injected on the first
+    // room-rules read, 5eee59c let the same viewer sign (200), stored the
+    // signature and emailed the signed NDA naming the room, while room
+    // access still answered 403. A failed read must refuse the signature.
+    const room = await insertDataRoom({
+      workspaceId,
+      userId: ownerId,
+      name: uniqueName("B7 room read fault"),
+    });
+    const folder = await insertFolder({
+      workspaceId,
+      dataRoomId: room.id,
+      name: "Folder",
+      userId: ownerId,
+    });
+    const storagePath = `${workspaceId}/b7/${randomUUID()}.pdf`;
+    await putTestObject(
+      { logicalBucket: DATA_ROOM_STORAGE_BUCKET_NAME, path: storagePath },
+      await makePdf("B7 read fault"),
+    );
+    await insertDocumentFixture({
+      workspaceId,
+      createdBy: ownerId,
+      title: "in-read-fault.pdf",
+      storagePath,
+      dataRoomId: room.id,
+      folderId: folder.id,
+    });
+    const target = (linkId: string) => ({ linkId, dataRoomId: room.id });
+
+    const link = await ndaLink({ data_room_id: room.id, can_download: true });
+    const email = uniqueEmail("b7-room-read-fault");
+    // Positive control: a viewer on a link without an allow list signs and
+    // gets the signed NDA, so the mail check below has something to wait on.
+    const controlLink = await ndaLink({
+      data_room_id: room.id,
+      can_download: true,
+    });
+    const controlEmail = uniqueEmail("b7-room-read-fault-control");
+    const viewer = await browser.newContext();
+    const controlViewer = await browser.newContext();
+    try {
+      await verifyPublicDataRoomEmail({
+        request: viewer.request,
+        linkId: link.id,
+        dataRoomId: room.id,
+        email,
+      });
+      await addAllowedEmail({
+        workspaceId,
+        linkId: link.id,
+        email: uniqueEmail("b7-room-read-fault-other"),
+        userId: ownerId,
+      });
+      const normal = await sign(viewer.request, target(link.id));
+      const faulted = await withOneFailedRead("/link_alc_allowed_groups", () =>
+        sign(viewer.request, target(link.id)),
+      );
+      const roomAccess = await post(
+        viewer.request,
+        "/api/public/links/resolve",
+        target(link.id),
+      );
+
+      await verifyPublicDataRoomEmail({
+        request: controlViewer.request,
+        linkId: controlLink.id,
+        dataRoomId: room.id,
+        email: controlEmail,
+      });
+      const control = await sign(controlViewer.request, target(controlLink.id));
+      await expect
+        .poll(() => ndaEmailsTo(controlEmail), { timeout: 60_000 })
+        .toBe(1);
+
+      const stored = await signatureRows(link.id);
+      const mailed = await ndaEmailsTo(email);
+      console.log(
+        `[fact] round 3 b (${MODE}): normal ${said(normal)}; one failed rules read ${said(faulted.result)} (fault used: ${faulted.fired}); room access ${said(roomAccess)}; signatures ${stored}, NDA emails ${mailed}; control ${said(control)}`,
+      );
+      expect(said(normal)).toBe("403 EMAIL_NOT_ALLOWED");
+      expect(faulted.fired, "the injected read failure was used").toBe(true);
+      expect(said(faulted.result)).toBe("403 ALC_NOT_ALLOWED");
+      expect(roomAccess.status).toBe(403);
+      expect(stored, "no signature stored").toBe(0);
+      expect(mailed, "no NDA email sent").toBe(0);
+      expect(said(control)).toBe("200");
+      expect(await signatureRows(controlLink.id)).toBe(1);
+    } finally {
+      await viewer.close();
+      await controlViewer.close();
+    }
   });
 
   const openViewer = async (browser: Browser) => {

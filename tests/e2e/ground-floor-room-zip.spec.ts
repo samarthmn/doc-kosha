@@ -29,6 +29,7 @@ import {
 import { getE2EEnv } from "./helpers/env";
 import { provisionCoreWorkspace } from "./helpers/provision";
 import { uniqueEmail, uniqueName } from "./helpers/random";
+import { withOneFailedRead } from "./helpers/readFault";
 import { putTestObject } from "./helpers/storage";
 
 // Sprint 3 (DK-70), task 16 and owner decision 3: a room ZIP up to 100 files
@@ -1168,6 +1169,472 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
       ).not.toBe(200);
     } finally {
       await ready.viewer.close();
+    }
+  });
+
+  // Round 3 (DK-70), findings c and d. A watermarked background ZIP draws
+  // exactly the watermark it planned in step 1, and a ready ZIP is out of
+  // date once its watermark template is edited in place. Each room has 101
+  // PDFs (over the direct limit, as in the owner's reproduction), all
+  // watermarked.
+  const processorAuthorization = async (request: APIRequestContext) => {
+    for (const secret of processorSecrets()) {
+      const res = await request.post("/api/internal/jobs/process", {
+        headers: { authorization: `Bearer ${secret}` },
+        data: { wait: true, budgetMs: 0 },
+      });
+      if (res.status() === 200) return `Bearer ${secret}`;
+    }
+    throw new Error("no processor secret the server accepts");
+  };
+
+  type ZipJob = {
+    status: string;
+    steps: number;
+    attempts: number;
+    last_error_code: string | null;
+  };
+  const zipJob = async (jobId: string): Promise<ZipJob> =>
+    (
+      await db()
+        .from("background_jobs" as never)
+        .select("status, steps, attempts, last_error_code")
+        .eq("id", jobId)
+        .single()
+    ).data as unknown as ZipJob;
+
+  type ZipRecord = {
+    run_id: string;
+    status: string;
+    storage_key: string | null;
+    writer_state: Record<string, unknown> | null;
+  };
+  const zipRecord = async (jobId: string): Promise<ZipRecord> =>
+    (
+      await db()
+        .from("room_zip_jobs" as never)
+        .select("run_id, status, storage_key, writer_state")
+        .eq("job_id", jobId)
+        .single()
+    ).data as unknown as ZipRecord;
+
+  const watermarkedRoom = async (
+    browser: import("@playwright/test").Browser,
+    options: { text: string; email: boolean },
+  ) => {
+    const watermarkId = await insertWatermark(workspaceId, {
+      text: options.text,
+    });
+    const room = await insertDataRoom({
+      workspaceId,
+      userId: ownerId,
+      name: uniqueName("Watermarked ZIP"),
+    });
+    await insertDocumentRows({
+      workspaceId,
+      ownerId,
+      dataRoomId: room.id,
+      storagePath: pdfPath,
+      count: DIRECT_MAX_FILES + 1,
+      sizeBytes: () => pdfBytes.byteLength,
+    });
+    const link = await insertLink({
+      workspace_id: workspaceId,
+      data_room_id: room.id,
+      created_by: ownerId,
+      name: uniqueName("Watermarked ZIP link"),
+      apply_watermark: true,
+      watermark_id: watermarkId,
+      dynamic_watermark_email: options.email,
+      dynamic_watermark_datetime: false,
+      email_verification: true,
+      can_download: true,
+    });
+    const email = uniqueEmail("zip-watermark");
+    const viewer = await browser.newContext();
+    await verifyPublicDataRoomEmail({
+      request: viewer.request,
+      linkId: link.id,
+      dataRoomId: room.id,
+      email,
+    });
+    await enterRoom(viewer.request, link.id, room.id);
+    const requestZip = async (): Promise<string> => {
+      const requested = await post(
+        viewer.request,
+        "/api/public/links/room-zip/request",
+        { linkId: link.id, dataRoomId: room.id, scope: "room" },
+      );
+      expect(requested.status, JSON.stringify(requested.body)).toBeLessThan(
+        300,
+      );
+      return (requested.body.job as { jobId: string }).jobId;
+    };
+    const fetchFile = (jobId: string) =>
+      post(viewer.request, "/api/public/links/room-zip/file", {
+        linkId: link.id,
+        dataRoomId: room.id,
+        jobId,
+      });
+    const setLink = async (
+      patch: Database["public"]["Tables"]["links"]["Update"],
+    ) => {
+      const { error } = await db()
+        .from("links")
+        .update(patch)
+        .eq("id", link.id);
+      if (error) throw new Error(error.message);
+    };
+    return {
+      watermarkId,
+      room,
+      link,
+      email,
+      viewer,
+      requestZip,
+      fetchFile,
+      setLink,
+    };
+  };
+
+  /** Runs the job's first step only: the list is made, no file is written. */
+  const planOnly = async (request: APIRequestContext, jobId: string) => {
+    const authorization = await processorAuthorization(request);
+    await expect
+      .poll(
+        async () => {
+          await request.post("/api/internal/jobs/process", {
+            headers: { authorization },
+            data: { wait: true, budgetMs: 1 },
+          });
+          return Boolean((await zipRecord(jobId)).writer_state);
+        },
+        { timeout: 60_000, intervals: [250, 500, 1_000] },
+      )
+      .toBe(true);
+    const state = (await zipRecord(jobId)).writer_state as {
+      central?: unknown[];
+      pending?: unknown;
+    };
+    expect(
+      [state.central?.length ?? 0, state.pending ?? null],
+      "only the list is made; no file is written yet",
+    ).toEqual([0, null]);
+  };
+
+  // Counts the PDFs in an archive whose page content draws each needle as a
+  // text string (`(needle) Tj`). The watermark is a rotated grid clipped at
+  // the page edges, so text extraction gives fragments; the drawing
+  // operators hold every line whole.
+  const WATERMARK_COUNT = `
+import json, re, sys, zipfile, zlib
+needles = json.loads(sys.argv[2])
+counts = {n: 0 for n in needles}
+files = 0
+with zipfile.ZipFile(sys.argv[1]) as z:
+    for info in z.infolist():
+        if info.is_dir():
+            continue
+        files += 1
+        data = z.read(info)
+        content = b""
+        for m in re.finditer(rb"stream\\r?\\n(.*?)endstream", data, re.S):
+            try:
+                content += zlib.decompressobj().decompress(m.group(1))
+            except zlib.error:
+                content += m.group(1)
+        for n in needles:
+            if ("(" + n + ") Tj").encode() in content:
+                counts[n] += 1
+print(json.dumps({"files": files, "counts": counts}))
+`;
+
+  const archiveWatermarks = async (
+    url: string,
+    archivePath: string,
+    needles: string[],
+  ): Promise<{ files: number; counts: Record<string, number> }> => {
+    const response = await fetch(url);
+    expect(response.status).toBe(200);
+    await pipeline(
+      Readable.fromWeb(response.body as unknown as WebReadableStream),
+      createWriteStream(archivePath),
+    );
+    return JSON.parse(
+      execFileSync(
+        "python3",
+        ["-I", "-c", WATERMARK_COUNT, archivePath, JSON.stringify(needles)],
+        { encoding: "utf8", maxBuffer: 1024 * 1024 },
+      ),
+    ) as { files: number; counts: Record<string, number> };
+  };
+
+  test("a ZIP whose email watermark line is turned off while it is written gives no archive (round 3 c)", async ({
+    browser,
+  }, testInfo) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    test.setTimeout(600_000);
+    // The owner's reproduction (DK-70 round 3, finding c): the ZIP was
+    // planned with the email line on, the line was turned off for the
+    // file-writing step and back on before download. On 5eee59c the archive
+    // was handed over and all 101 PDFs lacked the email line. A ZIP must
+    // draw exactly the watermark it planned, or give no archive.
+    const STATIC = "ROUND3 C STATIC";
+    const room = await watermarkedRoom(browser, { text: STATIC, email: true });
+    const archivePath = testInfo.outputPath("round3-c.zip");
+    try {
+      const jobId = await room.requestZip();
+      await planOnly(room.viewer.request, jobId);
+      await room.setLink({ dynamic_watermark_email: false });
+      const run = await runJobsUntilSettled(
+        room.viewer.request,
+        jobId,
+        300_000,
+      );
+      await room.setLink({ dynamic_watermark_email: true });
+      const job = await zipJob(jobId);
+      const record = await zipRecord(jobId);
+      const file = await room.fetchFile(jobId);
+      console.log(
+        `[fact] round 3 c, email line off while writing: job ${job.status} (${job.last_error_code}), record ${record.status}, archive ${record.storage_key ? "kept" : "none"}; file route ${file.status} ${file.code ?? ""}`,
+      );
+      expect(run.status).toBe("dead");
+      expect(job.last_error_code).toBe("watermark_failed");
+      expect(record.status).toBe("failed");
+      expect(record.storage_key, "no archive is kept").toBeNull();
+      expect(file.status, "no archive is handed over").not.toBe(200);
+      expectClearAnswer(file);
+
+      // Control: asked again with the line on, the ZIP is built again (the
+      // same job, a new run) and every PDF carries the line.
+      expect(await room.requestZip()).toBe(jobId);
+      expect((await zipRecord(jobId)).run_id, "a new run").not.toBe(
+        record.run_id,
+      );
+      expect(
+        (await runJobsUntilSettled(room.viewer.request, jobId, 300_000)).status,
+      ).toBe("succeeded");
+      const ready = await room.fetchFile(jobId);
+      expect(ready.status, JSON.stringify(ready.body)).toBe(200);
+      const marks = await archiveWatermarks(
+        String(ready.body.url),
+        archivePath,
+        [STATIC, room.email],
+      );
+      const withStatic = marks.counts[STATIC];
+      const withEmail = marks.counts[room.email];
+      console.log(
+        `[fact] round 3 c control: ${marks.files} PDFs, ${withStatic} with the static line, ${withEmail} with the email line`,
+      );
+      expect([marks.files, withStatic, withEmail]).toEqual([
+        DIRECT_MAX_FILES + 1,
+        DIRECT_MAX_FILES + 1,
+        DIRECT_MAX_FILES + 1,
+      ]);
+    } finally {
+      rmSync(archivePath, { force: true });
+      await room.viewer.close();
+    }
+  });
+
+  test("a template edit on the same id makes the ready ZIP out of date; asking again builds one with the new text (round 3 d)", async ({
+    browser,
+  }, testInfo) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    test.setTimeout(600_000);
+    // The owner's reproduction (DK-70 round 3, finding d): the template's
+    // text was changed in place after the ZIP was ready. On 5eee59c the
+    // viewer downloaded a byte-identical archive with the old text on all
+    // 101 PDFs, without waiting for the 24-hour expiry.
+    const OLD = "ROUND3 D OLD TEXT";
+    const NEW = "ROUND3 D NEW TEXT";
+    const room = await watermarkedRoom(browser, { text: OLD, email: false });
+    const archivePath = testInfo.outputPath("round3-d.zip");
+    try {
+      const jobId = await room.requestZip();
+      expect(
+        (await runJobsUntilSettled(room.viewer.request, jobId, 300_000)).status,
+      ).toBe("succeeded");
+      const firstRun = (await zipRecord(jobId)).run_id;
+      const before = await room.fetchFile(jobId);
+      expect(before.status, JSON.stringify(before.body)).toBe(200);
+      const oldMarks = await archiveWatermarks(
+        String(before.body.url),
+        archivePath,
+        [OLD],
+      );
+      expect(oldMarks.counts[OLD], "the first ZIP has the old text").toBe(
+        DIRECT_MAX_FILES + 1,
+      );
+
+      const { data: template, error: readError } = await db()
+        .from("watermarks")
+        .select("definition")
+        .eq("id", room.watermarkId)
+        .single();
+      if (readError) throw new Error(readError.message);
+      const { error: editError } = await db()
+        .from("watermarks")
+        .update({
+          definition: {
+            ...(template.definition as Record<string, unknown>),
+            text: NEW,
+          },
+        })
+        .eq("id", room.watermarkId);
+      if (editError) throw new Error(editError.message);
+
+      const after = await room.fetchFile(jobId);
+      // Asking again builds the ZIP again: the same job, a new run.
+      expect(await room.requestZip()).toBe(jobId);
+      const secondRun = (await zipRecord(jobId)).run_id;
+      console.log(
+        `[fact] round 3 d, template edited in place: ready ZIP ${after.status} ${after.code ?? ""}; asking again gives ${secondRun === firstRun ? "the same archive" : "a new build"}`,
+      );
+      expect([after.status, after.code]).toEqual([409, "ROOM_ZIP_OUT_OF_DATE"]);
+      expect(secondRun, "the old archive is not reused").not.toBe(firstRun);
+      expect(
+        (await runJobsUntilSettled(room.viewer.request, jobId, 300_000)).status,
+      ).toBe("succeeded");
+      const ready = await room.fetchFile(jobId);
+      expect(ready.status, JSON.stringify(ready.body)).toBe(200);
+      const newMarks = await archiveWatermarks(
+        String(ready.body.url),
+        archivePath,
+        [NEW, OLD],
+      );
+      console.log(
+        `[fact] round 3 d, new ZIP: ${newMarks.files} PDFs, ${newMarks.counts[NEW]} with the new text, ${newMarks.counts[OLD]} with the old text`,
+      );
+      expect([
+        newMarks.files,
+        newMarks.counts[NEW],
+        newMarks.counts[OLD],
+      ]).toEqual([DIRECT_MAX_FILES + 1, DIRECT_MAX_FILES + 1, 0]);
+    } finally {
+      rmSync(archivePath, { force: true });
+      await room.viewer.close();
+    }
+  });
+
+  test("a watermark template that cannot be read fails closed: no archive while writing, out of date on a ready ZIP (round 3 c and d)", async ({
+    browser,
+  }) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    test.setTimeout(600_000);
+    const room = await watermarkedRoom(browser, {
+      text: "ROUND3 READ FAULT",
+      email: true,
+    });
+    try {
+      // A build: one failed template read in a writing step fails the job.
+      const buildId = await room.requestZip();
+      await planOnly(room.viewer.request, buildId);
+      const authorization = await processorAuthorization(room.viewer.request);
+      const faultedStep = await withOneFailedRead("/watermarks", () =>
+        room.viewer.request.post("/api/internal/jobs/process", {
+          headers: { authorization },
+          data: { wait: true, budgetMs: 1 },
+        }),
+      );
+      const run = await runJobsUntilSettled(
+        room.viewer.request,
+        buildId,
+        300_000,
+      );
+
+      const job = await zipJob(buildId);
+      const record = await zipRecord(buildId);
+
+      // A ready ZIP: one failed template read on the file route refuses it
+      // as out of date; the next request, with the read working, hands it
+      // over.
+      const failedRun = record.run_id;
+      const readyId = await room.requestZip();
+      expect(readyId).toBe(buildId);
+      expect((await zipRecord(readyId)).run_id, "a new run").not.toBe(
+        failedRun,
+      );
+      expect(
+        (await runJobsUntilSettled(room.viewer.request, readyId, 300_000))
+          .status,
+      ).toBe("succeeded");
+      const faultedFile = await withOneFailedRead("/watermarks", () =>
+        room.fetchFile(readyId),
+      );
+      const nextFile = await room.fetchFile(readyId);
+      console.log(
+        `[fact] round 3, failed template read: ready ZIP ${faultedFile.result.status} ${faultedFile.result.code ?? ""} (fault used: ${faultedFile.fired}), then ${nextFile.status}; build: job ${job.status} (${job.last_error_code}) (fault used: ${faultedStep.fired}), record ${record.status}, archive ${record.storage_key ? "kept" : "none"}`,
+      );
+      expect(faultedFile.fired).toBe(true);
+      expect([faultedFile.result.status, faultedFile.result.code]).toEqual([
+        409,
+        "ROOM_ZIP_OUT_OF_DATE",
+      ]);
+      expect(nextFile.status).toBe(200);
+      expect(faultedStep.fired).toBe(true);
+      expect(run.status).toBe("dead");
+      expect(job.last_error_code).toBe("watermark_failed");
+      expect(record.storage_key, "no archive is kept").toBeNull();
+    } finally {
+      await room.viewer.close();
+    }
+  });
+
+  test("a watermarked build saved before the planned-watermark check gives no archive (round 3 c)", async ({
+    browser,
+  }) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    test.setTimeout(600_000);
+    // A build in progress when round 3 ships has a writer state without the
+    // planned watermark's digest (`wm`). It cannot prove its watermark, so
+    // its first watermarked file fails the job.
+    const room = await watermarkedRoom(browser, {
+      text: "ROUND3 OLD STATE",
+      email: false,
+    });
+    try {
+      const jobId = await room.requestZip();
+      await planOnly(room.viewer.request, jobId);
+      const { wm: _wm, ...olderState } = (await zipRecord(jobId))
+        .writer_state as Record<string, unknown>;
+      expect(_wm, "the new state holds the planned digest").toEqual(
+        expect.any(String),
+      );
+      const { error } = await db()
+        .from("room_zip_jobs" as never)
+        .update({ writer_state: olderState } as never)
+        .eq("job_id", jobId);
+      if (error) throw new Error(error.message);
+      const run = await runJobsUntilSettled(
+        room.viewer.request,
+        jobId,
+        300_000,
+      );
+      const job = await zipJob(jobId);
+      const record = await zipRecord(jobId);
+      const file = await room.fetchFile(jobId);
+      console.log(
+        `[fact] round 3, build saved without the digest: job ${job.status} (${job.last_error_code}), record ${record.status}, archive ${record.storage_key ? "kept" : "none"}, file route ${file.status} ${file.code ?? ""}`,
+      );
+      expect(run.status).toBe("dead");
+      expect(job.last_error_code).toBe("watermark_failed");
+      expect(record.storage_key, "no archive is kept").toBeNull();
+      expect(file.status).not.toBe(200);
+    } finally {
+      await room.viewer.close();
     }
   });
 });

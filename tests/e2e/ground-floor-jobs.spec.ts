@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
@@ -95,6 +95,25 @@ const makePdf = async (pages: number) => {
       .drawText(`Jobs page ${i + 1}`, { x: 60, y: 700, font, size: 24 });
   }
   return pdf.save();
+};
+
+/**
+ * The document claim id `document.convert` takes for one attempt of a job
+ * (round 3, finding a): a version-5-shaped UUID fixed by the job id and the
+ * attempt number, as `jobAttemptClaimId` in src/server/jobs/documentConvert.ts.
+ */
+const jobAttemptClaimId = (jobId: string, attempt: number): string => {
+  const hex = createHash("sha256")
+    .update(`document.convert:${jobId}:${attempt}`)
+    .digest("hex");
+  const variant = ((Number.parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `5${hex.slice(13, 16)}`,
+    `${variant}${hex.slice(17, 20)}`,
+    hex.slice(20, 32),
+  ].join("-");
 };
 
 test.describe("Ground floor: background jobs and conversion retries @ground-floor", () => {
@@ -470,5 +489,249 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
       "failed",
     );
     expect(after?.conversion_fallback_reason).toEqual(expect.any(String));
+  });
+
+  test("a conversion whose last workers stopped is settled when the job dies, before the document lease runs out (round 3 a)", async () => {
+    test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no retries");
+    test.setTimeout(120_000);
+    // The owner's reproduction (DK-70 round 3, finding a): two stopped final
+    // attempts with expired job leases. When the job died, the document
+    // claim was 209.469 s old, under the 210 s processing lease, and on
+    // 5eee59c it stayed "converting" through later ticks and reloads. The
+    // 211 s control was cleared and marked failed. A claim this job took
+    // itself is now settled whatever its age. Here the job's own claims are
+    // 205 s old, which leaves the tick 5 s before the 210 s rule could be
+    // what settles them; a live claim of another worker at the same age is
+    // the proof that it is not, and must be left to that worker.
+    const OWN_AGE_MS = 205_000;
+    const STALE_AGE_MS = 211_000;
+    type Case = {
+      name: string;
+      claim: (jobId: string) => string;
+      ageMs: number;
+      expected: "failed" | "in_progress";
+    };
+    const cases: Case[] = [
+      {
+        name: "own claim, last attempt",
+        claim: (jobId) => jobAttemptClaimId(jobId, 2),
+        ageMs: OWN_AGE_MS,
+        expected: "failed",
+      },
+      {
+        name: "own claim, earlier attempt",
+        claim: (jobId) => jobAttemptClaimId(jobId, 1),
+        ageMs: OWN_AGE_MS,
+        expected: "failed",
+      },
+      {
+        name: "another worker's claim, 211 s (control)",
+        claim: () => randomUUID(),
+        ageMs: STALE_AGE_MS,
+        expected: "failed",
+      },
+      {
+        name: "another worker's live claim, same age as own",
+        claim: () => randomUUID(),
+        ageMs: OWN_AGE_MS,
+        expected: "in_progress",
+      },
+    ];
+    const prepared: { name: string; jobId: string; documentId: string }[] = [];
+    for (const entry of cases) {
+      const storagePath = `${workspaceId}/ground-floor-jobs/${randomUUID()}.pdf`;
+      await putTestObject(
+        { logicalBucket: STORAGE_BUCKET_NAME, path: storagePath },
+        await makePdf(1),
+      );
+      const { data: document, error } = await db()
+        .from("documents")
+        .insert({
+          workspace_id: workspaceId,
+          created_by: ownerId,
+          title: `Stopped claim ${randomUUID().slice(0, 8)}.pdf`,
+          file_type: "pdf",
+          size_bytes: 1024,
+          storage_path: storagePath,
+          conversion_status: "pending",
+        })
+        .select("id")
+        .single();
+      if (error) throw new Error(error.message);
+      const jobId = await enqueue({
+        type: "document.convert",
+        workspaceId,
+        payload: { documentId: document.id, workspaceId, storagePath },
+        maxAttempts: 2,
+      });
+      prepared.push({ name: entry.name, jobId, documentId: document.id });
+    }
+    // Both allowed attempts ran and their workers stopped: the job lease ran
+    // out, and the document is still held by the claim of the case.
+    const now = Date.now();
+    for (const [index, entry] of cases.entries()) {
+      const { jobId, documentId } = prepared[index];
+      const { error: docError } = await db()
+        .from("documents")
+        .update({
+          conversion_status: "in_progress",
+          conversion_claim_id: entry.claim(jobId),
+          updated_at: new Date(now - entry.ageMs).toISOString(),
+        })
+        .eq("id", documentId);
+      if (docError) throw new Error(docError.message);
+      const { error: jobError } = await db()
+        .from("background_jobs" as never)
+        .update({
+          status: "running",
+          attempts: 2,
+          lease_token: randomUUID(),
+          lease_until: new Date(now - 60_000).toISOString(),
+        } as never)
+        .eq("id", jobId);
+      if (jobError) throw new Error(jobError.message);
+    }
+    await expect
+      .poll(
+        async () => {
+          await tick(5_000);
+          const rows = await Promise.all(
+            prepared.map(({ jobId }) => jobRow(jobId)),
+          );
+          return rows.every((row) => row.status === "dead");
+        },
+        { timeout: 60_000 },
+      )
+      .toBe(true);
+
+    const outcome: Record<string, string> = {};
+    for (const { name, jobId, documentId } of prepared) {
+      const job = await jobRow(jobId);
+      const { data: after } = await db()
+        .from("documents")
+        .select("conversion_status, conversion_fallback_reason")
+        .eq("id", documentId)
+        .single();
+      outcome[name] =
+        `job ${job.status} (${job.last_error_code}); document ${after?.conversion_status} (${after?.conversion_fallback_reason ?? "no reason"})`;
+    }
+    console.log(`[fact] round 3 a: ${JSON.stringify(outcome)}`);
+    for (const [index, entry] of cases.entries()) {
+      const { data: after } = await db()
+        .from("documents")
+        .select("conversion_status, conversion_fallback_reason")
+        .eq("id", prepared[index].documentId)
+        .single();
+      expect(after?.conversion_status, entry.name).toBe(entry.expected);
+      if (entry.expected === "failed") {
+        expect(after?.conversion_fallback_reason, entry.name).toEqual(
+          expect.any(String),
+        );
+      }
+    }
+  });
+
+  test("a conversion retry restarted under the same key, after the job converted the file before, converts again (round 3 a)", async () => {
+    test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no retries");
+    test.setTimeout(180_000);
+    // Claim ids are fixed by the job id and the attempt number since round 3.
+    // A finished retry job is restarted under the same key when the same
+    // version fails again for a passing reason (for example after the public
+    // file route re-converts a document whose converted PDF is missing). The
+    // restarted attempt 1 takes the same claim id as the earlier attempt 1,
+    // whose converted PDF is already registered under that id. The restart
+    // must still convert the file, not end dead with the document failed.
+    const storagePath = `${workspaceId}/ground-floor-jobs/${randomUUID()}.pptx`;
+    await putTestObject(
+      { logicalBucket: STORAGE_BUCKET_NAME, path: storagePath },
+      readFileSync("tests/fixtures/sprint-2-engine/chart-pptx-office-col.pptx"),
+    );
+    const { data: document, error } = await db()
+      .from("documents")
+      .insert({
+        workspace_id: workspaceId,
+        created_by: ownerId,
+        title: `Restarted ${randomUUID().slice(0, 8)}.pptx`,
+        file_type: "pptx",
+        size_bytes: 1024,
+        storage_path: storagePath,
+        conversion_status: "pending",
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+    const key = `ground-floor-jobs:restart:${randomUUID()}`;
+    const enqueueWithKey = async (restartFinished: boolean) => {
+      const { data, error: enqueueError } = await db().rpc(
+        "enqueue_background_job" as never,
+        {
+          p_type: "document.convert",
+          p_workspace_id: workspaceId,
+          p_payload: { documentId: document.id, workspaceId, storagePath },
+          p_actor: { type: "system", ref: "e2e" },
+          p_idempotency_key: key,
+          p_max_attempts: null,
+          p_restart_finished: restartFinished,
+        } as never,
+      );
+      if (enqueueError) throw new Error(enqueueError.message);
+      return data as unknown as { id: string; restarted: boolean };
+    };
+    const runUntilFinished = async (id: string) => {
+      await expect
+        .poll(
+          async () => {
+            await tick(30_000);
+            const row = await jobRow(id);
+            if (row.status === "failed") {
+              // A passing failure waits for its back-off; run it now.
+              await db().rpc(
+                "run_background_job_now" as never,
+                { p_job_id: id } as never,
+              );
+            }
+            return row.status;
+          },
+          { timeout: 120_000 },
+        )
+        .toMatch(/^(succeeded|dead)$/);
+      return jobRow(id);
+    };
+    const documentState = async () =>
+      (
+        await db()
+          .from("documents")
+          .select("conversion_status, converted_storage_path")
+          .eq("id", document.id)
+          .single()
+      ).data;
+
+    const first = await enqueueWithKey(false);
+    const firstRun = await runUntilFinished(first.id);
+    const converted = await documentState();
+    expect(firstRun.status).toBe("succeeded");
+    expect(converted?.conversion_status).toBe("completed");
+    expect(
+      converted?.converted_storage_path,
+      "the first run's PDF is named by its claim id",
+    ).toContain(jobAttemptClaimId(first.id, 1));
+
+    // The same version fails again for a passing reason: the runner leaves
+    // the document pending and the finished job is restarted.
+    const { error: releaseError } = await db()
+      .from("documents")
+      .update({ conversion_status: "pending", conversion_claim_id: null })
+      .eq("id", document.id);
+    if (releaseError) throw new Error(releaseError.message);
+    const again = await enqueueWithKey(true);
+    expect(again.id, "the same job").toBe(first.id);
+    expect(again.restarted).toBe(true);
+    const secondRun = await runUntilFinished(again.id);
+    const after = await documentState();
+    console.log(
+      `[fact] round 3 a, restarted under the same key: job ${secondRun.status} after ${secondRun.attempts} attempts (${secondRun.last_error_code ?? "no error"}); document ${after?.conversion_status}`,
+    );
+    expect(secondRun.status).toBe("succeeded");
+    expect(after?.conversion_status).toBe("completed");
   });
 });
