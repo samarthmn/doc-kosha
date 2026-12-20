@@ -65,6 +65,7 @@ import {
 import {
   currentRoomZipWatermarkDigest,
   resolveRoomZipWatermark,
+  roomZipWatermarkDigest,
   watermarkedRoomZipFile,
   type RoomZipWatermark,
 } from "@/modules/room-zip/server/watermark";
@@ -83,7 +84,8 @@ import {
  *
  * Any failure fails the whole job and removes everything it wrote: lost
  * access, disabled downloads or room, a missing or changed file, a required
- * watermark that cannot be applied, or a ceiling crossed while running. The
+ * watermark that cannot be applied or that differs from the one planned in
+ * step 1, or a ceiling crossed while running. The
  * archive is deleted `BACKGROUND_ZIP_RETENTION_MS` after it is ready by a
  * `room.zip.cleanup` job. Step 1 also stores the access fingerprint of the
  * listed files; the file route hands the archive out only while the
@@ -171,6 +173,12 @@ type WriterState = {
   pending: StoredObject | null;
   /** Central-directory records of finished files, in order. */
   central: StoredObject[];
+  /**
+   * `roomZipWatermarkDigest` of the required watermark when the list was
+   * made (null: none required). Every step draws exactly this watermark.
+   * Missing on a state saved before it existed: watermarked files then fail.
+   */
+  wm?: string | null;
 };
 
 const storedObjectSchema = z.object({
@@ -195,6 +203,7 @@ const writerStateSchema = z.object({
   ),
   pending: storedObjectSchema.nullable(),
   central: z.array(storedObjectSchema),
+  wm: z.string().min(1).nullable().optional(),
 });
 
 /** A stored state from an earlier run: only what its cleanup needs. */
@@ -476,7 +485,7 @@ const planRun = async (
     return fail("limit_exceeded");
   }
 
-  // The watermark this run draws, as resolved now.
+  // The watermark this run draws, fixed now: every step checks it again.
   const watermarkDigest = await currentRoomZipWatermarkDigest({
     supabase,
     link: access.link,
@@ -519,6 +528,7 @@ const planRun = async (
     parts: [],
     pending: null,
     central: [],
+    wm: watermarkDigest,
   };
   const saved = await saveRoomZipWriterState({
     jobId: job.id,
@@ -798,12 +808,21 @@ const writeRun = async (
         // Planned with a watermark: always marked, even if the owner has
         // turned watermarks off meanwhile (never weaker than planned).
         if (!access.link) return fail("invalid_payload");
-        watermark ??= await resolveRoomZipWatermark({
-          supabase,
-          link: access.link,
-          verifiedEmail: access.verifiedEmail,
-          requestedAt: modifiedAt,
-        });
+        if (!watermark) {
+          const resolved = await resolveRoomZipWatermark({
+            supabase,
+            link: access.link,
+            verifiedEmail: access.verifiedEmail,
+            requestedAt: modifiedAt,
+          });
+          // Exactly the planned watermark: a dynamic line turned off (or on)
+          // or a template edited since the list was made would give files
+          // that differ from the rest of the archive, so no archive is made.
+          if (!state.wm || roomZipWatermarkDigest(resolved) !== state.wm) {
+            return fail("watermark_failed");
+          }
+          watermark = resolved;
+        }
         const file = await watermarkedRoomZipFile({
           document: doc,
           watermark,
