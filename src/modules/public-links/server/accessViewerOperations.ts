@@ -15,6 +15,7 @@ import {
   fetchLinkAlcViewerSeeds,
   isAlcSeedEmpty,
   isLinkAlcActive,
+  readLinkAlcActive,
 } from "@/server/linkAlc";
 import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability";
 import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
@@ -148,40 +149,47 @@ const emailCookieGate = (missingMessage: string): Gate<IdentityCtx> => ({
 });
 
 /**
- * Room rules on the NDA routes: the block list refuses, and rules that
- * cannot be loaded or grant nothing refuse (403, as today).
+ * Room rules on a room link that has them: the block list refuses, and rules
+ * that cannot be loaded or grant nothing refuse (403, as today).
  */
+const evaluateNdaRoomRules = async (
+  ctx: IdentityCtx,
+): Promise<PublicLinkAccessDenied | null> => {
+  const email = (ctx.emailPayload as EmailCookiePayload).email;
+  const allowlist = await fetchLinkAllowlistStatus(
+    ctx.supabase,
+    ctx.linkId,
+    email,
+  );
+  if (allowlist.isActive && allowlist.emailBlocked === true) {
+    return denyJson(
+      { error: "Email not allowed", code: "EMAIL_NOT_ALLOWED" },
+      403,
+    );
+  }
+  const seeds = await fetchLinkAlcViewerSeeds(ctx.supabase, {
+    linkId: ctx.linkId,
+    workspaceId: linkOf(ctx).workspace_id,
+    viewerEmail: allowlist.normalizedEmail ?? email,
+  }).catch((error) => {
+    console.error("[public-link-access] Failed to evaluate room rules", {
+      linkId: ctx.linkId,
+      error,
+    });
+    return null;
+  });
+  return !seeds || isAlcSeedEmpty(seeds)
+    ? denyJson({ error: "Access denied", code: "ALC_NOT_ALLOWED" }, 403)
+    : null;
+};
+
+/** Room rules on the NDA status route. */
 const ndaRoomRulesGate: Gate<IdentityCtx> = {
   name: "permissions",
   run: async (ctx) => {
     if (ctx.resourceType !== "data_room") return null;
     if (!(await isLinkAlcActive(ctx.supabase, ctx.linkId))) return null;
-    const email = (ctx.emailPayload as EmailCookiePayload).email;
-    const allowlist = await fetchLinkAllowlistStatus(
-      ctx.supabase,
-      ctx.linkId,
-      email,
-    );
-    if (allowlist.isActive && allowlist.emailBlocked === true) {
-      return denyJson(
-        { error: "Email not allowed", code: "EMAIL_NOT_ALLOWED" },
-        403,
-      );
-    }
-    const seeds = await fetchLinkAlcViewerSeeds(ctx.supabase, {
-      linkId: ctx.linkId,
-      workspaceId: linkOf(ctx).workspace_id,
-      viewerEmail: allowlist.normalizedEmail ?? email,
-    }).catch((error) => {
-      console.error("[public-link-access] Failed to evaluate room rules", {
-        linkId: ctx.linkId,
-        error,
-      });
-      return null;
-    });
-    return !seeds || isAlcSeedEmpty(seeds)
-      ? denyJson({ error: "Access denied", code: "ALC_NOT_ALLOWED" }, 403)
-      : null;
+    return evaluateNdaRoomRules(ctx);
   },
 };
 
@@ -383,7 +391,19 @@ const ndaSignGates: readonly Gate<NdaSignCtx>[] = [
         (ctx.emailPayload as EmailCookiePayload).email,
       );
       if (ctx.resourceType === "data_room") {
-        ctx.restricted = await isLinkAlcActive(ctx.supabase, ctx.linkId);
+        // One read of the room rules serves this step and the room-rules
+        // step, so the two cannot disagree. A read that fails refuses.
+        const rules = await readLinkAlcActive(ctx.supabase, ctx.linkId);
+        if (rules.failed) {
+          return denyJson(
+            withLanguage(
+              { error: "Access denied", code: "ALC_NOT_ALLOWED" },
+              ctx.publicLanguage ?? undefined,
+            ),
+            403,
+          );
+        }
+        ctx.restricted = rules.active;
         return blockedOrNotAllowed(ctx, allowlist);
       }
       return allowlist.isActive && allowlist.emailAllowed === false
@@ -408,7 +428,14 @@ const ndaSignGates: readonly Gate<NdaSignCtx>[] = [
       return null;
     },
   },
-  ndaRoomRulesGate,
+  {
+    // Judged on the room-rules read of the allow-list step.
+    name: "permissions",
+    run: (ctx) =>
+      ctx.resourceType === "data_room" && ctx.restricted
+        ? evaluateNdaRoomRules(ctx)
+        : null,
+  },
   {
     name: "resource",
     run: async (ctx) => {

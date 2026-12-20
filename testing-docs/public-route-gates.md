@@ -103,7 +103,10 @@ Column meanings:
   link's password after the NDA step, so the viewer signs before entering it;
   a room link's password comes first, so signing for a room needs the access
   cookie or the password. It refuses a disabled room (410 `ROOM_DISABLED`,
-  error "Data room disabled").
+  error "Data room disabled"). On a room link it reads the room rules once,
+  for both the allow-list and the room-rules step; if that read fails it
+  refuses (403 `ALC_NOT_ALLOWED`), on both paths, before anything is stored
+  or sent.
 - **`watermark`: no email or NDA step.** It returns only the watermark
   settings for the viewer's own session (`{ apply: false }` when there is
   nothing to draw). On a room link with room permissions it checks the email

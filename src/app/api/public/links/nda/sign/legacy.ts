@@ -11,7 +11,7 @@ import { fetchLinkAllowlistStatus } from "@/server/linkAllowlist";
 import {
   fetchLinkAlcViewerSeeds,
   isAlcSeedEmpty,
-  isLinkAlcActive,
+  readLinkAlcActive,
 } from "@/server/linkAlc";
 import { resolveEffectivePublicLanguage } from "@/modules/public-links/server/settings";
 import {
@@ -168,10 +168,18 @@ export const legacyNdaSignGate: NdaSignGate = async ({
 
   const { email } = payload;
 
-  const alcActive =
+  // A room-rules read that fails refuses the signature.
+  const alcRules =
     resourceType === "data_room"
-      ? await isLinkAlcActive(supabase, linkId)
-      : false;
+      ? await readLinkAlcActive(supabase, linkId)
+      : { active: false, failed: false };
+  if (alcRules.failed) {
+    return NextResponse.json(
+      { error: "Access denied", code: "ALC_NOT_ALLOWED" },
+      { status: 403 },
+    );
+  }
+  const alcActive = alcRules.active;
 
   const listStatus = await fetchLinkAllowlistStatus(supabase, linkId, email);
   const emailNotAllowed = () =>
