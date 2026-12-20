@@ -143,6 +143,44 @@ const probeStatus = async (): Promise<number> => {
 };
 
 /**
+ * Each config or schema reload re-creates PostgREST's connection pool: a
+ * request in flight meanwhile gets a 502 from the gateway, and the session
+ * that holds a fired fault's lock is closed (so the fault could fire again).
+ * Waits until the reloads since `since` have settled: more than `after` log
+ * lines, the last one a finished reload, unchanged between two reads a
+ * second apart, and `ready` holds.
+ */
+const untilRestSettles = async (
+  since: string,
+  ready: () => Promise<boolean>,
+  after = 0,
+): Promise<void> => {
+  let seen = -1;
+  await expect
+    .poll(
+      async () => {
+        const lines = restLogLines(since);
+        const quiet =
+          lines.length > after &&
+          lines.length === seen &&
+          /(Schema cache loaded|Config reloaded)/.test(lines.at(-1) ?? "");
+        seen = lines.length;
+        return quiet && (await ready());
+      },
+      { timeout: 30_000, intervals: [1_000] },
+    )
+    .toBe(true);
+};
+
+/** The probe read's status, with the probe armed for that one read. */
+const probeArmed = async (): Promise<number> => {
+  arm(PROBE_PATH);
+  const status = await probeStatus();
+  disarm(PROBE_PATH);
+  return status;
+};
+
+/**
  * Runs `action` with the next read of `path` (a PostgREST path such as
  * "/link_alc_allowed_groups") failing once. Returns the action's result and
  * whether the failure was actually used.
@@ -151,19 +189,15 @@ export const withOneFailedRead = async <T>(
   path: string,
   action: () => Promise<T>,
 ): Promise<{ result: T; fired: boolean }> => {
-  sql(INSTALL);
+  const installStartedAt = new Date(Date.now() - 1_000).toISOString();
   try {
-    // Wait for PostgREST to load the hook: a probe read fails once it does.
-    await expect
-      .poll(
-        async () => {
-          arm(PROBE_PATH);
-          return probeStatus();
-        },
-        { timeout: 30_000, intervals: [250, 500, 1_000] },
-      )
-      .toBe(400);
-    disarm(PROBE_PATH);
+    sql(INSTALL);
+    // PostgREST has loaded the hook (a probe read fails) and stopped
+    // reloading, so no reload closes the session that takes the fault.
+    await untilRestSettles(
+      installStartedAt,
+      async () => (await probeArmed()) === 400,
+    );
     const key = arm(path);
     const result = await action();
     const used = fired(key);
@@ -176,35 +210,15 @@ export const withOneFailedRead = async <T>(
       notify pgrst, 'reload config';`);
     // Drop the function only once PostgREST no longer calls it.
     await expect
-      .poll(
-        async () => {
-          arm(PROBE_PATH);
-          const status = await probeStatus();
-          disarm(PROBE_PATH);
-          return status;
-        },
-        { timeout: 30_000, intervals: [250, 500, 1_000] },
-      )
+      .poll(probeArmed, { timeout: 30_000, intervals: [250, 500, 1_000] })
       .toBe(200);
+    const beforeDrop = restLogLines(cleanupStartedAt).length;
     sql("drop schema if exists e2e_fault cascade;");
-    // Each config or schema reload re-creates PostgREST's connection pool,
-    // and a request in flight meanwhile gets a 502 from the gateway. Return
-    // only once the reloads have settled: the drop's schema reload is
-    // logged, the log stays unchanged between two reads, and a read passes.
-    let seen = -1;
-    await expect
-      .poll(
-        async () => {
-          const lines = restLogLines(cleanupStartedAt);
-          const settled =
-            lines.length === seen &&
-            /Schema cache loaded/.test(lines.at(-1) ?? "") &&
-            (await probeStatus()) === 200;
-          seen = lines.length;
-          return settled;
-        },
-        { timeout: 30_000, intervals: [1_000] },
-      )
-      .toBe(true);
+    // The next test starts only once the drop's reload has settled.
+    await untilRestSettles(
+      cleanupStartedAt,
+      async () => (await probeStatus()) === 200,
+      beforeDrop,
+    );
   }
 };

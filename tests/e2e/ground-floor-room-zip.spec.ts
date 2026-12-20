@@ -1546,11 +1546,26 @@ print(json.dumps({"files": files, "counts": counts}))
       const buildId = await room.requestZip();
       await planOnly(room.viewer.request, buildId);
       const authorization = await processorAuthorization(room.viewer.request);
+      // Tick until the job takes its first writing step while the fault is
+      // armed (a tick can find the job not yet claimable and claim nothing).
+      const plannedSteps = (await zipJob(buildId)).steps;
       const faultedStep = await withOneFailedRead("/watermarks", () =>
-        room.viewer.request.post("/api/internal/jobs/process", {
-          headers: { authorization },
-          data: { wait: true, budgetMs: 1 },
-        }),
+        expect
+          .poll(
+            async () => {
+              await room.viewer.request.post("/api/internal/jobs/process", {
+                headers: { authorization },
+                data: { wait: true, budgetMs: 1 },
+              });
+              const job = await zipJob(buildId);
+              return (
+                job.steps > plannedSteps ||
+                !/^(queued|running)$/.test(job.status)
+              );
+            },
+            { timeout: 60_000, intervals: [250, 500, 1_000] },
+          )
+          .toBe(true),
       );
       const run = await runJobsUntilSettled(
         room.viewer.request,
