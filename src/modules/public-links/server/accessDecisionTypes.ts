@@ -58,6 +58,7 @@ export type PublicLinkGateName =
   | "can_download"
   | "access_cookie"
   | "password"
+  | "password_before_nda"
   | "email_verification"
   | "allow_list"
   | "permissions"

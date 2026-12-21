@@ -9,6 +9,7 @@ import {
   isAlcSeedEmpty,
   isLinkAlcActive,
 } from "@/server/linkAlc";
+import { documentPasswordBeforeNda } from "@/modules/public-links/server/accessResolveOperation";
 import { resolveEffectivePublicLanguage } from "@/modules/public-links/server/settings";
 import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
 import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
@@ -141,55 +142,16 @@ const legacyDocumentGate = async ({
     );
   }
 
-  if (link.nda_gate) {
-    if (!verifiedEmail) {
-      return buildNdaGateResponse(
-        supabase,
-        link,
-        "Email verification required for NDA",
-        "NDA_SIGN_REQUIRED",
-        publicLanguage,
-        verifiedEmail,
-      );
-    }
-    const { data: sig } = await supabase
-      .from("nda_signatures")
-      .select("id, signed_pdf_path")
-      .eq("link_id", linkId)
-      .eq("email", verifiedEmail)
-      .maybeSingle();
-    if (!sig) {
-      return buildNdaGateResponse(
-        supabase,
-        link,
-        "NDA signature required",
-        "NDA_SIGN_REQUIRED",
-        publicLanguage,
-        verifiedEmail,
-      );
-    }
-    if (!sig.signed_pdf_path) {
-      return buildNdaGateResponse(
-        supabase,
-        link,
-        "Signed NDA is being prepared",
-        "NDA_PDF_PENDING",
-        publicLanguage,
-        verifiedEmail,
-      );
-    }
-  }
-
-  const documentAccessValid = hasValidAccessCookie(
+  let passwordMatches = hasValidAccessCookie(
     req,
     "document",
     documentId,
     linkId,
     link.password_hash,
   );
-
-  let passwordMatches = documentAccessValid;
-  if (link.password_hash && !passwordMatches) {
+  /** The password step; null when it passes. */
+  const checkPassword = async (): Promise<Response | null> => {
+    if (!link.password_hash || passwordMatches) return null;
     if (!password) {
       return NextResponse.json(
         {
@@ -234,6 +196,60 @@ const legacyDocumentGate = async ({
         { status: 401 },
       );
     }
+    return null;
+  };
+
+  // A link with both an NDA and a password asks for the password first
+  // (NDA_PASSWORD_ORDER=password_first, the default): email code, password,
+  // signature. Otherwise the password follows the NDA step, as before.
+  const passwordFirst = documentPasswordBeforeNda(link);
+  if (passwordFirst) {
+    const passwordResponse = await checkPassword();
+    if (passwordResponse) return passwordResponse;
+  }
+
+  if (link.nda_gate) {
+    if (!verifiedEmail) {
+      return buildNdaGateResponse(
+        supabase,
+        link,
+        "Email verification required for NDA",
+        "NDA_SIGN_REQUIRED",
+        publicLanguage,
+        verifiedEmail,
+      );
+    }
+    const { data: sig } = await supabase
+      .from("nda_signatures")
+      .select("id, signed_pdf_path")
+      .eq("link_id", linkId)
+      .eq("email", verifiedEmail)
+      .maybeSingle();
+    if (!sig) {
+      return buildNdaGateResponse(
+        supabase,
+        link,
+        "NDA signature required",
+        "NDA_SIGN_REQUIRED",
+        publicLanguage,
+        verifiedEmail,
+      );
+    }
+    if (!sig.signed_pdf_path) {
+      return buildNdaGateResponse(
+        supabase,
+        link,
+        "Signed NDA is being prepared",
+        "NDA_PDF_PENDING",
+        publicLanguage,
+        verifiedEmail,
+      );
+    }
+  }
+
+  if (!passwordFirst) {
+    const passwordResponse = await checkPassword();
+    if (passwordResponse) return passwordResponse;
   }
 
   const bandwidthLimitResponse = await enforceBandwidthLimit(

@@ -99,6 +99,10 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
     return sid;
   }, [sessionStorageKey]);
   const [gatePassword, setGatePassword] = useState<string>("");
+  // The password the server accepted before asking for the NDA, on a
+  // document link with both an NDA and a password. No access cookie is set
+  // until the document opens, so signing and the next resolve send it again.
+  const acceptedPasswordRef = useRef<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSubmitting, setPasswordSubmitting] = useState<boolean>(false);
   const [emailOtp, setEmailOtp] = useState<OtpState>(() =>
@@ -629,7 +633,12 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
    */
   const refreshNdaCoveredName = useCallback(async () => {
     try {
-      await rpcResolve({ documentId, dataRoomId, linkId });
+      await rpcResolve({
+        documentId,
+        dataRoomId,
+        linkId,
+        password: acceptedPasswordRef.current ?? undefined,
+      });
     } catch (e) {
       const code = e instanceof Error ? e.message : null;
       if (code === "NDA_SIGN_REQUIRED" || code === "NDA_PDF_PENDING") {
@@ -715,6 +724,8 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
       setError(null);
       setPasswordError(null);
       let resolved: DocumentResolveResult | null = null;
+      const sentPassword =
+        override?.password || acceptedPasswordRef.current || undefined;
       try {
         resolved = (await rpcResolve({
           documentId,
@@ -722,8 +733,9 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
           linkId,
           // Important: do NOT automatically re-resolve on every keystroke while
           // a viewer is typing a password. Only submit a password explicitly.
-          password: override?.password || undefined,
+          password: sentPassword,
         })) as DocumentResolveResult;
+        acceptedPasswordRef.current = null;
         onLanguageResolved(
           normalizePublicLanguage(
             resolved.public_language ?? resolved.link.public_language,
@@ -761,13 +773,19 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
           e instanceof Error ? e.message : messages.common.unableToOpenLink;
 
         if (message === "BAD_PASSWORD") {
+          acceptedPasswordRef.current = null;
           setPasswordError(messages.common.incorrectPassword);
         } else if (message === "PASSWORD_REQUIRED") {
+          acceptedPasswordRef.current = null;
           setPasswordError(null);
         } else if (
           message === "NDA_SIGN_REQUIRED" ||
           message === "NDA_PDF_PENDING"
         ) {
+          // Room links keep their own password step (`gatePassword`).
+          if (sentPassword && !dataRoomId) {
+            acceptedPasswordRef.current = sentPassword;
+          }
           if (typeof resolveError.workspaceName === "string") {
             setWorkspaceName(resolveError.workspaceName);
           }
@@ -1320,10 +1338,14 @@ const PublicDocumentViewerContent: React.FC<ContentProps> = ({
           credentials: "include",
           body: JSON.stringify({
             linkId,
-            // A room link checks its password before the NDA step.
+            // A room link checks its password before the NDA step; so does a
+            // document link with both an NDA and a password.
             ...(dataRoomId
               ? { dataRoomId, password: gatePassword.trim() || undefined }
-              : { documentId }),
+              : {
+                  documentId,
+                  password: acceptedPasswordRef.current ?? undefined,
+                }),
             fullName: ndaFullName.trim(),
             signature: signaturePayload,
           }),

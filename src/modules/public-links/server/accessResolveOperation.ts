@@ -1,6 +1,9 @@
 import type { NextRequest } from "next/server";
 import bcrypt from "bcryptjs";
-import { otpRefusesUnavailableLinks } from "@/lib/featureSwitches";
+import {
+  otpRefusesUnavailableLinks,
+  usesPasswordBeforeNda,
+} from "@/lib/featureSwitches";
 import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
 import { fetchLinkAllowlistStatus } from "@/server/linkAllowlist";
 import { isLinkAlcActive } from "@/server/linkAlc";
@@ -228,6 +231,18 @@ export const otpLinkUnavailability = (params: {
 };
 
 /**
+ * True when a document link asks for its password before the NDA step: the
+ * link has both, and `NDA_PASSWORD_ORDER=password_first` (the default). The
+ * order is then email code, password, signature, on `resolve` and on
+ * `nda/sign`, on both access paths. NDA-only and password-only links, and
+ * room links, never change.
+ */
+export const documentPasswordBeforeNda = (
+  link: Pick<PublicLinkRow, "nda_gate" | "password_hash">,
+): boolean =>
+  usesPasswordBeforeNda() && Boolean(link.nda_gate && link.password_hash);
+
+/**
  * The password step. A valid access cookie of any of `cookieScopes` stands in
  * for the password; otherwise it is checked under the per-link rate limit.
  */
@@ -421,8 +436,14 @@ const alcDenied = (ctx: ResolveCtx): PublicLinkAccessDenied =>
 
 // --- Document link -----------------------------------------------------------
 // Order: link, language, entitlement, host, verified email, allow list, NDA,
-// password, bandwidth. Revocation and expiry are judged by the
+// password, bandwidth. A link with both an NDA and a password asks for the
+// password before the NDA step (`documentPasswordBeforeNda`): verified email,
+// allow list, password, NDA. Revocation and expiry are judged by the
 // `resolve_public_link` call that follows.
+
+const documentPasswordGate = passwordGate<ResolveCtx>((ctx) => [
+  ["document", ctx.documentId as string],
+]);
 
 const documentGates: readonly Gate<ResolveCtx>[] = [
   linkGate("document"),
@@ -465,14 +486,23 @@ const documentGates: readonly Gate<ResolveCtx>[] = [
       return null;
     },
   },
+  {
+    name: "password_before_nda",
+    run: (ctx) =>
+      documentPasswordBeforeNda(linkOf(ctx))
+        ? documentPasswordGate.run(ctx)
+        : null,
+  },
   ndaGate(
     (ctx) => ctx.verifiedEmail,
     (ctx) => {
       const link = linkOf(ctx);
-      // The password step is still ahead: only a valid access cookie (or no
+      // Unless the password was checked above (password before the NDA), the
+      // password step is still ahead: only a valid access cookie (or no
       // password) counts. Revocation and expiry would refuse later.
       const passwordProven =
         !link.password_hash ||
+        ctx.passwordMatches ||
         hasValidAccessCookie(
           ctx.req,
           "document",
@@ -486,7 +516,11 @@ const documentGates: readonly Gate<ResolveCtx>[] = [
       );
     },
   ),
-  passwordGate((ctx) => [["document", ctx.documentId as string]]),
+  {
+    name: "password",
+    // Already proven when the password came before the NDA step.
+    run: (ctx) => (ctx.passwordMatches ? null : documentPasswordGate.run(ctx)),
+  },
   bandwidthGate,
 ];
 

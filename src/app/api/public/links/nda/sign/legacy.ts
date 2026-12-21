@@ -13,6 +13,7 @@ import {
   isAlcSeedEmpty,
   readLinkAlcActive,
 } from "@/server/linkAlc";
+import { documentPasswordBeforeNda } from "@/modules/public-links/server/accessResolveOperation";
 import { resolveEffectivePublicLanguage } from "@/modules/public-links/server/settings";
 import {
   enforcePasswordRateLimit,
@@ -28,8 +29,9 @@ import type { NdaSignGate } from "./handler";
  * runs the checks the legacy `resolve` runs before its NDA step, in its
  * order and with its answers (document link: link, language, entitlement,
  * host, verified email, allow list, plus the link's revocation and expiry;
- * room link: link, language, entitlement, revocation, expiry, host,
- * password, verified email, block and allow lists, room rules), then the
+ * then the password when the link has both an NDA and a password; room
+ * link: link, language, entitlement, revocation, expiry, host, password,
+ * verified email, block and allow lists, room rules), then the
  * route's own checks (NDA template, resource, disabled room).
  */
 export const legacyNdaSignGate: NdaSignGate = async ({
@@ -50,7 +52,7 @@ export const legacyNdaSignGate: NdaSignGate = async ({
   const { data: link } = await supabase
     .from("links")
     .select(
-      "workspace_id, nda_template_snapshot_html, public_language_override, revoked_at, expires_at, password_hash",
+      "workspace_id, nda_gate, nda_template_snapshot_html, public_language_override, revoked_at, expires_at, password_hash",
     )
     .eq("id", linkId)
     .eq(resourceColumn, resourceId)
@@ -94,19 +96,20 @@ export const legacyNdaSignGate: NdaSignGate = async ({
     return hostCheck.response;
   }
 
-  // A room link asks for its password before the NDA step; a document link
-  // asks for it after, so signing does not need it there.
-  if (
-    resourceType === "data_room" &&
-    link.password_hash &&
-    !hasValidAccessCookie(
-      req,
-      "data_room",
-      resourceId,
-      linkId,
-      link.password_hash,
-    )
-  ) {
+  /** The link's password: an access cookie or the password in the body. */
+  const checkPassword = async (): Promise<Response | null> => {
+    if (
+      !link.password_hash ||
+      hasValidAccessCookie(
+        req,
+        resourceType,
+        resourceId,
+        linkId,
+        link.password_hash,
+      )
+    ) {
+      return null;
+    }
     if (!password) {
       return NextResponse.json(
         {
@@ -143,6 +146,16 @@ export const legacyNdaSignGate: NdaSignGate = async ({
       console.error("[NDA Sign] Password compare failed", err);
       return badPassword();
     }
+    return null;
+  };
+
+  // A room link asks for its password before the NDA step. A document link
+  // with both an NDA and a password asks for it after the allow list, as
+  // `resolve` does (NDA_PASSWORD_ORDER=password_first, the default); other
+  // document links ask for it after the NDA step, so signing does not.
+  if (resourceType === "data_room") {
+    const passwordResponse = await checkPassword();
+    if (passwordResponse) return passwordResponse;
   }
 
   const cookieName = getEmailCookieKey(resourceType, resourceId, linkId);
@@ -200,6 +213,11 @@ export const legacyNdaSignGate: NdaSignGate = async ({
   }
   if (!alcActive && listStatus.isActive && listStatus.emailAllowed === false) {
     return emailNotAllowed();
+  }
+
+  if (resourceType === "document" && documentPasswordBeforeNda(link)) {
+    const passwordResponse = await checkPassword();
+    if (passwordResponse) return passwordResponse;
   }
 
   const ndaTemplateSnapshotHtml = link.nda_template_snapshot_html?.trim();

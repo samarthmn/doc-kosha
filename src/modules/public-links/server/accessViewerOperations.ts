@@ -50,6 +50,7 @@ import {
 } from "./accessGates";
 import {
   blockedOrNotAllowed,
+  documentPasswordBeforeNda,
   linkHostGate,
   otpLinkUnavailability,
   passwordGate,
@@ -364,10 +365,11 @@ export const decideNdaStatus = async (input: {
 // so the checks `resolve` runs before its NDA step run first, in its order,
 // with its answers. Document link: link, language, entitlement, host,
 // verified email, allow list (and the link's revocation and expiry, which
-// `resolve` judges after the NDA step). Room link: link, language,
-// entitlement, revocation, expiry, host, password, verified email, block and
-// allow lists, room rules. The password follows the NDA step on a document
-// link, so it is not asked for there.
+// `resolve` judges after the NDA step), then the password when the link has
+// both an NDA and a password (`documentPasswordBeforeNda`). Room link: link,
+// language, entitlement, revocation, expiry, host, password, verified email,
+// block and allow lists, room rules. On other document links the password
+// follows the NDA step, so it is not asked for there.
 
 type NdaSignCtx = IdentityCtx &
   Omit<LinkStepCtx, keyof IdentityCtx> & {
@@ -377,6 +379,10 @@ type NdaSignCtx = IdentityCtx &
 
 const ndaSignRoomPasswordGate = passwordGate<NdaSignCtx>((ctx) => [
   ["data_room", ctx.resourceId],
+]);
+
+const ndaSignDocumentPasswordGate = passwordGate<NdaSignCtx>((ctx) => [
+  ["document", ctx.resourceId],
 ]);
 
 const ndaSignGates: readonly Gate<NdaSignCtx>[] = [
@@ -438,6 +444,16 @@ const ndaSignGates: readonly Gate<NdaSignCtx>[] = [
           )
         : null;
     },
+  },
+  {
+    // A document link with both an NDA and a password asks for the password
+    // before signing, as `resolve` does: a missing or wrong password stores
+    // no signature and sends no email.
+    name: "password_before_nda",
+    run: (ctx) =>
+      ctx.resourceType === "document" && documentPasswordBeforeNda(linkOf(ctx))
+        ? ndaSignDocumentPasswordGate.run(ctx)
+        : null,
   },
   {
     name: "nda_template",
@@ -525,7 +541,7 @@ export const decideNdaSign = async (input: {
   linkId: string;
   documentId?: string;
   dataRoomId?: string;
-  /** The room link's password, when no access cookie proves it. */
+  /** The link's password, when no access cookie proves it. */
   password?: string;
 }): Promise<
   | ({ allowed: true; operation: "nda.sign" } & NdaSignAccess)

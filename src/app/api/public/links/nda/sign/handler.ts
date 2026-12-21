@@ -31,7 +31,10 @@ const SignRequestSchema = z
     documentId: z.string().uuid().optional(),
     dataRoomId: z.string().uuid().optional(),
     fullName: z.string().min(1).max(255),
-    /** A room link's password: it precedes the NDA step there. */
+    /**
+     * The link's password: it precedes the NDA step on a room link, and on a
+     * document link with both an NDA and a password.
+     */
     password: z.string().optional(),
     signature: z
       .string()
@@ -108,7 +111,7 @@ export type NdaSignGateInput = {
   linkId: string;
   documentId?: string;
   dataRoomId?: string;
-  /** A room link's password, when no access cookie proves it. */
+  /** The link's password, when no access cookie proves it. */
   password?: string;
 };
 
