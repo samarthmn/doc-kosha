@@ -51,6 +51,7 @@ import {
 import {
   blockedOrNotAllowed,
   linkHostGate,
+  otpLinkUnavailability,
   passwordGate,
   revokedOrExpired,
   type LinkStepCtx,
@@ -227,6 +228,27 @@ const otpGates: readonly Gate<OtpCtx>[] = [
   },
   languageGate,
   entitlementGate,
+  {
+    // A revoked or expired link sends no code and checks none.
+    name: "availability",
+    run: (ctx) => {
+      const code = otpLinkUnavailability({
+        req: ctx.req,
+        link: linkOf(ctx),
+        resourceType: ctx.resourceType,
+        resourceId: ctx.resourceId,
+        linkId: ctx.linkId,
+      });
+      if (!code) return null;
+      return denyJson(
+        withLanguage(
+          { error: code === "REVOKED" ? "Link revoked" : "Link expired", code },
+          ctx.publicLanguage ?? undefined,
+        ),
+        410,
+      );
+    },
+  },
   {
     name: "allow_list",
     run: async (ctx) => {

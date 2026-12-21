@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import bcrypt from "bcryptjs";
+import { otpRefusesUnavailableLinks } from "@/lib/featureSwitches";
 import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
 import { fetchLinkAllowlistStatus } from "@/server/linkAllowlist";
 import { isLinkAlcActive } from "@/server/linkAlc";
@@ -182,6 +183,46 @@ export const revokedOrExpired = (
   }
   if (link.expires_at && new Date(link.expires_at) < new Date()) {
     return json(ctx, { error: "Link expired", code: "EXPIRED" }, 410);
+  }
+  return null;
+};
+
+/**
+ * Why an email code request (send or verify) is refused on this link, or
+ * null. A revoked or expired link sends no code and checks none
+ * (`OTP_LINK_AVAILABILITY=refuse`, the default). A browser that already
+ * spent an open-once link, shown by its access cookie, still gets a code,
+ * as the room-document step lets it back in. Used by both access paths.
+ */
+export const otpLinkUnavailability = (params: {
+  req: NextRequest;
+  link: Pick<
+    PublicLinkRow,
+    "revoked_at" | "expires_at" | "open_once" | "password_hash"
+  >;
+  resourceType: "document" | "data_room";
+  resourceId: string;
+  linkId: string;
+}): "REVOKED" | "EXPIRED" | null => {
+  if (!otpRefusesUnavailableLinks()) return null;
+  const { link } = params;
+  if (
+    link.revoked_at &&
+    !(
+      link.open_once &&
+      hasValidAccessCookie(
+        params.req,
+        params.resourceType,
+        params.resourceId,
+        params.linkId,
+        link.password_hash,
+      )
+    )
+  ) {
+    return "REVOKED";
+  }
+  if (link.expires_at && new Date(link.expires_at) < new Date()) {
+    return "EXPIRED";
   }
   return null;
 };

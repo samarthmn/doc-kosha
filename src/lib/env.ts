@@ -155,6 +155,8 @@ const serverEnvSchema = z
     PUBLIC_LINK_ACCESS_DECISION: optionalSwitchFromEnv,
     UPLOAD_FINISH_MODE: optionalSwitchFromEnv,
     BACKGROUND_JOBS: optionalSwitchFromEnv,
+    OTP_LINK_AVAILABILITY: optionalSwitchFromEnv,
+    NDA_PASSWORD_ORDER: optionalSwitchFromEnv,
     // Staging only: comma-separated emails or user ids allowed to use the
     // background job time controls.
     STAGING_JOB_OPERATORS: optionalNonEmptyStringFromEnv,
@@ -249,6 +251,8 @@ export const serverEnv = (() => {
     PUBLIC_LINK_ACCESS_DECISION: process.env.PUBLIC_LINK_ACCESS_DECISION,
     UPLOAD_FINISH_MODE: process.env.UPLOAD_FINISH_MODE,
     BACKGROUND_JOBS: process.env.BACKGROUND_JOBS,
+    OTP_LINK_AVAILABILITY: process.env.OTP_LINK_AVAILABILITY,
+    NDA_PASSWORD_ORDER: process.env.NDA_PASSWORD_ORDER,
     STAGING_JOB_OPERATORS: process.env.STAGING_JOB_OPERATORS,
     STRIPE_API_BASE_URL: process.env.STRIPE_API_BASE_URL,
   });

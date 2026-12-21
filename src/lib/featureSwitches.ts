@@ -23,6 +23,20 @@ export const BACKGROUND_JOBS_MODES = ["on", "off"] as const;
 export type BackgroundJobsMode = (typeof BACKGROUND_JOBS_MODES)[number];
 export const DEFAULT_BACKGROUND_JOBS_MODE: BackgroundJobsMode = "on";
 
+export const OTP_LINK_AVAILABILITY_MODES = ["refuse", "allow"] as const;
+export type OtpLinkAvailabilityMode =
+  (typeof OTP_LINK_AVAILABILITY_MODES)[number];
+export const DEFAULT_OTP_LINK_AVAILABILITY_MODE: OtpLinkAvailabilityMode =
+  "refuse";
+
+export const NDA_PASSWORD_ORDER_MODES = [
+  "password_first",
+  "nda_first",
+] as const;
+export type NdaPasswordOrderMode = (typeof NDA_PASSWORD_ORDER_MODES)[number];
+export const DEFAULT_NDA_PASSWORD_ORDER_MODE: NdaPasswordOrderMode =
+  "password_first";
+
 const pickMode = <T extends string>(
   value: string | undefined,
   allowed: readonly T[],
@@ -76,6 +90,38 @@ export const backgroundJobsMode = (): BackgroundJobsMode =>
 
 export const backgroundJobsEnabled = (): boolean =>
   backgroundJobsMode() === "on";
+
+/**
+ * `OTP_LINK_AVAILABILITY`: `refuse` (default) refuses email code requests (send
+ * and verify) on a revoked or expired link, on both access paths; `allow`
+ * keeps the previous behaviour, where such a link still sends a code.
+ */
+export const otpLinkAvailabilityMode = (): OtpLinkAvailabilityMode =>
+  pickMode(
+    serverEnv.OTP_LINK_AVAILABILITY,
+    OTP_LINK_AVAILABILITY_MODES,
+    DEFAULT_OTP_LINK_AVAILABILITY_MODE,
+  );
+
+export const otpRefusesUnavailableLinks = (): boolean =>
+  otpLinkAvailabilityMode() === "refuse";
+
+/**
+ * `NDA_PASSWORD_ORDER`: on a document link with both a password and an NDA,
+ * `password_first` (default) asks for the email code, then the password, then
+ * the signature, and the signing endpoint requires the password too, on both
+ * access paths; `nda_first` keeps the previous order (email code, signature,
+ * password). Other links never change.
+ */
+export const ndaPasswordOrderMode = (): NdaPasswordOrderMode =>
+  pickMode(
+    serverEnv.NDA_PASSWORD_ORDER,
+    NDA_PASSWORD_ORDER_MODES,
+    DEFAULT_NDA_PASSWORD_ORDER_MODE,
+  );
+
+export const usesPasswordBeforeNda = (): boolean =>
+  ndaPasswordOrderMode() === "password_first";
 
 /**
  * `STAGING_JOB_OPERATORS`: the emails or user ids allowed to use the job time

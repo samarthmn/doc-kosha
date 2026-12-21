@@ -35,7 +35,7 @@ Names match `PUBLIC_LINK_GATE_ORDER` in `accessDecision.ts`.
 | `POST /api/public/links/download-merged`              | `download-merged`                                                                                            | link, availability, entitlement, downloads allowed, access cookie, email verification + lists, NDA, room status, room file list + room permissions per file.                                                                                                                            |
 | `POST /api/public/links/download-zip`                 | `download-zip`                                                                                               | link, availability, entitlement, downloads allowed, access cookie, email verification + lists, NDA, room status, room folder and file lists + room permissions per file.                                                                                                                |
 | `POST /api/public/links/watermark`                    | `watermark`                                                                                                  | access cookie present, link, access cookie valid, link found, availability, entitlement, room status, watermark requirement, document in room (room links), room permissions (room links).                                                                                              |
-| `POST /api/public/links/otp`                          | `otp`                                                                                                        | link, language, entitlement, allow/block lists.                                                                                                                                                                                                                                         |
+| `POST /api/public/links/otp`                          | `otp`                                                                                                        | link, language, entitlement, availability (revoked, expired), allow/block lists.                                                                                                                                                                                                        |
 | `POST /api/public/links/nda/status`                   | `nda.status`                                                                                                 | link, language, entitlement, email cookie, block list + room permissions (room links).                                                                                                                                                                                                  |
 | `POST /api/public/links/nda/sign`                     | `nda.sign`                                                                                                   | link, language, entitlement, availability (revoked, expired), host, password (room links), email cookie, allow list (+ block list on room links), NDA template, room permissions (room links), resource (document or room, workspace, disabled room).                                   |
 | `POST /api/public/events` (document)                  | `events`                                                                                                     | link, availability, document lookup, document matches the link, entitlement, access cookie, email verification + allow list, NDA (when an email is verified), room status (room links).                                                                                                 |
@@ -80,7 +80,7 @@ Column meanings:
 | `download-merged`       | Via cookie | Yes          | Yes              | Yes            | Yes                     | Yes       | Yes        | Via cookie | Yes              | Yes (per file)          | Yes            | Yes (applied)      |
 | `download-zip`          | Via cookie | Yes          | Yes              | Yes            | Yes                     | Yes       | Yes        | Via cookie | Yes              | Yes (per file)          | Yes            | Yes (applied)      |
 | `watermark`             | Via cookie | Exempt       | Yes (room rules) | Exempt         | Block list (room rules) | Yes       | Yes        | Via cookie | Yes              | Yes                     | n/a            | Yes                |
-| `otp`                   | Exempt     | Exempt       | Exempt           | Exempt         | Yes                     | Exempt    | Exempt     | Exempt     | Exempt           | Exempt                  | n/a            | n/a                |
+| `otp`                   | Exempt     | Exempt       | Exempt           | Exempt         | Yes                     | Yes       | Yes        | Via cookie | Exempt           | Exempt                  | n/a            | n/a                |
 | `nda.status`            | Exempt     | Yes (cookie) | No               | n/a            | Block list (room rules) | Exempt    | Exempt     | Exempt     | Exempt           | Yes (any rule)          | n/a            | n/a                |
 | `nda.sign`              | Room links | Yes (cookie) | No               | n/a            | Yes                     | Yes       | Yes        | Yes        | Yes (already)    | Yes (any rule)          | n/a            | n/a                |
 | `events`                | Via cookie | Yes          | No               | Yes (document) | Allow list              | Yes       | Yes        | Via cookie | Yes              | Exempt                  | n/a            | n/a                |
@@ -90,10 +90,14 @@ Column meanings:
 
 ## Exemptions
 
-- **`otp`: no password, email, NDA, expiry, revocation or room-status gate.**
-  The viewer asks for a code before they are verified, and the answer holds no
-  content: only "sent" or the email cookie. The allow and block lists still
-  refuse a barred address (403 `EMAIL_NOT_ALLOWED`).
+- **`otp`: no password, email, NDA or room-status gate.** The viewer asks for
+  a code before they are verified, and the answer holds no content: only
+  "sent" or the email cookie. The allow and block lists still refuse a barred
+  address (403 `EMAIL_NOT_ALLOWED`). Since round 5 a revoked or expired link
+  sends no code and checks none (410 `REVOKED` / 410 `EXPIRED`), on both
+  paths; a browser that already spent an open-once link (its access cookie)
+  still gets a code. `OTP_LINK_AVAILABILITY=allow` restores the previous
+  behaviour.
 - **`nda.status`: no expiry, revocation or room-status gate.** It reports the
   viewer's own signature state and returns no content.
 - **`nda.sign`: no password on a document link.** It runs the checks
