@@ -1219,6 +1219,24 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
         .single()
     ).data as unknown as ZipRecord;
 
+  /** Runs every due job until a tick claims none (round 5 g isolation). */
+  const drainDueJobs = async (request: APIRequestContext) => {
+    const authorization = await processorAuthorization(request);
+    await expect
+      .poll(
+        async () => {
+          const res = await request.post("/api/internal/jobs/process", {
+            headers: { authorization },
+            data: { wait: true, budgetMs: 20_000 },
+            timeout: 120_000,
+          });
+          return ((await res.json()) as { claimed?: number }).claimed ?? 0;
+        },
+        { timeout: 300_000, intervals: [250, 500, 1_000] },
+      )
+      .toBe(0);
+  };
+
   const watermarkedRoom = async (
     browser: import("@playwright/test").Browser,
     options: {
@@ -1226,11 +1244,14 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
       email: boolean;
       watermarkId?: string;
       apply?: boolean;
+      /** No template: the watermark comes from the workspace branding. */
+      branding?: boolean;
     },
   ) => {
-    const watermarkId =
-      options.watermarkId ??
-      (await insertWatermark(workspaceId, { text: options.text }));
+    const watermarkId = options.branding
+      ? ""
+      : (options.watermarkId ??
+        (await insertWatermark(workspaceId, { text: options.text })));
     const room = await insertDataRoom({
       workspaceId,
       userId: ownerId,
@@ -1250,7 +1271,7 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
       created_by: ownerId,
       name: uniqueName("Watermarked ZIP link"),
       apply_watermark: options.apply ?? true,
-      watermark_id: watermarkId,
+      watermark_id: options.branding ? null : watermarkId,
       dynamic_watermark_email: options.email,
       dynamic_watermark_datetime: false,
       email_verification: true,
@@ -1607,6 +1628,299 @@ print(json.dumps({"files": files, "counts": counts}))
       expect(job.last_error_code).toBe("watermark_failed");
       expect(record.storage_key, "no archive is kept").toBeNull();
     } finally {
+      await room.viewer.close();
+    }
+  });
+
+  test("workspace branding that cannot be read: the request and file routes answer 503 and delete nothing; the job step retries and the ZIP completes (round 5 g)", async ({
+    browser,
+  }, testInfo) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    test.setTimeout(600_000);
+    // Owner's round 5 decision (g). The link requires a watermark and has no
+    // template, so the mark comes from the workspace branding. On fe43d0c a
+    // failed branding read was taken for "no branding": the digest changed,
+    // so a ready ZIP could be handed out or rebuilt on the default mark. Now
+    // the request and file routes answer 503 and hand out or delete
+    // nothing, and a job step retries until the read works.
+    const TEXT = `ROUND5 G ${randomUUID().slice(0, 6).toUpperCase()}`;
+    const { error: brandingError } = await db().from("branding").upsert(
+      {
+        workspace_id: workspaceId,
+        company_name: "Round 5 g",
+        watermark_title: TEXT,
+        watermark_color: "#4B5563",
+        watermark_font_size: 1.2,
+        watermark_opacity: 0.65,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "workspace_id" },
+    );
+    if (brandingError) throw new Error(brandingError.message);
+    const room = await watermarkedRoom(browser, {
+      text: TEXT,
+      email: false,
+      branding: true,
+    });
+    const archivePath = testInfo.outputPath("round5-g.zip");
+    // Other due jobs first, so the one failed read is this job's.
+    await drainDueJobs(room.viewer.request);
+    const records = async () =>
+      ((
+        await db()
+          .from("room_zip_jobs" as never)
+          .select("job_id, status, storage_key, run_id")
+          .eq("data_room_id", room.room.id)
+      ).data as unknown as {
+        job_id: string;
+        status: string;
+        storage_key: string | null;
+        run_id: string;
+      }[]) ?? [];
+    const request = () =>
+      post(room.viewer.request, "/api/public/links/room-zip/request", {
+        linkId: room.link.id,
+        dataRoomId: room.room.id,
+        scope: "room",
+      });
+    try {
+      // 1. The request route, branding read fails: 503, no ZIP is made.
+      const refused = await withOneFailedRead("/branding", request);
+      const afterRefusal = await records();
+      console.log(
+        `[fact] (g) request route, branding read failed (fault used: ${refused.fired}): ${refused.result.status} ${JSON.stringify(refused.result.body)}; ZIP records ${afterRefusal.length}`,
+      );
+      expect(refused.fired).toBe(true);
+      expect(refused.result.status).toBe(503);
+      expect(refused.result.body.error).toBe(
+        "The watermark settings couldn't load. Try again.",
+      );
+      expect(afterRefusal, "no ZIP is made").toEqual([]);
+
+      // 2. A job step, branding read fails: the job retries, not dead.
+      const jobId = await room.requestZip();
+      await planOnly(room.viewer.request, jobId);
+      const authorization = await processorAuthorization(room.viewer.request);
+      const plannedSteps = (await zipJob(jobId)).steps;
+      const faultedStep = await withOneFailedRead("/branding", () =>
+        expect
+          .poll(
+            async () => {
+              await room.viewer.request.post("/api/internal/jobs/process", {
+                headers: { authorization },
+                data: { wait: true, budgetMs: 1 },
+              });
+              const job = await zipJob(jobId);
+              return (
+                job.attempts > 1 ||
+                job.steps > plannedSteps ||
+                !/^(queued|running)$/.test(job.status)
+              );
+            },
+            { timeout: 60_000, intervals: [250, 500, 1_000] },
+          )
+          .toBe(true),
+      );
+      const retrying = await zipJob(jobId);
+      const retryingRecord = await zipRecord(jobId);
+      console.log(
+        `[fact] (g) job step, branding read failed (fault used: ${faultedStep.fired}): job ${retrying.status} (${retrying.last_error_code}), attempts ${retrying.attempts}; record ${retryingRecord.status}, archive ${retryingRecord.storage_key ? "kept" : "none"}`,
+      );
+      expect(faultedStep.fired).toBe(true);
+      expect(retrying.status, "the step waits to retry").toBe("failed");
+      expect(retrying.last_error_code).toBe("storage_unavailable");
+      expect(retryingRecord.status).not.toBe("failed");
+
+      // The read works again: the job completes with the branding mark.
+      await expect
+        .poll(
+          async () => {
+            const job = await zipJob(jobId);
+            if (job.status === "failed") {
+              await db().rpc(
+                "run_background_job_now" as never,
+                { p_job_id: jobId } as never,
+              );
+            }
+            await room.viewer.request.post("/api/internal/jobs/process", {
+              headers: { authorization },
+              data: { wait: true, budgetMs: 20_000 },
+            });
+            return (await zipJob(jobId)).status;
+          },
+          { timeout: 300_000, intervals: [500, 1_000, 2_000] },
+        )
+        .toBe("succeeded");
+      const ready = await zipRecord(jobId);
+      expect(ready.status).toBe("ready");
+      expect(ready.storage_key).toEqual(expect.any(String));
+
+      // 3. The file route on the ready ZIP, branding read fails: 503, the
+      // archive is kept and handed over on the next request.
+      const faultedFile = await withOneFailedRead("/branding", () =>
+        room.fetchFile(jobId),
+      );
+      const keptRecord = await zipRecord(jobId);
+      const nextFile = await room.fetchFile(jobId);
+      console.log(
+        `[fact] (g) file route, branding read failed (fault used: ${faultedFile.fired}): ${faultedFile.result.status} ${JSON.stringify(faultedFile.result.body)}; record ${keptRecord.status}, same archive ${keptRecord.storage_key === ready.storage_key}; next request ${nextFile.status}`,
+      );
+      expect(faultedFile.fired).toBe(true);
+      expect(faultedFile.result.status).toBe(503);
+      expect(faultedFile.result.body.url, "no archive").toBeUndefined();
+      expect(keptRecord.status, "nothing deleted").toBe("ready");
+      expect(keptRecord.storage_key).toBe(ready.storage_key);
+      expect(keptRecord.run_id).toBe(ready.run_id);
+      expect(nextFile.status, JSON.stringify(nextFile.body)).toBe(200);
+      const marks = await archiveWatermarks(
+        String(nextFile.body.url),
+        archivePath,
+        [TEXT],
+      );
+      console.log(
+        `[fact] (g) archive after recovery: ${marks.files} PDFs, ${marks.counts[TEXT]} with the branding mark`,
+      );
+      expect([marks.files, marks.counts[TEXT]]).toEqual([
+        DIRECT_MAX_FILES + 1,
+        DIRECT_MAX_FILES + 1,
+      ]);
+      // Asking again for the ready ZIP returns the same job and archive.
+      const again = await request();
+      expect(again.status, JSON.stringify(again.body)).toBeLessThan(300);
+      expect((again.body.job as { jobId: string }).jobId).toBe(jobId);
+      expect((await zipRecord(jobId)).storage_key).toBe(ready.storage_key);
+
+      // 4. What the viewer sees on the 503, and whether asking again works.
+      const page = await room.viewer.newPage();
+      await page.goto(`/r/${room.room.id}/${room.link.id}`);
+      const panel = page.getByRole("region").filter({
+        has: page.getByText("Your ZIP is ready"),
+      });
+      await expect(panel).toBeVisible({ timeout: 30_000 });
+      const download = panel.getByRole("button", { name: "Download ZIP" });
+      const uiFile = await withOneFailedRead("/branding", async () => {
+        const answer = page.waitForResponse((res) =>
+          res.url().includes("/api/public/links/room-zip/file"),
+        );
+        await download.click();
+        const status = (await answer).status();
+        await expect(
+          panel.getByText(
+            "Unable to download ZIP right now. Please try again.",
+          ),
+        ).toBeVisible();
+        return status;
+      });
+      await page.screenshot({
+        path: testInfo.outputPath("round5-g-download-503.png"),
+      });
+      const downloadStarted = page.waitForEvent("download");
+      await download.click();
+      const downloaded = await downloadStarted;
+      console.log(
+        `[fact] (g) viewer, Download ZIP while the branding read fails: file route ${uiFile.result} (fault used: ${uiFile.fired}), panel says "Unable to download ZIP right now. Please try again." and keeps the Download ZIP button; clicking it again downloads ${downloaded.suggestedFilename()}`,
+      );
+      expect(uiFile.fired).toBe(true);
+      expect(uiFile.result).toBe(503);
+      await downloaded.cancel();
+    } finally {
+      rmSync(archivePath, { force: true });
+      await db().from("branding").delete().eq("workspace_id", workspaceId);
+      await room.viewer.close();
+    }
+  });
+
+  test("the room page when the branding read fails on Prepare ZIP: an error with Try again, which then starts the ZIP (round 5 g)", async ({
+    browser,
+  }, testInfo) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    test.setTimeout(300_000);
+    const TEXT = `ROUND5 G UI ${randomUUID().slice(0, 6).toUpperCase()}`;
+    const { error: brandingError } = await db().from("branding").upsert(
+      {
+        workspace_id: workspaceId,
+        company_name: "Round 5 g",
+        watermark_title: TEXT,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "workspace_id" },
+    );
+    if (brandingError) throw new Error(brandingError.message);
+    const room = await watermarkedRoom(browser, {
+      text: TEXT,
+      email: false,
+      branding: true,
+    });
+    try {
+      const page = await room.viewer.newPage();
+      await page.goto(`/r/${room.room.id}/${room.link.id}`);
+      await page.getByRole("button", { name: "Download", exact: true }).click();
+      await page
+        .getByRole("menuitem", { name: "Download entire data room (.zip)" })
+        .click();
+      const panel = page.getByRole("region").filter({
+        has: page.getByText("Large download"),
+      });
+      const prepare = panel.getByRole("button", { name: "Prepare ZIP" });
+      await expect(prepare).toBeVisible({ timeout: 30_000 });
+      const refused = await withOneFailedRead("/branding", async () => {
+        const answer = page.waitForResponse((res) =>
+          res.url().includes("/api/public/links/room-zip/request"),
+        );
+        await prepare.click();
+        const status = (await answer).status();
+        await expect(
+          page.getByText(
+            "We couldn’t start preparing the ZIP. Please try again.",
+          ),
+        ).toBeVisible();
+        return status;
+      });
+      await page.screenshot({
+        path: testInfo.outputPath("round5-g-prepare-503.png"),
+      });
+      const failedPanel = page.getByRole("region").filter({
+        has: page.getByText("The ZIP couldn’t be prepared"),
+      });
+      await failedPanel.getByRole("button", { name: "Try again" }).click();
+      await expect(page.getByText("Preparing your ZIP")).toBeVisible({
+        timeout: 30_000,
+      });
+      const made = (
+        (
+          await db()
+            .from("room_zip_jobs" as never)
+            .select("job_id")
+            .eq("data_room_id", room.room.id)
+        ).data as unknown as { job_id: string }[]
+      ).length;
+      console.log(
+        `[fact] (g) viewer, Prepare ZIP while the branding read fails: request route ${refused.result} (fault used: ${refused.fired}); the panel says "The ZIP couldn’t be prepared. We couldn’t start preparing the ZIP. Please try again." with a Try again button; Try again then shows "Preparing your ZIP" (${made} ZIP record)`,
+      );
+      expect(refused.fired).toBe(true);
+      expect(refused.result).toBe(503);
+      expect(made).toBe(1);
+      // Finish the ZIP the test started, so no later test's tick takes it.
+      const { job_id: madeJob } = (
+        (
+          await db()
+            .from("room_zip_jobs" as never)
+            .select("job_id")
+            .eq("data_room_id", room.room.id)
+        ).data as unknown as { job_id: string }[]
+      )[0];
+      expect(
+        (await runJobsUntilSettled(room.viewer.request, madeJob, 300_000))
+          .status,
+      ).toBe("succeeded");
+    } finally {
+      await db().from("branding").delete().eq("workspace_id", workspaceId);
       await room.viewer.close();
     }
   });
