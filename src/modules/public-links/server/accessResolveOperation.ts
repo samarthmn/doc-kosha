@@ -194,8 +194,9 @@ export const revokedOrExpired = (
  * Why an email code request (send or verify) is refused on this link, or
  * null. A revoked or expired link sends no code and checks none
  * (`OTP_LINK_AVAILABILITY=refuse`, the default). A browser that already
- * spent an open-once link, shown by its access cookie, still gets a code,
- * as the room-document step lets it back in. Used by both access paths.
+ * spent an open-once room link, shown by its room access cookie, still gets
+ * a code, as the room-document step lets it back in. A spent open-once
+ * document link gets none: nothing opens it again. Used by both access paths.
  */
 export const otpLinkUnavailability = (params: {
   req: NextRequest;
@@ -212,6 +213,7 @@ export const otpLinkUnavailability = (params: {
   if (
     link.revoked_at &&
     !(
+      params.resourceType === "data_room" &&
       link.open_once &&
       hasValidAccessCookie(
         params.req,

@@ -98,9 +98,10 @@ Column meanings:
   "sent" or the email cookie. The allow and block lists still refuse a barred
   address (403 `EMAIL_NOT_ALLOWED`). Since round 5 a revoked or expired link
   sends no code and checks none (410 `REVOKED` / 410 `EXPIRED`), on both
-  paths; a browser that already spent an open-once link (its access cookie)
-  still gets a code. `OTP_LINK_AVAILABILITY=allow` restores the previous
-  behaviour.
+  paths. A browser that already spent an open-once room link (its room
+  access cookie) still gets a code, because the room-document step lets it
+  back in. A spent open-once document link gets none.
+  `OTP_LINK_AVAILABILITY=allow` restores the previous behaviour.
 - **`nda.status`: no expiry, revocation or room-status gate.** It reports the
   viewer's own signature state and returns no content.
 - **`nda.sign`: no password on an NDA-only document link.** It runs the
