@@ -22,6 +22,7 @@ test.describe("Ground floor: round 5 public wording @ground-floor", () => {
     // under a paid feature only when the add-on reports it installed; the
     // unit test tests/unit/paid-feature-trial-note.test.ts pins them, and the
     // run with the add-on linked shows them on the page.
+    test.skip(PAIRED, "the add-on is linked; the paired test covers it");
     await page.goto("/pricing");
     await expect(page.getByText("Start free trial").first()).toBeVisible({
       timeout: 30_000,
