@@ -28,6 +28,7 @@ import {
   insertWatermark,
 } from "./helpers/db";
 import { getE2EEnv } from "./helpers/env";
+import { verifyPublicDocumentEmail } from "./helpers/links";
 import { provisionCoreWorkspace } from "./helpers/provision";
 import { uniqueEmail, uniqueName } from "./helpers/random";
 import { withOneFailedRead } from "./helpers/readFault";
@@ -254,6 +255,376 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
     });
     expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
   };
+
+  test("round 7: real viewers on document and room links, with and without a password, use every route with the access cookie they were given", async ({
+    browser,
+  }) => {
+    // Fix round 7 (DK-70) changed the one access cookie check every route
+    // uses, and the room ZIP job's step check now signs its cookie through
+    // the new helper. The cookie a viewer gets from resolve must still open
+    // every route on both access paths; without it, the routes refuse.
+    test.setTimeout(300_000);
+    const PASSWORD = "round-seven";
+    const bcrypt = (await import("bcryptjs")).default;
+    const passwordHash = await bcrypt.hash(PASSWORD, 10);
+    const facts: string[] = [];
+    const ok = (label: string, answer: Answer) => {
+      facts.push(`${label} ${answer.status}`);
+      expect(
+        answer.status,
+        `${label}: ${JSON.stringify(answer.body).slice(0, 200)}`,
+      ).toBeLessThan(400);
+    };
+    const accessCookieKind = async (context: BrowserContext) => {
+      const access = (await context.cookies()).filter((cookie) =>
+        cookie.name.startsWith("dk_acc_"),
+      );
+      expect(access.length, "the server set an access cookie").toBeGreaterThan(
+        0,
+      );
+      return access
+        .map(
+          (cookie) =>
+            (
+              JSON.parse(
+                Buffer.from(cookie.value.split(".")[0], "base64url").toString(),
+              ) as { kind?: string }
+            ).kind,
+        )
+        .join(",");
+    };
+
+    for (const withPassword of [false, true]) {
+      const tag = withPassword ? "password" : "no password";
+      const passwordField = withPassword ? { password: PASSWORD } : {};
+
+      // Document link.
+      const { data: doc, error } = await db()
+        .from("documents")
+        .insert({
+          workspace_id: workspaceId,
+          created_by: ownerId,
+          title: uniqueName("Round 7 document"),
+          file_type: "pdf",
+          size_bytes: pdfBytes.length,
+          storage_path: pdfPath,
+          conversion_status: "completed",
+        })
+        .select("id")
+        .single();
+      if (error || !doc) throw new Error(error?.message ?? "no document");
+      const docLink = await insertLink({
+        workspace_id: workspaceId,
+        document_id: doc.id,
+        created_by: ownerId,
+        name: uniqueName("Round 7 document link"),
+        apply_watermark: false,
+        can_download: true,
+        comments_enabled: true,
+        // Commenting needs a verified email.
+        email_verification: true,
+        ...(withPassword ? { password_hash: passwordHash } : {}),
+      });
+      const target = { linkId: docLink.id, documentId: doc.id };
+      const viewer = await browser.newContext();
+      const stranger = await browser.newContext();
+      try {
+        await verifyPublicDocumentEmail({
+          request: viewer.request,
+          ...target,
+          email: uniqueEmail("round7-viewer"),
+        });
+        ok(
+          `document (${tag}) resolve`,
+          await post(viewer.request, "/api/public/links/resolve", {
+            ...target,
+            ...passwordField,
+          }),
+        );
+        facts.push(
+          `document (${tag}) cookie kind ${await accessCookieKind(viewer)}`,
+        );
+        const fileUrl = `/api/public/links/file?${new URLSearchParams(target)}`;
+        const file = await viewer.request.get(fileUrl, { maxRedirects: 0 });
+        ok(`document (${tag}) file`, {
+          status: file.status(),
+          body: {},
+        });
+        ok(
+          `document (${tag}) signed-url`,
+          await post(viewer.request, "/api/public/links/signed-url", {
+            ...target,
+            variant: "original",
+          }),
+        );
+        ok(
+          `document (${tag}) download`,
+          await post(viewer.request, "/api/public/links/download", target),
+        );
+        ok(
+          `document (${tag}) watermark`,
+          await post(viewer.request, "/api/public/links/watermark", target),
+        );
+        ok(
+          `document (${tag}) events`,
+          await post(viewer.request, "/api/public/events", {
+            kind: "event",
+            linkId: docLink.id,
+            resourceId: doc.id,
+            resourceType: "document",
+            event: "view",
+            sessionId: randomUUID(),
+          }),
+        );
+        ok(
+          `document (${tag}) comment`,
+          await post(viewer.request, "/api/public/comments/thread", {
+            ...target,
+            pageNumber: 1,
+            anchor: { rects: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.05 }] },
+            body: "Round 7 comment",
+          }),
+        );
+        const listed = await viewer.request.get(
+          `/api/public/comments/threads?${new URLSearchParams(target)}`,
+        );
+        ok(`document (${tag}) comments list`, {
+          status: listed.status(),
+          body: {},
+        });
+        // Control: a browser without the cookie gets no file.
+        const strangerFile = await stranger.request.get(fileUrl, {
+          maxRedirects: 0,
+        });
+        facts.push(
+          `document (${tag}) file without the cookie ${strangerFile.status()}`,
+        );
+        expect(strangerFile.status(), "no cookie, no file").toBeGreaterThan(
+          399,
+        );
+        // A viewer still holding a cookie from the released code (no
+        // `kind`, the same fields, the same password stamp) is not locked
+        // out; the same cookie under an old password is refused.
+        const cookieSecret =
+          process.env.COOKIE_SECRET ??
+          readFileSync(".env.local", "utf8").match(
+            /^COOKIE_SECRET=["']?([^"'\n]+)/m,
+          )?.[1];
+        expect(cookieSecret, "the server's cookie secret").toBeTruthy();
+        const releasedCookie = (hash: string | null) => {
+          const payload = JSON.stringify({
+            resourceType: "document",
+            resourceId: doc.id,
+            linkId: docLink.id,
+            passwordStamp: hash
+              ? createHmac("sha256", cookieSecret!)
+                  .update(`link-password:${hash}`)
+                  .digest("base64url")
+              : null,
+            exp: Date.now() + 10 * 60_000,
+          });
+          const signature = createHmac("sha256", cookieSecret!)
+            .update(payload)
+            .digest("base64url");
+          return `${Buffer.from(payload).toString("base64url")}.${signature}`;
+        };
+        const accessName = `dk_acc_document_${doc.id}_${docLink.id}`;
+        const emailCookie = (await viewer.cookies()).find((cookie) =>
+          cookie.name.startsWith(`dk_ev_document_${doc.id}`),
+        );
+        const domain = new URL(getE2EEnv().PLAYWRIGHT_BASE_URL).hostname;
+        const holder = await browser.newContext();
+        try {
+          await holder.addCookies([
+            {
+              name: accessName,
+              value: releasedCookie(withPassword ? passwordHash : null),
+              domain,
+              path: "/",
+            },
+            ...(emailCookie ? [emailCookie] : []),
+          ]);
+          const held = await holder.request.get(fileUrl, { maxRedirects: 0 });
+          facts.push(
+            `document (${tag}) file with a released-code cookie ${held.status()}`,
+          );
+          expect(
+            held.status(),
+            "a released-code cookie still opens it",
+          ).toBeLessThan(400);
+          if (withPassword) {
+            await holder.addCookies([
+              {
+                name: accessName,
+                value: releasedCookie(await bcrypt.hash("another", 10)),
+                domain,
+                path: "/",
+              },
+            ]);
+            const stale = await holder.request.get(fileUrl, {
+              maxRedirects: 0,
+            });
+            facts.push(
+              `document (${tag}) file with a released-code cookie for another password ${stale.status()}`,
+            );
+            expect(
+              stale.status(),
+              "the password stamp rule holds",
+            ).toBeGreaterThan(399);
+          }
+        } finally {
+          await holder.close();
+        }
+      } finally {
+        await viewer.close();
+        await stranger.close();
+      }
+
+      // Room link, with a background ZIP.
+      const room = await insertDataRoom({
+        workspaceId,
+        userId: ownerId,
+        name: uniqueName(`Round 7 room ${tag}`),
+      });
+      await insertDocumentRows({
+        workspaceId,
+        ownerId,
+        dataRoomId: room.id,
+        storagePath: pdfPath,
+        count: 2,
+        sizeBytes: () => pdfBytes.length,
+      });
+      const { data: roomDocs } = await db()
+        .from("documents")
+        .select("id")
+        .eq("data_room_id", room.id);
+      const roomDocumentId = roomDocs![0].id;
+      const link = await insertLink({
+        workspace_id: workspaceId,
+        data_room_id: room.id,
+        created_by: ownerId,
+        name: uniqueName("Round 7 room link"),
+        apply_watermark: false,
+        can_download: true,
+        ...(withPassword ? { password_hash: passwordHash } : {}),
+      });
+      const roomTarget = { linkId: link.id, dataRoomId: room.id };
+      const fileTarget = { ...roomTarget, documentId: roomDocumentId };
+      const roomViewer = await browser.newContext();
+      const roomStranger = await browser.newContext();
+      try {
+        ok(
+          `room (${tag}) resolve`,
+          await post(roomViewer.request, "/api/public/links/resolve", {
+            ...roomTarget,
+            ...passwordField,
+          }),
+        );
+        ok(
+          `room (${tag}) resolve a file`,
+          await post(
+            roomViewer.request,
+            "/api/public/links/resolve",
+            fileTarget,
+          ),
+        );
+        facts.push(
+          `room (${tag}) cookie kind ${await accessCookieKind(roomViewer)}`,
+        );
+        const roomFileUrl = `/api/public/links/file?${new URLSearchParams(fileTarget)}`;
+        const roomFile = await roomViewer.request.get(roomFileUrl, {
+          maxRedirects: 0,
+        });
+        ok(`room (${tag}) file`, { status: roomFile.status(), body: {} });
+        ok(
+          `room (${tag}) signed-url`,
+          await post(roomViewer.request, "/api/public/links/signed-url", {
+            ...fileTarget,
+            variant: "original",
+          }),
+        );
+        ok(
+          `room (${tag}) download`,
+          await post(
+            roomViewer.request,
+            "/api/public/links/download",
+            fileTarget,
+          ),
+        );
+        ok(
+          `room (${tag}) download-merged`,
+          await post(
+            roomViewer.request,
+            "/api/public/links/download-merged",
+            roomTarget,
+            120_000,
+          ),
+        );
+        ok(
+          `room (${tag}) download-zip`,
+          await post(
+            roomViewer.request,
+            "/api/public/links/download-zip",
+            { ...roomTarget, scope: "room" },
+            120_000,
+          ),
+        );
+        ok(
+          `room (${tag}) watermark`,
+          await post(
+            roomViewer.request,
+            "/api/public/links/watermark",
+            fileTarget,
+          ),
+        );
+        ok(
+          `room (${tag}) events`,
+          await post(roomViewer.request, "/api/public/events", {
+            kind: "event",
+            linkId: link.id,
+            resourceId: roomDocumentId,
+            resourceType: "document",
+            documentId: roomDocumentId,
+            event: "view",
+            sessionId: randomUUID(),
+          }),
+        );
+        const strangerRoomFile = await roomStranger.request.get(roomFileUrl, {
+          maxRedirects: 0,
+        });
+        facts.push(
+          `room (${tag}) file without the cookie ${strangerRoomFile.status()}`,
+        );
+        expect(strangerRoomFile.status(), "no cookie, no file").toBeGreaterThan(
+          399,
+        );
+        if (!BACKGROUND_JOBS_OFF) {
+          const requested = await post(
+            roomViewer.request,
+            "/api/public/links/room-zip/request",
+            { ...roomTarget, scope: "room" },
+          );
+          ok(`room (${tag}) background ZIP request`, requested);
+          const jobId = (requested.body.job as { jobId: string }).jobId;
+          const run = await runJobsUntilSettled(roomViewer.request, jobId);
+          facts.push(`room (${tag}) background ZIP job ${run.status}`);
+          expect(run.status, "the job's step check accepts its cookie").toBe(
+            "succeeded",
+          );
+          const zip = await post(
+            roomViewer.request,
+            "/api/public/links/room-zip/file",
+            { ...roomTarget, jobId },
+          );
+          ok(`room (${tag}) background ZIP file`, zip);
+        }
+      } finally {
+        await roomViewer.close();
+        await roomStranger.close();
+      }
+    }
+    console.log(`[fact] round 7 viewer flows: ${facts.join("; ")}`);
+  });
 
   test("100 files download at once; 101 offer one background ZIP that holds every file", async ({
     browser,
