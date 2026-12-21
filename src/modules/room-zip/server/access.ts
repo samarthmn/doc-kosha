@@ -8,9 +8,9 @@ import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
   getAccessCookieKey,
   getEmailCookieKey,
-  type AccessCookiePayload,
 } from "@/server/cookieConstants";
-import { signCookie, signVerifiedEmailCookie } from "@/server/cookieHelper";
+import { signVerifiedEmailCookie } from "@/server/cookieHelper";
+import { signAccessCookiePayload } from "@/server/linkAccessCookie";
 import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
 import {
   decidePublicLinkAccess,
@@ -262,13 +262,13 @@ const stepCheckRequest = (params: {
   linkPasswordStamp: string | null;
 }): NextRequest => {
   const exp = Date.now() + STEP_COOKIE_TTL_MS;
-  const access = signCookie({
+  const access = signAccessCookiePayload({
     resourceType: "data_room",
     resourceId: params.dataRoomId,
     linkId: params.linkId,
     passwordStamp: params.linkPasswordStamp,
     exp,
-  } satisfies AccessCookiePayload);
+  });
   const cookies = [
     `${getAccessCookieKey("data_room", params.dataRoomId, params.linkId)}=${access}`,
   ];
