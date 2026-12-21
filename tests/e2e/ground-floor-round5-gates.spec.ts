@@ -558,6 +558,109 @@ test.describe(`Ground floor: round 5 code requests and password before NDA (${SW
     }
   });
 
+  test("item 2 rollback: on a revoked or expired link without an NDA, a document link answers after its password and a room link at once", async ({
+    browser,
+  }) => {
+    // The owner test script (doc-kosha-private 625fc7b) says that under
+    // OTP_LINK_AVAILABILITY=allow such a link still answers revoked or
+    // expired: a document link after the password, if it has one; a room
+    // link at once. Only `allow` lets the viewer verify the email first.
+    test.skip(OTP_REFUSES, "OTP_LINK_AVAILABILITY=refuse refuses the code");
+    test.setTimeout(240_000);
+    const passwordHash = await hashPassword(PASSWORD);
+    const past = () => new Date(Date.now() - 3_600_000).toISOString();
+    const results: Record<string, string> = {};
+    const context = await browser.newContext();
+    try {
+      for (const ending of ["revoked", "expired"] as const) {
+        const code = ending === "revoked" ? "REVOKED" : "EXPIRED";
+
+        // Document link: email code, password, then the answer.
+        const document = await newDocument(`Round 5 ${ending} password`);
+        const link = await documentLink(document.id, {
+          password_hash: passwordHash,
+          ...(ending === "expired" ? { expires_at: past() } : {}),
+        });
+        if (ending === "revoked") await revokeLink(link.id);
+        const target = { linkId: link.id, documentId: document.id };
+        await verifyPublicDocumentEmail({
+          request: context.request,
+          linkId: link.id,
+          documentId: document.id,
+          email: uniqueEmail(`r5-${ending}-pw`),
+        });
+        const noPassword = await resolve(context.request, target);
+        const wrongPassword = await resolve(context.request, target, "wrong");
+        const rightPassword = await resolve(context.request, target, PASSWORD);
+        results[`document ${ending}: no password`] = said(noPassword);
+        results[`document ${ending}: wrong password`] = said(wrongPassword);
+        results[`document ${ending}: right password`] = said(rightPassword);
+        expect(
+          [noPassword.status, noPassword.code],
+          `document ${ending}: the password comes first`,
+        ).toEqual([401, "PASSWORD_REQUIRED"]);
+        expect([wrongPassword.status, wrongPassword.code]).toEqual([
+          401,
+          "BAD_PASSWORD",
+        ]);
+        expect(
+          [rightPassword.status, rightPassword.code],
+          `document ${ending}: after the password it answers ${code}`,
+        ).toEqual([410, code]);
+
+        // Room link: the answer comes at once, before the password.
+        const room = await insertDataRoom({
+          workspaceId,
+          userId: ownerId,
+          name: uniqueName(`Round 5 ${ending} room`),
+        });
+        const roomLink = await insertLink({
+          workspace_id: workspaceId,
+          created_by: ownerId,
+          data_room_id: room.id,
+          name: uniqueName(`Round 5 ${ending} room link`),
+          apply_watermark: false,
+          email_verification: true,
+          password_hash: passwordHash,
+          ...(ending === "expired" ? { expires_at: past() } : {}),
+        });
+        if (ending === "revoked") await revokeLink(roomLink.id);
+        const roomTarget = { linkId: roomLink.id, dataRoomId: room.id };
+        const roomFresh = await post(
+          context.request,
+          "/api/public/links/resolve",
+          roomTarget,
+        );
+        await verifyPublicDataRoomEmail({
+          request: context.request,
+          linkId: roomLink.id,
+          dataRoomId: room.id,
+          email: uniqueEmail(`r5-${ending}-room`),
+        });
+        const roomVerified = await post(
+          context.request,
+          "/api/public/links/resolve",
+          roomTarget,
+        );
+        results[`room ${ending}: before the email`] = said(roomFresh);
+        results[`room ${ending}: verified, no password`] = said(roomVerified);
+        expect(
+          [roomFresh.status, roomFresh.code],
+          `room ${ending}: answers at once`,
+        ).toEqual([410, code]);
+        expect(
+          [roomVerified.status, roomVerified.code],
+          `room ${ending}: no password is asked`,
+        ).toEqual([410, code]);
+      }
+      console.log(
+        `[fact] item 2 rollback order (${SWITCHES}): ${JSON.stringify(results)}`,
+      );
+    } finally {
+      await context.close();
+    }
+  });
+
   test("item 2: what the viewer sees at the code step on a revoked or expired link, in each language", async ({
     browser,
   }) => {
@@ -1255,6 +1358,238 @@ test.describe(`Ground floor: round 5 code requests and password before NDA (${SW
       expect(steps).toEqual(["email", "code", "password", "document"]);
     } finally {
       await context.close();
+    }
+  });
+
+  test("item 2 (owner script, section 6): two tabs of one browser on a spent open-once document link; the second tab gets no code", async ({
+    browser,
+  }) => {
+    // The owner test script's hand check (doc-kosha-private edc9616):
+    // open the link in two tabs, both on the email screen; verify and open
+    // in the first tab, which spends the link; ask for a code in the second.
+    test.setTimeout(300_000);
+    const facts: string[] = [];
+    for (const language of ["en", "fr", "es", "de"] as PublicLanguage[]) {
+      const m = getPublicMessages(language);
+      const document = await newDocument(`Round 6 two tabs ${language}`);
+      const link = await documentLink(document.id, {
+        open_once: true,
+        public_language_override: language,
+      });
+      const url = `/d/${document.id}/${link.id}`;
+      const email = uniqueEmail(`r6-tabs-${language}`);
+      const context = await browser.newContext();
+      try {
+        await seedDeniedAnalyticsConsentCookie(context);
+        const first = await context.newPage();
+        const second = await context.newPage();
+        await first.goto(url);
+        await second.goto(url);
+        for (const tab of [first, second]) {
+          await expect(tab.locator('input[type="email"]').first()).toBeVisible({
+            timeout: 30_000,
+          });
+        }
+        // First tab: verify the email and open the document.
+        if (language === "en") {
+          const steps = await walkViewer(first, { email, linkId: link.id });
+          expect(steps.at(-1), "the first tab opens the document").toBe(
+            "document",
+          );
+        } else {
+          // The same browser's cookie jar, as the first tab would use it.
+          // The code email is in the link's language.
+          const target = { linkId: link.id, documentId: document.id };
+          const baseline = await getNewestMailpitMessageId({
+            to: email,
+            subjectIncludes: m.emails.linkOtpSubject,
+          });
+          const since = Date.now();
+          const sent = await otp(context.request, "send", target, email);
+          expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+          const code = await waitForOtpCode({
+            to: email,
+            sinceMs: since,
+            subjectIncludes: m.emails.linkOtpSubject,
+            baselineMessageId: baseline,
+          });
+          const verified = await otp(
+            context.request,
+            "verify",
+            target,
+            email,
+            code,
+          );
+          expect(verified.status, JSON.stringify(verified.body)).toBe(200);
+          const opened = await resolve(context.request, target);
+          expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+        }
+        const { data: spent } = await db()
+          .from("links")
+          .select("revoked_at")
+          .eq("id", link.id)
+          .single();
+        expect(spent?.revoked_at, "the link is spent").toEqual(
+          expect.any(String),
+        );
+        const codesTo = async () =>
+          (await mailTo(email)).filter((mail) =>
+            mail.Subject?.includes(m.emails.linkOtpSubject),
+          ).length;
+        const codesBefore = await codesTo();
+        expect(codesBefore, "the first tab's code").toBe(1);
+
+        // Second tab: ask for a code.
+        await second.locator('input[type="email"]').first().fill(email);
+        const answer = second.waitForResponse((res) =>
+          res.url().includes("/api/public/links/otp"),
+        );
+        await second
+          .getByRole("button", { name: m.common.sendCode, exact: true })
+          .click();
+        const status = (await answer).status();
+        const expected = OTP_REFUSES
+          ? language === "en"
+            ? "Link revoked"
+            : m.common.failedToSendCode
+          : null;
+        if (expected) {
+          await expect(
+            second.getByText(expected, { exact: true }).first(),
+          ).toBeVisible({ timeout: 15_000 });
+        } else {
+          await expect(
+            second.locator('input[autocomplete="one-time-code"]').first(),
+          ).toBeVisible({ timeout: 30_000 });
+        }
+        await second.screenshot({
+          path: test.info().outputPath(`two-tabs-${language}.png`),
+        });
+        await mailSettled(context.request);
+        const codesAfter = await codesTo();
+        facts.push(
+          `${language}: second tab ${status}, shows ${expected ? `"${expected}"` : "the code field"}, code emails ${codesBefore} then ${codesAfter}`,
+        );
+        if (OTP_REFUSES) {
+          expect(status).toBe(410);
+          expect(codesAfter, "no code email from the second tab").toBe(
+            codesBefore,
+          );
+        } else {
+          expect(status).toBe(200);
+          expect(codesAfter).toBe(codesBefore + 1);
+        }
+      } finally {
+        await context.close();
+      }
+    }
+    console.log(
+      `[fact] item 2 two tabs, owner script section 6 (${SWITCHES}): ${facts.join("; ")}`,
+    );
+  });
+
+  test("final check (Codex P1): an email cookie copied into the access cookie name does not let a second viewer into a spent open-once room", async ({
+    browser,
+  }) => {
+    // The access cookie and the verified-email cookie are signed with the
+    // same key and share resource and link ids. On a link without a password
+    // the access check must still refuse a verified-email cookie presented
+    // as the access cookie; otherwise a viewer who verified before the link
+    // was spent gets in after it, and gets a code too.
+    test.setTimeout(180_000);
+    const room = await insertDataRoom({
+      workspaceId,
+      userId: ownerId,
+      name: uniqueName("Final check forged cookie room"),
+    });
+    const roomDocument = await insertDocumentFixture({
+      workspaceId,
+      createdBy: ownerId,
+      title: uniqueName("Final check forged cookie file"),
+      storagePath: pdfPath,
+      dataRoomId: room.id,
+    });
+    const link = await insertLink({
+      workspace_id: workspaceId,
+      created_by: ownerId,
+      data_room_id: room.id,
+      name: uniqueName("Final check forged cookie link"),
+      apply_watermark: false,
+      email_verification: true,
+      open_once: true,
+    });
+    const target = { linkId: link.id, dataRoomId: room.id };
+    const fileTarget = { ...target, documentId: roomDocument.id };
+    const first = await browser.newContext();
+    const second = await browser.newContext();
+    try {
+      const secondEmail = uniqueEmail("final-forged-b");
+      await verifyPublicDataRoomEmail({
+        request: second.request,
+        ...target,
+        email: secondEmail,
+      });
+      await verifyPublicDataRoomEmail({
+        request: first.request,
+        ...target,
+        email: uniqueEmail("final-forged-a"),
+      });
+      const opened = await post(
+        first.request,
+        "/api/public/links/resolve",
+        target,
+      );
+      expect(opened.status, JSON.stringify(opened.body)).toBe(200);
+      const own = await post(
+        second.request,
+        "/api/public/links/resolve",
+        fileTarget,
+      );
+      expect([own.status, own.code], "the spent link refuses B").toEqual([
+        410,
+        "REVOKED",
+      ]);
+
+      const emailCookie = (await second.cookies()).find(
+        (cookie) => cookie.name === `dk_ev_data_room_${room.id}_${link.id}`,
+      );
+      expect(emailCookie, "B holds its verified-email cookie").toBeTruthy();
+      await second.addCookies([
+        { ...emailCookie!, name: `dk_acc_data_room_${room.id}_${link.id}` },
+      ]);
+      const forged = await post(
+        second.request,
+        "/api/public/links/resolve",
+        fileTarget,
+      );
+      const file = await second.request.get(
+        `/api/public/links/file?${new URLSearchParams(fileTarget)}`,
+        { maxRedirects: 0 },
+      );
+      const send = await post(second.request, "/api/public/links/otp", {
+        action: "send",
+        ...target,
+        email: secondEmail,
+      });
+      console.log(
+        `[fact] forged access cookie on a spent open-once room (${SWITCHES}): resolve ${said(forged)}, file ${file.status()}, code request ${said(send)}`,
+      );
+      expect(
+        [forged.status, forged.code],
+        "a verified-email cookie is not an access cookie",
+      ).toEqual([410, "REVOKED"]);
+      expect(file.status(), "the file route gives nothing").toBeGreaterThan(
+        399,
+      );
+      if (OTP_REFUSES) {
+        expect([send.status, send.code], "and no code is sent").toEqual([
+          410,
+          "REVOKED",
+        ]);
+      }
+    } finally {
+      await first.close();
+      await second.close();
     }
   });
 });
