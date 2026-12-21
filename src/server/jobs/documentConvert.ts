@@ -214,7 +214,11 @@ export const documentConvertJobHandler: JobHandler<
 
     const attempt = await runConversionRetryAttempt(
       { documentId: payload.documentId, workspaceId: payload.workspaceId },
-      { deadlineAt, claimId: newJobAttemptClaimId(job.id, job.attempts) },
+      {
+        deadlineAt,
+        storagePath: payload.storagePath,
+        claimId: newJobAttemptClaimId(job.id, job.attempts),
+      },
     );
 
     const after = await readDocumentState(payload);

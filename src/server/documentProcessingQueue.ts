@@ -63,20 +63,37 @@ const conversionRetryIdempotencyKey = (
 
 /**
  * A conversion attempt the `document.convert` job is running right now.
- * `claimId` is the claim id the job chose for this attempt; the attempt's
- * claim takes it once, so the job can later recognise a claim it took itself.
+ * `storagePath` is the file version the job was made for: the run speaks for
+ * the job only while the document still has that version, so a replacement
+ * version gets neither the job's claim id nor its retry (it is retried on
+ * its own). `claimId` is the claim id the job chose for this attempt; the
+ * attempt's claim takes it once, so the job can later recognise a claim it
+ * took itself.
  */
 type ConversionJobRun = {
   code: EngineErrorCode | null;
   claimId: string | null;
+  storagePath: string;
 };
 const conversionJobRuns = new Map<string, ConversionJobRun>();
 const conversionRunKey = (job: DocumentProcessingJob): string =>
   `${job.workspaceId}:${job.documentId}`;
 
-/** The job attempt's own claim id, handed out once, else null. */
-const takeJobClaimId = (job: DocumentProcessingJob): string | null => {
+/** The job's running attempt for this version of the document, if any. */
+const jobRunFor = (
+  job: DocumentProcessingJob,
+  storagePath: string,
+): ConversionJobRun | undefined => {
   const run = conversionJobRuns.get(conversionRunKey(job));
+  return run && run.storagePath === storagePath ? run : undefined;
+};
+
+/** The job attempt's own claim id for this version, handed out once. */
+const takeJobClaimId = (
+  job: DocumentProcessingJob,
+  storagePath: string,
+): string | null => {
+  const run = jobRunFor(job, storagePath);
   if (!run?.claimId) return null;
   const claimId = run.claimId;
   run.claimId = null;
@@ -146,12 +163,18 @@ const scheduleConversionRetry = async (input: {
  */
 export const runConversionRetryAttempt = async (
   job: DocumentProcessingJob,
-  options: { deadlineAt: number; claimId?: string },
+  options: {
+    deadlineAt: number;
+    /** The file version the job was made for. */
+    storagePath: string;
+    claimId?: string;
+  },
 ): Promise<{ code: EngineErrorCode | null }> => {
   const key = conversionRunKey(job);
   const run: ConversionJobRun = {
     code: null,
     claimId: options.claimId ?? null,
+    storagePath: options.storagePath,
   };
   conversionJobRuns.set(key, run);
   try {
@@ -264,11 +287,9 @@ const createRunnerDependencies = (
         : null;
     },
     markFailed: async ({ document, claimId, failureCode, updatedAt }) => {
-      const jobRun = conversionJobRuns.get(
-        conversionRunKey({
-          documentId: document.id,
-          workspaceId: document.workspaceId,
-        }),
+      const jobRun = jobRunFor(
+        { documentId: document.id, workspaceId: document.workspaceId },
+        document.storagePath,
       );
       if (jobRun) jobRun.code = failureCode;
 
@@ -447,7 +468,8 @@ const createRunnerDependencies = (
     convertToPdf: convertToPdfDirect,
     countPdfPages: documentProcessingProvider.pageCount,
     uploadPdf: putBuffer,
-    createClaimId: () => takeJobClaimId(runJob) ?? randomUUID(),
+    createClaimId: (document) =>
+      takeJobClaimId(runJob, document.storagePath) ?? randomUUID(),
     createCandidateToken: randomUUID,
     nowIso: () => new Date().toISOString(),
     nowMs: Date.now,
@@ -480,10 +502,10 @@ const buildRetryPendingUpdate = (
 const persistUnclaimedRetryPending = async (
   job: DocumentProcessingJob,
   failure: EngineFailure,
-  jobRun: ConversionJobRun | undefined,
 ): Promise<boolean> => {
   if (!isTransientConversionFailureCode(failure.code)) return false;
-  if (jobRun === undefined && !backgroundJobsEnabled()) return false;
+  const anyJobRun = conversionJobRuns.has(conversionRunKey(job));
+  if (!anyJobRun && !backgroundJobsEnabled()) return false;
   const supabase = createSupabaseServiceClient();
   const { data: document } = await supabase
     .from("documents")
@@ -492,6 +514,10 @@ const persistUnclaimedRetryPending = async (
     .eq("workspace_id", job.workspaceId)
     .maybeSingle()
     .throwOnError();
+  // The job's run covers only the version it was made for.
+  const jobRun = document ? jobRunFor(job, document.storage_path) : undefined;
+  if (jobRun) jobRun.code = failure.code;
+  if (jobRun === undefined && !backgroundJobsEnabled()) return false;
   if (
     !document ||
     document.conversion_claim_id != null ||
@@ -525,9 +551,7 @@ const persistUnclaimedSchedulerFailure = async (
   job: DocumentProcessingJob,
   failure: EngineFailure,
 ): Promise<void> => {
-  const jobRun = conversionJobRuns.get(conversionRunKey(job));
-  if (jobRun) jobRun.code = failure.code;
-  if (await persistUnclaimedRetryPending(job, failure, jobRun)) return;
+  if (await persistUnclaimedRetryPending(job, failure)) return;
 
   const supabase = createSupabaseServiceClient();
   const updatedAt = new Date().toISOString();
