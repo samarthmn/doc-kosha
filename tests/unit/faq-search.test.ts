@@ -86,14 +86,16 @@ test("FAQ questions, answers and section titles are not reworded", () => {
   assert.equal(
     hash,
     // Round 5 (DK-70, owner decision 5): "one public application source
-    // edition" became "one open-source edition of DocKosha".
-    "fd8d1e4188afd5a55043927561b5cccf74aeb8da02b4d24ae5066da79c81b0c9",
+    // edition" became "one open-source edition of DocKosha". Round 8: the
+    // owner's sentence "DocKosha has one open-source edition." replaced it.
+    "656e3315ad00d2c2c47a4a6742783e59d317709af89eeaffdd6bc2c3ca46643d",
   );
 });
 
-test("FAQ says the owner's open-source wording, not the old phrase (round 5)", () => {
+test("FAQ says the owner's open-source sentence, not the earlier phrases (round 8)", () => {
   const text = JSON.stringify(faqCopy.sections);
-  assert.ok(text.includes("one open-source edition of DocKosha"));
+  assert.ok(text.includes("DocKosha has one open-source edition."));
+  assert.ok(!text.includes("one open-source edition of DocKosha"));
   assert.ok(!text.includes("public application source edition"));
 });
 

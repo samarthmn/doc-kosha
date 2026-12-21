@@ -3,12 +3,17 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 // Sprint 3 (DK-70), fix round 5, the owner's decisions 4 and 5: the approved
-// trial words on the pricing page, and "one open-source edition of
-// DocKosha" in place of "one public application source edition" on the FAQ,
-// the facts page and the open-source blog post.
+// trial words on the pricing page, and the open-source wording on the FAQ,
+// the facts page and the open-source blog post. Round 8: the owner's exact
+// sentence "DocKosha has one open-source edition." replaces both the old
+// "one public application source edition" and round 5's "one open-source
+// edition of DocKosha".
 
-const NEW_PHRASE = "one open-source edition of DocKosha";
-const OLD_PHRASE = "public application source edition";
+const NEW_PHRASE = "DocKosha has one open-source edition.";
+const OLD_PHRASES = [
+  "public application source edition",
+  "one open-source edition of DocKosha",
+];
 const TRIAL_NOTE = "Included during the Essential free trial";
 const PAIRED = existsSync(
   path.join(process.cwd(), ".premium", "dockosha-addon.json"),
@@ -80,7 +85,7 @@ test.describe("Ground floor: round 5 public wording @ground-floor", () => {
     "/dockosha-facts",
     "/blog/dockosha-open-source",
   ]) {
-    test(`${route} uses the new open-source phrase and not the old one`, async ({
+    test(`${route} uses the owner's open-source sentence and neither earlier phrase`, async ({
       page,
     }) => {
       const response = await page.goto(route);
@@ -89,12 +94,16 @@ test.describe("Ground floor: round 5 public wording @ground-floor", () => {
       // The FAQ answer can sit in a closed disclosure, so the page source is
       // checked as well as the visible text.
       expect(html).toContain(NEW_PHRASE);
-      expect(html).not.toContain(OLD_PHRASE);
       const text = await page.locator("body").innerText();
-      expect(text).not.toContain(OLD_PHRASE);
+      for (const old of OLD_PHRASES) {
+        expect(html).not.toContain(old);
+        expect(text).not.toContain(old);
+      }
       if (route !== "/faq") {
         await expect(page.getByText(NEW_PHRASE).first()).toBeVisible();
       }
+      const shown = await page.getByText(NEW_PHRASE).first().textContent();
+      console.log(`[fact] ${route} shows: ${shown?.trim()}`);
     });
   }
 });
