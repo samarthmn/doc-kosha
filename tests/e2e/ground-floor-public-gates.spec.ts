@@ -675,9 +675,18 @@ test.describe("Ground floor: the same public-link rules on every route @ground-f
     // The resolve itself still refuses both links.
     expect(results["revoked resolve"]).toMatch(/^(403|410)/);
     expect(results["expired resolve"]).toMatch(/^(403|410)/);
+    // Owner decision 2 (round 5): no code is sent on a revoked or expired
+    // link (OTP_LINK_AVAILABILITY=refuse, the default); `allow` sends one
+    // as before.
+    if (process.env.OTP_LINK_AVAILABILITY === "allow") {
+      expect(results["revoked otp"]).toBe("200");
+      expect(results["expired otp"]).toBe("200");
+    } else {
+      expect(results["revoked otp"]).toBe("410 REVOKED");
+      expect(results["expired otp"]).toBe("410 EXPIRED");
+    }
     // B7: signing is refused too, nothing is stored, and an expired link
-    // that is extended asks for a new signature. (The code request is the
-    // owner's open question 2 and stays a recorded fact.)
+    // that is extended asks for a new signature.
     expect(results["revoked nda/sign"]).toBe("410 REVOKED");
     expect(results["expired nda/sign"]).toBe("410 EXPIRED");
     expect(results["revoked signature rows"]).toBe("0");
