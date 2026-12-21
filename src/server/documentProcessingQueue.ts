@@ -68,7 +68,8 @@ const conversionRetryIdempotencyKey = (
  * version gets neither the job's claim id nor its retry (it is retried on
  * its own). `claimId` is the claim id the job chose for this attempt; the
  * attempt's claim takes it once, so the job can later recognise a claim it
- * took itself.
+ * took itself. A run whose job step gave up (ran past its time) is removed,
+ * so a late transient failure schedules a retry of its own.
  */
 type ConversionJobRun = {
   code: EngineErrorCode | null;
@@ -168,6 +169,8 @@ export const runConversionRetryAttempt = async (
     /** The file version the job was made for. */
     storagePath: string;
     claimId?: string;
+    /** Aborted when the job step gives up waiting for this attempt. */
+    signal?: AbortSignal;
   },
 ): Promise<{ code: EngineErrorCode | null }> => {
   const key = conversionRunKey(job);
@@ -177,6 +180,10 @@ export const runConversionRetryAttempt = async (
     storagePath: options.storagePath,
   };
   conversionJobRuns.set(key, run);
+  const detach = () => {
+    if (conversionJobRuns.get(key) === run) conversionJobRuns.delete(key);
+  };
+  options.signal?.addEventListener("abort", detach, { once: true });
   try {
     await processDocumentProcessingJob(
       { documentId: job.documentId, workspaceId: job.workspaceId },
@@ -194,7 +201,8 @@ export const runConversionRetryAttempt = async (
       code: run.code ?? (failure.success ? failure.data.code : null),
     };
   } finally {
-    if (conversionJobRuns.get(key) === run) conversionJobRuns.delete(key);
+    options.signal?.removeEventListener("abort", detach);
+    detach();
   }
 };
 

@@ -129,11 +129,12 @@ const claimTagOf = (claimId: string): string | null => {
 
 /**
  * True when `claimId` was taken by an attempt of this job whose worker is no
- * longer running it. On `lease_expired` every attempt so far stopped (the
- * current claim of the job runs no step). On the other dead paths the current
- * attempt's worker returned or may still be running, so only the earlier
- * attempts count. A claim left by an earlier run of a restarted job carries
- * the same tags; that run has finished, so its worker stopped too.
+ * longer running it. On `step_timed_out` the current attempt's worker may
+ * still be running, so only the earlier attempts count. On every other dead
+ * path the current attempt's worker has returned (`lease_expired`: the
+ * current claim of the job runs no step), so every attempt so far counts. A
+ * claim left by an earlier run of a restarted job carries the same tags; that
+ * run has finished, so its worker stopped too.
  */
 const isOwnStoppedClaim = (
   job: { id: string; attempts: number },
@@ -143,7 +144,7 @@ const isOwnStoppedClaim = (
   const tag = claimId ? claimTagOf(claimId) : null;
   if (!tag) return false;
   const lastStopped =
-    code === "lease_expired" ? job.attempts : job.attempts - 1;
+    code === "step_timed_out" ? job.attempts - 1 : job.attempts;
   for (let attempt = 1; attempt <= lastStopped; attempt += 1) {
     if (jobAttemptClaimTag(job.id, attempt) === tag) {
       return true;
@@ -158,10 +159,12 @@ const asEngineCode = (code: string | null | undefined): EngineErrorCode => {
 };
 
 /**
- * Hands a claim whose worker stopped (older than the processing lease) back
- * to `pending`, guarded on the exact claim, so the attempt can claim it.
+ * Hands a claim whose worker stopped back to `pending`, guarded on the exact
+ * claim, so an attempt can claim it: a claim older than the processing
+ * lease, or this attempt's own claim when the attempt returned without
+ * recording its outcome.
  */
-const releaseStaleClaim = async (
+const releaseStoppedClaim = async (
   payload: DocumentConvertPayload,
   state: DocumentState,
 ): Promise<void> => {
@@ -195,7 +198,7 @@ export const documentConvertJobHandler: JobHandler<
   stepTimeoutMs: DOCUMENT_PROCESSING_OPERATION_TIMEOUT_MS,
   maxAttempts: BACKGROUND_JOB_DEFAULT_MAX_ATTEMPTS,
 
-  async runStep({ job, payload, deadlineAt }) {
+  async runStep({ job, payload, deadlineAt, signal }) {
     const before = await readDocumentState(payload);
     const settledBefore = settledOutcome(before, payload);
     if (settledBefore || !before)
@@ -205,20 +208,17 @@ export const documentConvertJobHandler: JobHandler<
       if (!isProcessingClaimStale(before.updatedAt)) {
         return { kind: "retry", code: "document_busy" };
       }
-      await releaseStaleClaim(payload, before);
+      await releaseStoppedClaim(payload, before);
     } else if (before.conversionStatus !== "pending") {
       // `failed` here was decided by another path (a persistent failure of a
       // later attempt); a retry would only repeat it.
       return done("settled_elsewhere");
     }
 
+    const claimId = newJobAttemptClaimId(job.id, job.attempts);
     const attempt = await runConversionRetryAttempt(
       { documentId: payload.documentId, workspaceId: payload.workspaceId },
-      {
-        deadlineAt,
-        storagePath: payload.storagePath,
-        claimId: newJobAttemptClaimId(job.id, job.attempts),
-      },
+      { deadlineAt, storagePath: payload.storagePath, claimId, signal },
     );
 
     const after = await readDocumentState(payload);
@@ -238,6 +238,14 @@ export const documentConvertJobHandler: JobHandler<
           code: asEngineCode(attempt.code ?? after.fallbackReason),
         };
       default:
+        if (after.claimId === claimId) {
+          // The attempt returned, but the write that records its outcome
+          // failed, so the document is still held by this attempt's claim.
+          // Hand it back: the next attempt converts again, and after the
+          // last one the dead hook records the failure.
+          await releaseStoppedClaim(payload, after);
+          return { kind: "retry", code: asEngineCode(attempt.code) };
+        }
         // Another worker claimed the document meanwhile.
         return { kind: "retry", code: "document_busy" };
     }
