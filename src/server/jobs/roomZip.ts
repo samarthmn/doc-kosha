@@ -66,6 +66,7 @@ import {
   currentRoomZipWatermarkDigest,
   resolveRoomZipWatermark,
   roomZipWatermarkDigest,
+  RoomZipWatermarkUnavailableError,
   watermarkedRoomZipFile,
   type RoomZipWatermark,
 } from "@/modules/room-zip/server/watermark";
@@ -486,11 +487,20 @@ const planRun = async (
   }
 
   // The watermark this run draws, fixed now: every step checks it again.
-  const watermarkDigest = await currentRoomZipWatermarkDigest({
-    supabase,
-    link: access.link,
-    verifiedEmail: access.verifiedEmail,
-  });
+  // Unreadable branding is never "no branding": try the step again later.
+  let watermarkDigest: string | null;
+  try {
+    watermarkDigest = await currentRoomZipWatermarkDigest({
+      supabase,
+      link: access.link,
+      verifiedEmail: access.verifiedEmail,
+    });
+  } catch (error) {
+    if (error instanceof RoomZipWatermarkUnavailableError) {
+      return retry("storage_unavailable");
+    }
+    throw error;
+  }
 
   const plan = entries.map(toPlanEntry);
   for (let page = 0; page * PLAN_PAGE_SIZE < plan.length; page += 1) {
@@ -809,12 +819,21 @@ const writeRun = async (
         // turned watermarks off meanwhile (never weaker than planned).
         if (!access.link) return fail("invalid_payload");
         if (!watermark) {
-          const resolved = await resolveRoomZipWatermark({
-            supabase,
-            link: access.link,
-            verifiedEmail: access.verifiedEmail,
-            requestedAt: modifiedAt,
-          });
+          let resolved: RoomZipWatermark;
+          try {
+            resolved = await resolveRoomZipWatermark({
+              supabase,
+              link: access.link,
+              verifiedEmail: access.verifiedEmail,
+              requestedAt: modifiedAt,
+            });
+          } catch (error) {
+            // Unreadable branding: never the default mark; try again later.
+            if (error instanceof RoomZipWatermarkUnavailableError) {
+              return retry("storage_unavailable");
+            }
+            throw error;
+          }
           // Exactly the planned watermark: a dynamic line turned off (or on)
           // or a template edited since the list was made would give files
           // that differ from the rest of the archive, so no archive is made.

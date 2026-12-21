@@ -43,13 +43,28 @@ export type RoomZipWatermark = {
   dynamicValues: Record<string, string>;
 };
 
+/**
+ * The workspace branding a required watermark comes from could not be read.
+ * Never treated as "no branding" (that would draw the default mark): callers
+ * try again later or refuse.
+ */
+export class RoomZipWatermarkUnavailableError extends Error {
+  constructor() {
+    super("The workspace branding could not be read.");
+    this.name = "RoomZipWatermarkUnavailableError";
+  }
+}
+
 const toArrayBuffer = (buffer: Buffer): ArrayBuffer => {
   const arrayBuffer = new ArrayBuffer(buffer.byteLength);
   new Uint8Array(arrayBuffer).set(buffer);
   return arrayBuffer;
 };
 
-/** The link's required watermark, resolved once per step. */
+/**
+ * The link's required watermark, resolved once per step. Throws
+ * `RoomZipWatermarkUnavailableError` when the branding cannot be read.
+ */
 export const resolveRoomZipWatermark = async (params: {
   supabase: ServiceClient;
   link: {
@@ -116,11 +131,18 @@ export const resolveRoomZipWatermark = async (params: {
     };
   }
 
-  const { data: branding } = await supabase
+  const { data: branding, error: brandingError } = await supabase
     .from("branding")
     .select("*")
     .eq("workspace_id", link.workspace_id)
     .maybeSingle();
+  if (brandingError) {
+    console.error("[room-zip] branding read failed", {
+      workspaceId: link.workspace_id,
+      error: brandingError,
+    });
+    throw new RoomZipWatermarkUnavailableError();
+  }
   return {
     definition: resolveRequiredWatermarkDefinition(
       (branding as BrandingRecord | null) ?? null,
@@ -153,7 +175,8 @@ export const roomZipWatermarkDigest = (watermark: RoomZipWatermark): string =>
 
 /**
  * The digest of the link's required watermark as it would be drawn now for
- * this viewer, or null when the link requires none (members: null).
+ * this viewer, or null when the link requires none (members: null). Throws
+ * `RoomZipWatermarkUnavailableError` when the branding cannot be read.
  */
 export const currentRoomZipWatermarkDigest = async (params: {
   supabase: ServiceClient;

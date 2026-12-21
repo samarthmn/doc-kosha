@@ -54,7 +54,10 @@ import {
   type RoomZipWatermarkSettings,
 } from "@/modules/room-zip/server/access";
 import { loadRoomZipSelection } from "@/modules/room-zip/server/selection";
-import { currentRoomZipWatermarkDigest } from "@/modules/room-zip/server/watermark";
+import {
+  currentRoomZipWatermarkDigest,
+  RoomZipWatermarkUnavailableError,
+} from "@/modules/room-zip/server/watermark";
 import { roomZipJobView } from "@/modules/room-zip/server/view";
 import {
   ROOM_ZIP_REFUSAL_CODES,
@@ -201,6 +204,13 @@ const selectWithinCeilings = async (params: {
       ),
     };
   }
+  const watermarkDigest = await watermarkDigestOrUnavailable({
+    link: params.watermark,
+    verifiedEmail: params.verifiedEmail,
+  });
+  if (!watermarkDigest.ok) {
+    return { ok: false, response: watermarkDigest.response };
+  }
   return {
     ok: true,
     totalFiles: entries.length,
@@ -209,13 +219,41 @@ const selectWithinCeilings = async (params: {
       folderId: params.folderId,
       entries,
       watermark: params.watermark,
-      watermarkDigest: await currentRoomZipWatermarkDigest({
-        supabase: createSupabaseServiceClient(),
-        link: params.watermark,
-        verifiedEmail: params.verifiedEmail,
-      }),
+      watermarkDigest: watermarkDigest.digest,
     }),
   };
+};
+
+/**
+ * The required watermark's digest as it would be drawn now, or a 503 when
+ * the workspace branding cannot be read: an unreadable branding is never
+ * taken for "no branding", so no archive is reused or handed out on it.
+ */
+const watermarkDigestOrUnavailable = async (params: {
+  link: RoomZipWatermarkLink | null;
+  verifiedEmail: string | null;
+}): Promise<
+  { ok: true; digest: string | null } | { ok: false; response: Response }
+> => {
+  try {
+    return {
+      ok: true,
+      digest: await currentRoomZipWatermarkDigest({
+        supabase: createSupabaseServiceClient(),
+        link: params.link,
+        verifiedEmail: params.verifiedEmail,
+      }),
+    };
+  } catch (error) {
+    if (!(error instanceof RoomZipWatermarkUnavailableError)) throw error;
+    return {
+      ok: false,
+      response: json(
+        { error: "The watermark settings couldn't load. Try again." },
+        503,
+      ),
+    };
+  }
 };
 
 const tooManyFiles = () =>
@@ -450,18 +488,19 @@ const archiveStillMatches = async (
       503,
     );
   }
+  // The watermark as it would be drawn now: an in-place template edit makes
+  // the archive out of date, and unreadable branding refuses (503).
+  const watermarkDigest = await watermarkDigestOrUnavailable({
+    link: access.watermark,
+    verifiedEmail: access.verifiedEmail,
+  });
+  if (!watermarkDigest.ok) return watermarkDigest.response;
   const current = roomZipAccessFingerprint({
     scope: record.scope,
     folderId: record.folder_id,
     entries: result.selection.entries,
     watermark: access.watermark,
-    // The watermark as it would be drawn now: an in-place template edit
-    // makes the archive out of date.
-    watermarkDigest: await currentRoomZipWatermarkDigest({
-      supabase: createSupabaseServiceClient(),
-      link: access.watermark,
-      verifiedEmail: access.verifiedEmail,
-    }),
+    watermarkDigest: watermarkDigest.digest,
   });
   return current === record.access_fingerprint ? null : outOfDateResponse();
 };
