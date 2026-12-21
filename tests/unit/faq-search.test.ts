@@ -85,8 +85,16 @@ test("FAQ questions, answers and section titles are not reworded", () => {
     .digest("hex");
   assert.equal(
     hash,
-    "105c715841fcc15b01690d290f30e1e9bfce25bd52d2eb308089cb37fca6d98f",
+    // Round 5 (DK-70, owner decision 5): "one public application source
+    // edition" became "one open-source edition of DocKosha".
+    "fd8d1e4188afd5a55043927561b5cccf74aeb8da02b4d24ae5066da79c81b0c9",
   );
+});
+
+test("FAQ says the owner's open-source wording, not the old phrase (round 5)", () => {
+  const text = JSON.stringify(faqCopy.sections);
+  assert.ok(text.includes("one open-source edition of DocKosha"));
+  assert.ok(!text.includes("public application source edition"));
 });
 
 test("FAQ meta description keeps the original subtitle wording", () => {
