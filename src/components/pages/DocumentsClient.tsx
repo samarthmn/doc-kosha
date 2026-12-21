@@ -118,7 +118,7 @@ import { useRecentlyAddedRows } from "@/hooks/useRecentlyAddedRows";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/ui/empty-state";
 import { formatFileSize } from "@/lib/format";
-import { fetchAllRows } from "@/lib/pagedQuery";
+import { fetchAllRows, ROOM_LIST_MAX_ROWS } from "@/lib/pagedQuery";
 import { FileListLoadError } from "@/components/documents/FileListLoadError";
 import { LinkCountsLoadError } from "@/components/documents/LinkCountsLoadError";
 import { loadDocumentLinkCounts } from "@/components/documents/documentLinkCounts";
@@ -572,6 +572,8 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
       // A room's lists, or the workspace's lists outside any room.
       const roomOperator = dataRoomId ? "eq" : "is";
       const roomValue = dataRoomId ?? null;
+      // A room past the background ZIP's 20,000-file ceiling still opens.
+      const maxRows = dataRoomId ? ROOM_LIST_MAX_ROWS : undefined;
       try {
         const workspacesPromise =
           scopeKind === "workspace"
@@ -589,7 +591,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                 .order("id", { ascending: true })
                 .range(from, to)
                 .abortSignal(signal),
-            { signal },
+            { signal, maxRows },
           ),
           fetchAllRows<FolderType>(
             (from, to) =>
@@ -600,7 +602,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                 .order("id", { ascending: true })
                 .range(from, to)
                 .abortSignal(signal),
-            { signal },
+            { signal, maxRows },
           ),
           workspacesPromise,
         ]);

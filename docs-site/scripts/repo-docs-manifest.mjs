@@ -46,7 +46,8 @@ export const repoDocsManifest = {
       output: "content/docs/reference/(synced-content)/capability-matrix.md",
       slug: "reference/capability-matrix",
       title: "Capability matrix",
-      description: "Review the one-edition application and provider envelope.",
+      description:
+        "See what is in the open-source core, what the optional paid add-on adds, and the provider envelope.",
     },
   ],
 };

@@ -1,12 +1,11 @@
 ---
 title: "Audit log"
-description: "Open the owner-only internal audit log for a document or data room, read what each entry records, and understand what it deliberately leaves out."
+description: "Open the owner-only internal audit log for a document or data room, filter it by time, action and actor, page back to older entries, export it on a paid plan, and understand what it deliberately leaves out."
 ---
 
 The audit log is the record of what **your team** did: who uploaded, renamed or deleted content, who created or changed a link, who was granted or lost access. It also records comment activity, including comments left by viewers.
 
-It is an ordinary application capability. Audit quality does not depend on a
-separate source edition.
+Viewing, paging and filtering the audit log are part of DocKosha's open-source core, on every plan, Free included. Exporting it is a paid add-on capability; see [Export the audit log](#export-the-audit-log).
 
 ## Where to find it
 
@@ -15,7 +14,7 @@ separate source edition.
 | One document  | Open the document → **Audit log** tab                   |
 | One data room | Open the data room → room menu → **Internal audit log** |
 
-Both entry points only appear for workspace owners. There is no workspace-wide audit feed today: you read the trail for the document or room you are investigating.
+Both entry points only appear for workspace owners. There is no workspace-wide audit feed today: you read the trail for the document or room you are investigating. Filters, paging and export all work within that document or room.
 
 ## Who can read it
 
@@ -26,9 +25,13 @@ That restriction is enforced in the database with row-level security, not just h
 ## Read an entry
 
 1. Open the **Audit log** for the document or room.
-2. Scan the list — each row shows the action, the resource type, who did it, the item it touched, and how long ago.
+2. Scan the list, newest first. Each row shows the action, the resource type, who did it, the item it touched, and how long ago.
 3. Click a row to expand it.
-4. Read the detail grid: **Action**, **Area** (Documents, Data rooms, Folders, Room contents, Access, Link sharing, Comments), the item name, and the link involved.
+4. Read the detail grid: **Action**, **Area** (Documents, Data rooms, Folders, Room contents, Access, Link sharing, Comments), the item it touched, the **Actor type** and the **Time**.
+
+The item name is the one saved with the entry. If the item has since been deleted and no name was saved, the entry says so, for example _Deleted document_; it never shows another item's name.
+
+The actor is the person or process that made the change. A viewer who commented is shown by the email they verified for that link. When DocKosha cannot tell who made a change, the entry shows _Unknown actor_ rather than naming a workspace member.
 
 For a link that was **updated**, the expanded row shows a field-by-field before → after diff for the settings that are safe to display: link name, access type, expiration, download, email verification, NDA gate, watermark, screenshot protection, open-once, invite emails, and collect-emails-for-analytics. Anything else that changed is summarised as _N hidden_ rather than dumped as raw columns.
 
@@ -36,6 +39,46 @@ Two of those fields carry caveats worth knowing when you read them:
 
 - **Screenshot protection** is a best-effort deterrent. Browsers cannot block OS-level screen capture, so an entry showing it enabled means the deterrent was on — not that copying became impossible. See [download and screenshot controls](/docs/guides/download-and-screenshot-controls).
 - **Watermark** means watermarks are burned into the delivered PDF bytes server-side before the file is sent. It is not an overlay drawn in the browser. See [watermarking](/docs/guides/watermarking).
+
+## Filter the log
+
+The filter bar sits above the list. Filters combine: an entry is shown only when it matches all of them.
+
+1. **Time** — choose **Any time**, **Last 24 hours**, **Last 7 days**, **Last 30 days**, or **Custom range**. A custom range takes a **From** and a **To** day; both days are included, and days follow your browser's time zone. An end day before the start day is refused with a message, and the last valid range stays applied until you fix it.
+2. **Action** — open the list and tick one or more actions, such as _Created link_ or _Granted access_. **Show all actions** clears the ticks. A document's log offers only the actions a document can have; a room's log adds folders, the room itself and room access.
+3. **Actor** — choose one person or viewer from the list. The list holds everyone who appears in this log, most recently active first, with their type when it is not a member, for example _(Viewer)_.
+
+To start again, select **Clear filters**. When nothing matches, the log says _No entries match these filters_ and offers the same button.
+
+**Refresh** reloads the list. With **Last 24 hours**, **Last 7 days** or **Last 30 days**, it also moves the start of the range to the current time.
+
+## Page back to older entries
+
+The log loads 50 entries at a time, newest first.
+
+1. Scroll to the end of the list.
+2. Select **Load older entries**. The next 50 entries matching your filters are added below, and keyboard focus moves to the first new one.
+3. Repeat until the list says **No older entries**.
+
+Paging follows a fixed order, so entries that share the same timestamp are neither repeated nor skipped between pages. If older entries fail to load, the entries already shown stay, and **Retry** asks for the next page again.
+
+## Export the audit log
+
+Export is a paid capability. It downloads the audit entries that match your current filters, across every page, not only the ones loaded on screen.
+
+| Who                                                                  | What happens                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace owner on Essential, Plus or Max, or on the Essential trial | The export control appears in the audit log header.                                                                                                                                                                                                                                                             |
+| Workspace owner on Free                                              | The prompt _Export your audit log_ says: "Download a copy of your workspace activity for reporting and record keeping. Available on Essential, Plus and Max, including the Essential free trial." **See plans** opens the plan picker; **Not now** hides the prompt for the rest of this browser tab's session. |
+| Anyone else                                                          | No export. The audit log shows _Access restricted_, and a direct export request is refused. Where a paid control is shown to someone who is not the owner, it reads "Only the workspace owner can export audit logs or manage the subscription." with no upgrade action.                                        |
+
+Viewing, paging and filters keep working on every plan. A workspace whose Essential trial ends on Free keeps them and loses only the export.
+
+The server checks the owner and the plan again on every export, so the export cannot be unlocked from the browser.
+
+When the add-on is not installed, as in a build of the public source on its own, the audit log shows no export control and no upgrade prompt.
+
+The export is not a signed evidence pack. Do not plan a compliance process around a signed format.
 
 ## What is recorded
 
@@ -57,14 +100,13 @@ Two of those fields carry caveats worth knowing when you read them:
 ## Durability and limits
 
 - Audit entries survive the thing they describe. Deleting a document or data room clears the reference on the entry instead of deleting the entry.
-- The panel loads the most recent recorded events and displays up to 60 that match the recorded-event allowlist. It is a review surface, not a bulk archive.
-- There is no signed-PDF audit export today. Do not plan a compliance process
-  around that format.
+- Every recorded entry for the document or room can be reached by paging; the screen no longer stops at a fixed number of recent entries.
 - Failure to write an audit row never blocks the underlying action. The product prioritises completing your work over refusing it, so treat the log as a strong record, not a transactional guarantee.
 
 ## Related
 
 - [How the audit trail works](/docs/how-it-works/audit-trail)
+- [Plans and limits](/docs/how-it-works/plans-and-limits)
 - [Analytics](/docs/guides/analytics)
 - [Q&A, feedback and comments](/docs/guides/qa-feedback-and-comments)
 - [Invites and member levels](/docs/guides/invites-and-member-levels)

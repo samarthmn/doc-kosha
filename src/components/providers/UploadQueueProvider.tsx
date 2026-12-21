@@ -28,6 +28,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
 import { showError } from "@/lib/toast";
 import { isActiveConvertibleExtension, isPdfExtension } from "@/lib/fileTypes";
 import { trackProductEvent } from "@/lib/analytics/productEvents";
+import { requestServerUploadFinish } from "@/modules/documents/finishUploadClient";
 import {
   createMultipartUploadController,
   type MultipartUploadController,
@@ -498,12 +499,14 @@ export const UploadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
           let uploadResult: {
             logicalBucket: string;
             storagePath: string;
+            intentToken: string;
           } | null = null;
           try {
             const res = await controller.start();
             uploadResult = {
               logicalBucket: res.logicalBucket,
               storagePath: res.storagePath,
+              intentToken: res.intentToken,
             };
             uploadedTarget = uploadResult;
           } catch (err) {
@@ -563,7 +566,35 @@ export const UploadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
             continue;
           }
 
-          if (item.replaceDocumentId) {
+          // Server-finished uploads (UPLOAD_FINISH_MODE=server): the server
+          // verifies the stored file, records the document and starts the
+          // conversion. In client mode it answers "client-mode" and the
+          // previous browser path below runs unchanged.
+          documentMutationStarted = true;
+          const serverFinish = await requestServerUploadFinish({
+            workspaceId: item.workspaceId,
+            storagePath: uploadResult.storagePath,
+            intentToken: uploadResult.intentToken,
+          });
+
+          if (serverFinish.kind === "failed") {
+            updateTask(item.taskId, {
+              stage: "failed",
+              errorMessage:
+                item.replaceDocumentId &&
+                serverFinish.code === "STORAGE_LIMIT_EXCEEDED"
+                  ? "Replacement blocked: storage limit would be exceeded"
+                  : serverFinish.message,
+            });
+            resolveIndexing(item.taskId);
+            continue;
+          }
+
+          if (serverFinish.kind === "finished") {
+            targetDocumentId = serverFinish.documentId;
+            committedDocumentId = serverFinish.documentId;
+            documentCommitted = true;
+          } else if (item.replaceDocumentId) {
             documentMutationStarted = true;
             const replaceRes = await fetch(
               "/api/documents/versioning/replace",
@@ -684,7 +715,13 @@ export const UploadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
             replaced_existing: Boolean(item.replaceDocumentId),
           });
 
-          if (shouldProcess && targetDocumentId) {
+          if (
+            shouldProcess &&
+            targetDocumentId &&
+            serverFinish.kind === "client-mode"
+          ) {
+            // Previous path only: the server-side finish starts the
+            // conversion itself.
             // Fire-and-forget conversion kickoff; the viewer handles status UX.
             void fetch("/api/convert/document", {
               method: "POST",

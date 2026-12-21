@@ -194,7 +194,7 @@ test("the visit viewer is scoped to its link and kept in a signed, HTTP-only coo
 
 test("the events route keys a visit's viewer by email when collected, else by the link's visit viewer", () => {
   const source = readFileSync(
-    path.join(process.cwd(), "src/app/api/public/events/route.ts"),
+    path.join(process.cwd(), "src/app/api/public/events/handler.ts"),
     "utf8",
   );
   const handler = source.slice(

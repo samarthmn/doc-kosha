@@ -85,6 +85,32 @@ const FREE_WORKSPACE_OFFICE_FILE = describe(
 
 const KNOWN_CODES: ReadonlySet<string> = new Set(PROVIDER_ERROR_CODES);
 
+/**
+ * Engine codes that can clear on their own: busy, too slow, engine down. Same
+ * set as the engine's retryable codes (`RETRYABLE_CODES` in
+ * `src/server/engineErrors.ts`). With background jobs on, such a failure is
+ * retried automatically and the document stays converting; it is shown as
+ * failed only once the retries have run out.
+ */
+const TRANSIENT_CONVERSION_FAILURE_CODES = [
+  "deadline_exceeded",
+  "queue_busy",
+  "worker_boot_failed",
+  "engine_unavailable",
+  "trap",
+] as const satisfies readonly ProviderErrorCode[];
+
+const TRANSIENT_CODES: ReadonlySet<string> = new Set(
+  TRANSIENT_CONVERSION_FAILURE_CODES,
+);
+
+export const isTransientConversionFailureCode = (
+  code: string | null | undefined,
+): boolean => typeof code === "string" && TRANSIENT_CODES.has(code);
+
+/** Added to the reason of a failed preview whose code is transient. */
+const AUTOMATIC_RETRIES_ENDED = "Automatic retries have ended.";
+
 const isProviderErrorCode = (code: string): code is ProviderErrorCode =>
   KNOWN_CODES.has(code);
 
@@ -96,7 +122,8 @@ const normalizeExtension = (fileExtension: string): string =>
  * missing code reads as an engine problem. A Free workspace's file that the
  * Free plan's conversion rule stops (`unsupported_feature` on a file the
  * processing runner would convert) gets the paid-plan text; nothing else
- * mentions a plan.
+ * mentions a plan. A transient code's reason also says that automatic
+ * retries have ended: such a document is shown failed only after them.
  */
 export const describeConversionFailure = (input: {
   code: string | null;
@@ -114,7 +141,13 @@ export const describeConversionFailure = (input: {
   ) {
     return FREE_WORKSPACE_OFFICE_FILE;
   }
-  return REASONS[code];
+  const description = REASONS[code];
+  return isTransientConversionFailureCode(code)
+    ? describe(
+        `${description.reason} ${AUTOMATIC_RETRIES_ENDED}`,
+        description.nextStep,
+      )
+    : description;
 };
 
 /** O7 for a document, or null when its preview has not failed. */

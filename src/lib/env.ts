@@ -32,6 +32,18 @@ const optionalUrlFromEnv = z.preprocess((value) => {
   return trimmed.length > 0 ? trimmed : undefined;
 }, z.string().url().optional());
 
+/**
+ * An optional switch value: trimmed and lower-cased, empty means unset. The
+ * readers in `featureSwitches.ts` map an unknown value to the switch's
+ * default, so a typo never changes behaviour or stops the server.
+ */
+const optionalSwitchFromEnv = z.preprocess((value) => {
+  if (value == null) return undefined;
+  if (typeof value !== "string") return value;
+  const normalized = value.trim().toLowerCase();
+  return normalized.length > 0 ? normalized : undefined;
+}, z.string().optional());
+
 const smtpPortFromEnv = z
   .preprocess((value) => {
     if (value == null) return undefined;
@@ -137,6 +149,19 @@ const serverEnvSchema = z
     CLOUDFLARE_ZONE_ID: optionalNonEmptyStringFromEnv,
     CLOUDFLARE_CUSTOM_HOSTNAME_FALLBACK_ORIGIN: optionalNonEmptyStringFromEnv,
     CLOUDFLARE_WORKER_ORIGIN_SECRET: optionalCloudflareOriginSecretFromEnv,
+
+    // Off switches for the Sprint 3 paths (read through featureSwitches.ts).
+    // Unknown values fall back to each switch's default.
+    PUBLIC_LINK_ACCESS_DECISION: optionalSwitchFromEnv,
+    UPLOAD_FINISH_MODE: optionalSwitchFromEnv,
+    BACKGROUND_JOBS: optionalSwitchFromEnv,
+    OTP_LINK_AVAILABILITY: optionalSwitchFromEnv,
+    NDA_PASSWORD_ORDER: optionalSwitchFromEnv,
+    // Staging only: comma-separated emails or user ids allowed to use the
+    // background job time controls.
+    STAGING_JOB_OPERATORS: optionalNonEmptyStringFromEnv,
+    // Local only: base URL of a simulated Stripe API for billing tests.
+    STRIPE_API_BASE_URL: optionalUrlFromEnv,
   })
   .superRefine((env, ctx) => {
     const hasUser =
@@ -222,5 +247,13 @@ export const serverEnv = (() => {
       process.env.CLOUDFLARE_CUSTOM_HOSTNAME_FALLBACK_ORIGIN,
     CLOUDFLARE_WORKER_ORIGIN_SECRET:
       process.env.CLOUDFLARE_WORKER_ORIGIN_SECRET,
+
+    PUBLIC_LINK_ACCESS_DECISION: process.env.PUBLIC_LINK_ACCESS_DECISION,
+    UPLOAD_FINISH_MODE: process.env.UPLOAD_FINISH_MODE,
+    BACKGROUND_JOBS: process.env.BACKGROUND_JOBS,
+    OTP_LINK_AVAILABILITY: process.env.OTP_LINK_AVAILABILITY,
+    NDA_PASSWORD_ORDER: process.env.NDA_PASSWORD_ORDER,
+    STAGING_JOB_OPERATORS: process.env.STAGING_JOB_OPERATORS,
+    STRIPE_API_BASE_URL: process.env.STRIPE_API_BASE_URL,
   });
 })() as z.infer<typeof serverEnvSchema>;

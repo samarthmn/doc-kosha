@@ -92,10 +92,14 @@ const hasLinkAlcGroupRows = async (
   };
 };
 
-export const isLinkAlcActive = async (
+/**
+ * Whether the link has room rules. `failed` is true when the answer could not
+ * be read; `active` is then true as well (fail closed).
+ */
+export const readLinkAlcActive = async (
   supabase: ServiceClient,
   linkId: string,
-): Promise<boolean> => {
+): Promise<{ active: boolean; failed: boolean }> => {
   const groupRowCheck = hasLinkAlcGroupRows(supabase, linkId);
 
   const emailChecks = Promise.all([
@@ -145,16 +149,23 @@ export const isLinkAlcActive = async (
       docEmailsError: docEmails.error,
       groupCheckFailed,
     });
-    return true;
+    return { active: true, failed: true };
   }
 
-  return (
-    safeRowCount(roomEmails.data) > 0 ||
-    safeRowCount(folderEmails.data) > 0 ||
-    safeRowCount(docEmails.data) > 0 ||
-    hasGroupRules
-  );
+  return {
+    active:
+      safeRowCount(roomEmails.data) > 0 ||
+      safeRowCount(folderEmails.data) > 0 ||
+      safeRowCount(docEmails.data) > 0 ||
+      hasGroupRules,
+    failed: false,
+  };
 };
+
+export const isLinkAlcActive = async (
+  supabase: ServiceClient,
+  linkId: string,
+): Promise<boolean> => (await readLinkAlcActive(supabase, linkId)).active;
 
 export const fetchLinkAlcViewerSeeds = async (
   supabase: ServiceClient,

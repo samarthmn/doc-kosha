@@ -1,4 +1,4 @@
-import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import { recordServerAuditEvent, type AuditActor } from "@/server/audit";
 import type { Json } from "@/types/generated/supabase";
 
 type CommentAuditEventType =
@@ -28,6 +28,14 @@ const toPreview = (value: string | null | undefined, maxChars: number) => {
   return `${text.slice(0, Math.max(0, maxChars - 1))}…`;
 };
 
+// A link viewer is recorded as `viewer` with the non-secret reference
+// `link:<linkId>`; the email stays in actor_email as before. A signed-in
+// workspace member is recorded as `member` with their user id.
+const toAuditActor = (actor: CommentAuditActor, linkId: string): AuditActor =>
+  actor.actorType === "workspace_member"
+    ? { type: "member", userId: actor.actorUserId }
+    : { type: "viewer", linkId };
+
 export const recordCommentAuditEvent = async (args: {
   workspaceId: string;
   documentId: string;
@@ -41,8 +49,6 @@ export const recordCommentAuditEvent = async (args: {
   eventType: CommentAuditEventType;
   actor: CommentAuditActor;
 }): Promise<void> => {
-  const supabase = createSupabaseServiceClient();
-
   const resourceType =
     args.eventType === "comment_reply_sent"
       ? "comment_messages"
@@ -52,7 +58,8 @@ export const recordCommentAuditEvent = async (args: {
       ? (args.messageId ?? null)
       : args.threadId;
 
-  const metadata: Json = {
+  // `actor_type` in the metadata is kept for entries read by older versions.
+  const metadata: { [key: string]: Json | undefined } = {
     actor_type: args.actor.actorType,
     link_id: args.linkId,
     thread_id: args.threadId,
@@ -64,25 +71,24 @@ export const recordCommentAuditEvent = async (args: {
     ...(args.bodyPreview
       ? { body_preview: toPreview(args.bodyPreview, 280) }
       : {}),
-  } as Json;
+  };
 
-  const { error } = await supabase.from("audit_events").insert({
-    workspace_id: args.workspaceId,
-    actor_user_id:
-      args.actor.actorType === "workspace_member"
-        ? args.actor.actorUserId
-        : null,
-    actor_name: args.actor.actorName ?? null,
-    actor_email: args.actor.actorEmail,
-    event_type: args.eventType,
-    resource_type: resourceType,
-    resource_id: resourceId,
-    data_room_id: args.dataRoomId,
-    document_id: args.documentId,
+  const result = await recordServerAuditEvent({
+    workspaceId: args.workspaceId,
+    actor: toAuditActor(args.actor, args.linkId),
+    actorDisplay: {
+      name: args.actor.actorName ?? null,
+      email: args.actor.actorEmail,
+    },
+    eventType: args.eventType,
+    resourceType,
+    resourceId,
+    dataRoomId: args.dataRoomId,
+    documentId: args.documentId,
     metadata,
   });
 
-  if (error) {
+  if (!result.ok) {
     console.error("[Comments][audit] Failed to record audit event", {
       eventType: args.eventType,
       workspaceId: args.workspaceId,
@@ -90,7 +96,7 @@ export const recordCommentAuditEvent = async (args: {
       linkId: args.linkId,
       threadId: args.threadId,
       messageId: args.messageId ?? null,
-      error,
+      error: result.error,
     });
   }
 };

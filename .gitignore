@@ -75,3 +75,6 @@ logs/
 # Repository scratch space
 /tmp/
 /memories/
+
+# Linked add-on build (pnpm premium:link); never committed
+/.premium

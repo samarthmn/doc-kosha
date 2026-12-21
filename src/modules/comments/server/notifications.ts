@@ -5,6 +5,11 @@ import {
   buildCommentReplyEmail,
 } from "@/server/emails/templates";
 import { resolveEffectivePublicLanguage } from "@/modules/public-links/server/settings";
+import {
+  readThreadPartyKey,
+  readThreadVisibility,
+} from "@/lib/commentsVisibility";
+import { commentPartyKey } from "./party";
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://dockosha.com";
 
@@ -113,6 +118,36 @@ export const notifyWorkspaceOwnersOfViewerComment = async (args: {
   );
 };
 
+/**
+ * Private threads (task 14): a viewer is told only about their own party's
+ * thread. The creator of a private thread is emailed when they are its party
+ * (their verified email on this link gives the thread's `party_key`), or when
+ * the team started it and the creator is a team member (team-only thread, a
+ * team notification as before). Anything else, or a thread that cannot be
+ * read, sends nothing. Shared threads notify as before.
+ */
+const mayNotifyThreadCreator = async (args: {
+  threadId: string;
+  linkId: string;
+  creatorEmail: string;
+  creatorIsTeamMember: boolean;
+}): Promise<boolean> => {
+  const supabase = createSupabaseServiceClient();
+  const { data: thread, error } = await supabase
+    .from("comment_threads")
+    .select("*")
+    .eq("id", args.threadId)
+    .maybeSingle();
+  if (error || !thread) return false;
+  if (readThreadVisibility(thread) === "shared") return true;
+  const partyKey = readThreadPartyKey(thread);
+  if (!partyKey) return args.creatorIsTeamMember;
+  return (
+    !args.creatorIsTeamMember &&
+    commentPartyKey(args.linkId, args.creatorEmail) === partyKey
+  );
+};
+
 export const notifyThreadCreatorOfWorkspaceReply = async (args: {
   threadId: string;
   documentId: string;
@@ -125,7 +160,7 @@ export const notifyThreadCreatorOfWorkspaceReply = async (args: {
 
   const { data: firstMessage } = await supabase
     .from("comment_messages")
-    .select("author_email")
+    .select("author_email, author_type")
     .eq("thread_id", args.threadId)
     .order("created_at", { ascending: true })
     .limit(1)
@@ -137,6 +172,17 @@ export const notifyThreadCreatorOfWorkspaceReply = async (args: {
   const normalizedCreator = normalizeEmail(creatorEmail);
   const normalizedAuthor = normalizeEmail(args.replyAuthorEmail);
   if (normalizedCreator === normalizedAuthor) return;
+
+  if (
+    !(await mayNotifyThreadCreator({
+      threadId: args.threadId,
+      linkId: args.linkId,
+      creatorEmail,
+      creatorIsTeamMember: firstMessage?.author_type === "workspace_member",
+    }))
+  ) {
+    return;
+  }
 
   const { data: doc } = await supabase
     .from("documents")

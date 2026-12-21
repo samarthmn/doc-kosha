@@ -27,6 +27,8 @@ export type MultipartUploadResult = {
   logicalBucket: string;
   storagePath: string;
   uploadId: string;
+  /** Signed upload intent; the server-side finish requires it. */
+  intentToken: string;
 };
 
 type CreateMultipartUploadControllerOptions = {
@@ -441,6 +443,7 @@ export const createMultipartUploadController = (
         logicalBucket: init.logicalBucket,
         storagePath: init.storagePath,
         uploadId: init.uploadId,
+        intentToken: init.intentToken,
       };
     } catch (err) {
       if (completionState === "finalizing") {

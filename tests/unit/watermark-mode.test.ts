@@ -23,7 +23,7 @@ const readSource = (relativePath: string): string =>
 const escapeRegExp = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-const WATERMARK_ROUTE = "src/app/api/public/links/watermark/route.ts";
+const WATERMARK_ROUTE = "src/app/api/public/links/watermark/handler.ts";
 const LINK_SETTINGS_PANEL = "src/components/documents/LinkSettingsPanel.tsx";
 
 // Copy O4, word for word.
@@ -167,7 +167,13 @@ test("the on-screen lines are the burned-in lines: text, then email, IP and date
 });
 
 test("the watermark route answers with those lines only after its existing checks", () => {
+  // Sprint 3: the serve code is in handler.ts (both access paths), the
+  // pre-Sprint 3 gates in legacy.ts, the shared gates in the access decision.
   const source = readSource(WATERMARK_ROUTE);
+  const legacy = readSource("src/app/api/public/links/watermark/legacy.ts");
+  const shared = readSource(
+    "src/modules/public-links/server/accessContentOperations.ts",
+  );
   assert.match(
     source,
     /lines:\s*buildWatermarkPayload\(definition,\s*dynamicValues\)\.lines/,
@@ -176,6 +182,16 @@ test("the watermark route answers with those lines only after its existing check
   const answerIndex = source.indexOf("apply: true");
   assert.ok(answerIndex > 0, "the route still has one success answer");
   assert.equal(source.indexOf("apply: true", answerIndex + 1), -1);
+  // The gate stage (either path) runs before anything is served.
+  const gateIndex = source.indexOf("await gate(");
+  assert.ok(gateIndex >= 0 && gateIndex < answerIndex, "gate before answer");
+  assert.ok(
+    source.indexOf("if (access instanceof Response) return access;") <
+      answerIndex,
+  );
+  const definitionIndex = source.indexOf("if (!definition)");
+  assert.ok(definitionIndex > gateIndex && definitionIndex < answerIndex);
+  assert.doesNotMatch(legacy, /apply: true/);
   for (const check of [
     "Access confirmation required",
     "Access expired",
@@ -186,14 +202,36 @@ test("the watermark route answers with those lines only after its existing check
     "EMAIL_OTP_REQUIRED",
     "EMAIL_NOT_ALLOWED",
     "ALC_NOT_ALLOWED",
-    "if (!definition)",
   ]) {
-    const index = source.indexOf(check);
-    assert.ok(index >= 0 && index < answerIndex, check);
+    assert.ok(legacy.indexOf(check) >= 0, `legacy: ${check}`);
   }
+  const sharedGates = shared.slice(
+    shared.indexOf("const watermarkGates"),
+    shared.indexOf("export const WATERMARK_GATES"),
+  );
+  for (const check of [
+    "Access confirmation required",
+    "Access expired",
+    "hasWorkspaceEntitlement(linkOf(ctx).workspace_id)",
+    "apply_watermark",
+    "Document not part of data room",
+    "EMAIL_OTP_REQUIRED",
+    "EMAIL_NOT_ALLOWED",
+    'documentPermissionsGate("json").run(ctx)',
+  ]) {
+    assert.ok(sharedGates.indexOf(check) >= 0, `shared: ${check}`);
+  }
+  // The room-permission gate the watermark route shares refuses with ALC.
+  const permissionsGate = shared.slice(
+    shared.indexOf("const documentPermissionsGate"),
+    shared.indexOf("const ruleUnavailable"),
+  );
+  assert.match(permissionsGate, /return alcDenied\(\);/);
+  assert.match(shared, /const alcDenied = \(\)[^;]*code: "ALC_NOT_ALLOWED"/);
 
   // The answer never depends on the file type: the link's own gates decide.
   assert.doesNotMatch(source, /file_type|watermarkModeFor/);
+  assert.doesNotMatch(legacy, /file_type|watermarkModeFor/);
 });
 
 test("link settings say which files get which mark, on document and room links", () => {

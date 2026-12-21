@@ -71,6 +71,18 @@ initializes the database. To apply newly pulled migrations to an existing local
 instance, use `supabase migration up --local` after reviewing them. Do not use
 `supabase db reset` on data you need to retain.
 
+Two read-only commands compare the local database with the migration files.
+`pnpm migrations:pending` lists what is not applied yet, in release order.
+`pnpm migrations:check` also reports drift: an applied migration whose file is
+gone or was edited, and a file older than one already applied. It exits
+non-zero on any finding. Both read Supabase's own history table, run inside a
+read-only transaction, and refuse a database that is not on this machine
+unless you pass `--allow-remote`. An optional add-on keeps its migrations in
+its own checkout and history table and applies them after Core; pass
+`--premium <add-on checkout>` to list and check that stream too, including
+each add-on migration's required Core version (`-- requires-core: <version>`
+on its first line).
+
 The first MinIO start builds pinned server/client releases from upstream Go
 source. It needs network access and takes longer than subsequent starts. The
 initializer creates the `dockosha` bucket and enables anonymous object reads for

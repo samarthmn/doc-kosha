@@ -7,6 +7,13 @@ import {
 } from "@/lib/constants";
 
 /**
+ * Background room ZIP archives (Sprint 3, task 16). Server-only: the browser
+ * never uploads here, and an archive is handed out only through a short-lived
+ * presigned URL after the requester's access check.
+ */
+export const ROOM_ZIP_ARCHIVE_BUCKET = "room-zip-archives" as const;
+
+/**
  * Logical bucket names (matching Supabase bucket names in constants.ts).
  */
 export type LogicalBucket =
@@ -14,7 +21,8 @@ export type LogicalBucket =
   | typeof CONVERTED_STORAGE_BUCKET_NAME
   | typeof BRANDING_ASSETS_BUCKET_NAME
   | typeof DATA_ROOM_STORAGE_BUCKET_NAME
-  | typeof DATA_ROOM_CONVERTED_BUCKET_NAME;
+  | typeof DATA_ROOM_CONVERTED_BUCKET_NAME
+  | typeof ROOM_ZIP_ARCHIVE_BUCKET;
 
 /**
  * Mapping from logical Supabase bucket names to R2 key prefixes.
@@ -26,6 +34,7 @@ const BUCKET_TO_PREFIX: Record<LogicalBucket, string> = {
   [BRANDING_ASSETS_BUCKET_NAME]: "branding",
   [DATA_ROOM_STORAGE_BUCKET_NAME]: "data-room",
   [DATA_ROOM_CONVERTED_BUCKET_NAME]: "converted-data-room",
+  [ROOM_ZIP_ARCHIVE_BUCKET]: "room-zip-archives",
 };
 
 /**

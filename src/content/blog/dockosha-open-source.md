@@ -47,7 +47,7 @@ Their documents matter just as much.
 
 ## One open-source application, with managed Cloud plans
 
-DocKosha has one public application source edition. That includes the code for [secure document sharing](/secure-document-sharing), [virtual data rooms](/features/data-room), document analytics, granular access permissions, [NDA gates](/features/nda), and [watermarking](/features/watermarking).
+DocKosha has one open-source edition. That includes the code for [secure document sharing](/secure-document-sharing), [virtual data rooms](/features/data-room), document analytics, granular access permissions, [NDA gates](/features/nda), and [watermarking](/features/watermarking).
 
 Source availability and hosted subscriptions answer different questions. The public repository lets you inspect and contribute to the application. Cloud plans determine the capacity and features available in the managed service.
 

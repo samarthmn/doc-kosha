@@ -5,6 +5,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
   admitDocumentProcessingJob,
+  isConversionRetryPending,
   type DocumentProcessingJob,
 } from "@/server/documentProcessingQueue";
 import {
@@ -118,6 +119,18 @@ export async function POST(req: Request) {
         await admission.completion;
       } catch (error) {
         const failure = engineFailureSchema.safeParse(error);
+        // A transient refusal (processor busy) that became an automatic
+        // retry is accepted: the document stays converting.
+        if (
+          failure.success &&
+          failure.data.retryable &&
+          (await isConversionRetryPending(job).catch(() => false))
+        ) {
+          return NextResponse.json(
+            { ok: true, retryScheduled: true },
+            { status: 202 },
+          );
+        }
         if (failure.success) {
           const publicFailure = toPublicEngineErrorResponse(failure.data);
           return NextResponse.json(publicFailure.body, {

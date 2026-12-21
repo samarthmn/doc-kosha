@@ -8,6 +8,8 @@ import PricingDetailedFeatures from "@/components/marketing/pricing/PricingDetai
 import PricingWhyChoose from "@/components/marketing/pricing/PricingWhyChoose";
 import PricingEngineKeys from "@/components/marketing/pricing/PricingEngineKeys";
 import PricingCTABanner from "@/components/marketing/pricing/PricingCTABanner";
+import { listedPaidFeatures } from "@/components/billing/paidFeatureListing";
+import type { PaidFeature } from "@/modules/billing/features";
 import {
   type DisplayPrices,
   getSharedDiscountPercent,
@@ -31,10 +33,13 @@ const freePlanId: PlanId = "free";
 
 interface PricingPageClientProps {
   initialPrices: DisplayPrices;
+  /** Paid features whose add-on this build has installed (server decision). */
+  installedPaidFeatures?: readonly PaidFeature[];
 }
 
 export const PricingPageClient: React.FC<PricingPageClientProps> = ({
   initialPrices,
+  installedPaidFeatures = [],
 }) => {
   const [billingInterval, setBillingInterval] =
     useState<BillingInterval>("month");
@@ -95,6 +100,10 @@ export const PricingPageClient: React.FC<PricingPageClientProps> = ({
                         : "Get started"
                     }
                     isPopular={planId === "essential"}
+                    paidFeatures={listedPaidFeatures(
+                      planId,
+                      installedPaidFeatures,
+                    )}
                     index={index}
                   />
                 );

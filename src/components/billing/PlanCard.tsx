@@ -9,6 +9,7 @@ import {
 } from "@/modules/billing/entitlements";
 import { BillingInterval, PlanId } from "@/modules/billing/types";
 import { PriceViewModel } from "@/modules/billing/priceHelpers";
+import type { ListedPaidFeature } from "@/components/billing/paidFeatureListing";
 
 interface PlanCardProps {
   planId: PlanId;
@@ -21,6 +22,8 @@ interface PlanCardProps {
   changeDirection?: "upgrade" | "downgrade" | null;
   isLoading?: boolean;
   disabledReason?: string | null;
+  /** Paid features this plan includes whose add-on is installed. */
+  paidFeatures?: readonly ListedPaidFeature[];
   onSelect?: (planId: PlanId, startTrial: boolean) => void;
   className?: string;
 }
@@ -36,6 +39,7 @@ export const PlanCard: React.FC<PlanCardProps> = ({
   changeDirection = null,
   isLoading,
   disabledReason = null,
+  paidFeatures = [],
   onSelect,
   className,
 }) => {
@@ -344,6 +348,29 @@ export const PlanCard: React.FC<PlanCardProps> = ({
                   : "Priority Support"}
               </span>
             </li>
+
+            {paidFeatures.map((feature) => (
+              <li key={feature.key} className="flex items-start gap-3">
+                <div
+                  className={cn(
+                    "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+                    isRecommended || isCurrent
+                      ? "bg-primary/10 text-primary"
+                      : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  <Check className="h-3 w-3" aria-hidden="true" />
+                </div>
+                <span className="min-w-0 text-sm text-muted-foreground/90">
+                  {feature.name}
+                  {feature.trialNote ? (
+                    <span className="mt-0.5 block text-xs text-muted-foreground">
+                      {feature.trialNote}
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            ))}
           </ul>
         </div>
 

@@ -61,6 +61,7 @@ import {
   getDocumentsClientCacheKey,
   invalidateDocumentsClientCache,
 } from "@/modules/documents/clientCache";
+import { requestServerUploadFinish } from "@/modules/documents/finishUploadClient";
 import {
   areaToScreenArea,
   clampPercent,
@@ -607,6 +608,7 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
         uploadUrl: string;
         logicalBucket: string;
         storagePath: string;
+        intentToken?: string;
       };
 
       const uploadResult = await fetch(uploadPayload.uploadUrl, {
@@ -617,6 +619,33 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
 
       if (!uploadResult.ok) {
         throw new Error("Redacted file upload failed");
+      }
+
+      // Server-finished uploads (UPLOAD_FINISH_MODE=server): the server
+      // verifies the stored PDF and records the copy or the replacement. In
+      // client mode it answers "client-mode" and the previous path below runs
+      // unchanged.
+      const serverFinish = await requestServerUploadFinish({
+        workspaceId,
+        storagePath: uploadPayload.storagePath,
+        intentToken: uploadPayload.intentToken,
+        purpose: "redaction",
+        numPages:
+          typeof pageCount === "number" && pageCount > 0 ? pageCount : null,
+      });
+      if (serverFinish.kind === "finished") {
+        return saveMode === "replace"
+          ? { documentId: doc.id, mode: "replace" as const }
+          : { documentId: serverFinish.documentId, mode: "new" as const };
+      }
+      if (serverFinish.kind === "failed") {
+        throw new Error(
+          serverFinish.code === "DOCUMENT_NAME_TAKEN"
+            ? "A document with this name already exists in this location."
+            : saveMode === "replace"
+              ? serverFinish.message || "Failed to replace document"
+              : serverFinish.message || "Failed to save redacted copy",
+        );
       }
 
       if (saveMode === "replace") {

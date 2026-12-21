@@ -28,6 +28,33 @@ Deno.serve(async (req: Request) => {
   }
 
   const processorUrl = `${normalizeUrl(appUrl)}/api/internal/lifecycle/process`;
+  // The same tick also drives background jobs (conversion retries, large
+  // room ZIPs). The app answers 202 at once and works after the response, so
+  // this call never holds the worker; its outcome never changes the
+  // lifecycle answer below.
+  const jobsUrl = `${normalizeUrl(appUrl)}/api/internal/jobs/process`;
+  const jobsTick = fetch(jobsUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${workerSecret}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({}),
+  })
+    .then(async (response) => {
+      await response.body?.cancel();
+      if (!response.ok) {
+        console.error("[lifecycle-email-worker] jobs tick failed", {
+          status: response.status,
+        });
+      }
+    })
+    .catch((error: unknown) => {
+      console.error("[lifecycle-email-worker] jobs tick failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+
   const upstreamResponse = await fetch(processorUrl, {
     method: "POST",
     headers: {
@@ -42,6 +69,7 @@ Deno.serve(async (req: Request) => {
   });
 
   const body = await upstreamResponse.text();
+  await jobsTick;
   return new Response(body, {
     status: upstreamResponse.status,
     headers: {

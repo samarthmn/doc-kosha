@@ -8,12 +8,14 @@ import {
   Fingerprint,
   IdentificationBadge,
   Lock,
+  LockKey,
   SealCheck,
   ShieldCheck,
   Signature,
 } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import type { Tables } from "@/types/generated/supabase";
+import { readLinkCommentsVisibility } from "@/lib/commentsVisibility";
 
 type LinkFeatureContext = "document" | "data_room";
 
@@ -183,6 +185,15 @@ export const describeLinkFeatures = (
       description: copy.comments(resourceNoun),
       icon: ChatCircleDots,
     });
+    if (readLinkCommentsVisibility(link) === "private") {
+      features.push({
+        key: "private_comments",
+        label: "Private comments",
+        description:
+          "Each verified viewer sees only their own threads and the team's replies.",
+        icon: LockKey,
+      });
+    }
   }
 
   return features;
