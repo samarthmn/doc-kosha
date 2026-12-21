@@ -222,3 +222,205 @@ export const withOneFailedRead = async <T>(
     );
   }
 };
+
+// Round 5 (DK-70, finding e): fails one database WRITE. A BEFORE UPDATE
+// trigger on `public.documents` raises once (P0001) for an armed document
+// when its conversion is recorded as failed (`in_progress` to `failed`),
+// which is what the runner writes after a persistent engine failure. The
+// held session advisory lock is the "fired" mark, as for reads (a raised
+// error rolls back any row written as a mark). The trigger is DDL, so the
+// install and the cleanup wait for PostgREST's reloads to settle.
+const WRITE_FAULT_INSTALL = `
+create schema if not exists e2e_fault;
+create table if not exists e2e_fault.armed_write (
+  document_id uuid primary key,
+  lock_key integer not null
+);
+create or replace function e2e_fault.fail_failure_write() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_key integer;
+begin
+  select a.lock_key into v_key from e2e_fault.armed_write a
+  where a.document_id = new.id;
+  if not found then return new; end if;
+  if exists (
+    select 1 from pg_catalog.pg_locks l
+    where l.locktype = 'advisory' and l.classid = 0
+      and l.objid = v_key::oid and l.objsubid = 1 and l.granted
+  ) then return new; end if;
+  if pg_catalog.pg_try_advisory_lock(v_key::bigint) then
+    raise exception 'e2e injected failure-record write failure on %', new.id
+      using errcode = 'P0001';
+  end if;
+  return new;
+end $$;
+drop trigger if exists e2e_fault_fail_failure_write on public.documents;
+create trigger e2e_fault_fail_failure_write
+  before update on public.documents for each row
+  when (old.conversion_status = 'in_progress' and new.conversion_status = 'failed')
+  execute function e2e_fault.fail_failure_write();
+delete from e2e_fault.armed_write;
+`;
+
+/**
+ * Runs `action` with the failure-record write trigger installed. Inside,
+ * `arm(documentId)` makes the next write that records that document's
+ * conversion as failed (from `in_progress`) fail once; `fired(key)` says
+ * whether it did. Documents that are not armed are untouched.
+ */
+export const withFailedFailureRecordWrite = async <T>(
+  action: (fault: {
+    arm: (documentId: string) => number;
+    fired: (key: number) => boolean;
+  }) => Promise<T>,
+): Promise<T> => {
+  const installStartedAt = new Date(Date.now() - 1_000).toISOString();
+  try {
+    sql(WRITE_FAULT_INSTALL);
+    await untilRestSettles(
+      installStartedAt,
+      async () => (await probeStatus()) === 200,
+    );
+    return await action({
+      arm: (documentId) => {
+        const key = freshKey();
+        sql(
+          `insert into e2e_fault.armed_write (document_id, lock_key)
+           values ('${documentId.replace(/'/g, "''")}', ${key});`,
+        );
+        return key;
+      },
+      fired,
+    });
+  } finally {
+    const cleanupStartedAt = new Date(Date.now() - 1_000).toISOString();
+    sql(`drop trigger if exists e2e_fault_fail_failure_write on public.documents;
+      drop schema if exists e2e_fault cascade;`);
+    await untilRestSettles(
+      cleanupStartedAt,
+      async () => (await probeStatus()) === 200,
+    );
+  }
+};
+
+// Round 5 (DK-70, finding f): holds the SECOND read of one PostgREST path
+// for `seconds` (under the 8 s statement timeout of the authenticator role),
+// so a test can change the row while a server step waits for it. The first
+// read passes and takes lock k1; the second takes k2 and sleeps before its
+// query runs (the query takes its own snapshot afterwards, so it reads the
+// changed row); later reads pass. `sleeping()` is true while that read
+// waits.
+const slowReadInstall = (seconds: number) => `
+create schema if not exists e2e_fault;
+create table if not exists e2e_fault.slow_read (
+  path text primary key,
+  first_key integer not null,
+  second_key integer not null
+);
+create or replace function e2e_fault.slow_pre_request() returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_first integer;
+  v_second integer;
+  v_held boolean;
+begin
+  select s.first_key, s.second_key into v_first, v_second
+  from e2e_fault.slow_read s
+  where s.path = current_setting('request.path', true)
+    and current_setting('request.method', true) = 'GET';
+  if not found then return; end if;
+  select exists (
+    select 1 from pg_catalog.pg_locks l
+    where l.locktype = 'advisory' and l.classid = 0
+      and l.objid = v_first::oid and l.objsubid = 1 and l.granted
+  ) into v_held;
+  if not v_held then
+    perform pg_catalog.pg_try_advisory_lock(v_first::bigint);
+    return;
+  end if;
+  if exists (
+    select 1 from pg_catalog.pg_locks l
+    where l.locktype = 'advisory' and l.classid = 0
+      and l.objid = v_second::oid and l.objsubid = 1 and l.granted
+  ) then return; end if;
+  if pg_catalog.pg_try_advisory_lock(v_second::bigint) then
+    perform pg_catalog.pg_sleep(${seconds});
+  end if;
+end $$;
+grant usage on schema e2e_fault to anon, authenticated, service_role;
+grant execute on function e2e_fault.slow_pre_request() to anon, authenticated, service_role;
+delete from e2e_fault.slow_read;
+alter role authenticator set pgrst.db_pre_request = 'e2e_fault.slow_pre_request';
+notify pgrst, 'reload config';
+`;
+
+/** Runs `sql` on the local database (a test-side read or write that must not go through PostgREST). */
+export const localSql = (statement: string): string => sql(statement);
+
+export const withSlowSecondRead = async <T>(
+  path: string,
+  seconds: number,
+  action: (fault: {
+    arm: () => { first: number; second: number };
+    sleeping: () => boolean;
+    fired: (key: number) => boolean;
+  }) => Promise<T>,
+): Promise<T> => {
+  const installStartedAt = new Date(Date.now() - 1_000).toISOString();
+  try {
+    sql(slowReadInstall(seconds));
+    // The hook is loaded once a request for an armed probe path is counted.
+    await untilRestSettles(installStartedAt, async () => {
+      const first = freshKey();
+      sql(`insert into e2e_fault.slow_read (path, first_key, second_key)
+           values ('${PROBE_PATH}', ${first}, ${freshKey()})
+           on conflict (path) do update set first_key = excluded.first_key,
+             second_key = excluded.second_key;`);
+      const status = await probeStatus();
+      const counted = fired(first);
+      sql(`delete from e2e_fault.slow_read where path = '${PROBE_PATH}';`);
+      return status === 200 && counted;
+    });
+    return await action({
+      arm: () => {
+        const first = freshKey();
+        const second = freshKey();
+        sql(`insert into e2e_fault.slow_read (path, first_key, second_key)
+             values ('${path.replace(/'/g, "''")}', ${first}, ${second})
+             on conflict (path) do update set first_key = excluded.first_key,
+               second_key = excluded.second_key;`);
+        return { first, second };
+      },
+      sleeping: () =>
+        sql(
+          `select count(*) from pg_catalog.pg_stat_activity
+           where wait_event = 'PgSleep' and usename = 'authenticator';`,
+        ) !== "0",
+      fired,
+    });
+  } finally {
+    const cleanupStartedAt = new Date(Date.now() - 1_000).toISOString();
+    sql(`delete from e2e_fault.slow_read;
+      alter role authenticator reset pgrst.db_pre_request;
+      notify pgrst, 'reload config';`);
+    await expect
+      .poll(
+        async () => {
+          await probeStatus();
+          return restLogLines(cleanupStartedAt).some((line) =>
+            /Config reloaded/.test(line),
+          );
+        },
+        { timeout: 30_000, intervals: [250, 500, 1_000] },
+      )
+      .toBe(true);
+    const beforeDrop = restLogLines(cleanupStartedAt).length;
+    sql("drop schema if exists e2e_fault cascade;");
+    await untilRestSettles(
+      cleanupStartedAt,
+      async () => (await probeStatus()) === 200,
+      beforeDrop,
+    );
+  }
+};

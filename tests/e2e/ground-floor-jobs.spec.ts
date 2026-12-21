@@ -12,6 +12,11 @@ import type { Database } from "../../src/types/generated/supabase";
 import { getAuthUserIdByEmail } from "./helpers/db";
 import { getE2EEnv } from "./helpers/env";
 import { provisionCoreWorkspace } from "./helpers/provision";
+import {
+  localSql,
+  withFailedFailureRecordWrite,
+  withSlowSecondRead,
+} from "./helpers/readFault";
 import { putTestObject, readTestObject } from "./helpers/storage";
 
 // Sprint 3 (DK-70), task 10: the job tick and the dead list need the
@@ -814,5 +819,294 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
       firstHash,
     );
     expect(secondHash).toEqual(expect.any(String));
+  });
+  type ConversionState = {
+    storage_path: string;
+    conversion_status: string;
+    conversion_claim_id: string | null;
+    conversion_fallback_reason: string | null;
+    converted_storage_path: string | null;
+  };
+  const conversionState = async (documentId: string) =>
+    (
+      await db()
+        .from("documents")
+        .select(
+          "storage_path, conversion_status, conversion_claim_id, conversion_fallback_reason, converted_storage_path",
+        )
+        .eq("id", documentId)
+        .single()
+    ).data as ConversionState;
+
+  /** One tick at a time until the job has run one more attempt and settled. */
+  const runOneAttempt = async (jobId: string, attemptsBefore: number) => {
+    await expect
+      .poll(
+        async () => {
+          await tick(30_000);
+          const row = await jobRow(jobId);
+          return (
+            row.attempts > attemptsBefore &&
+            !/^(queued|running)$/.test(row.status)
+          );
+        },
+        { timeout: 120_000 },
+      )
+      .toBe(true);
+    return jobRow(jobId);
+  };
+
+  const brokenDocxJob = async (label: string, maxAttempts?: number) => {
+    const storagePath = `${workspaceId}/ground-floor-jobs/${randomUUID()}.docx`;
+    await putTestObject(
+      { logicalBucket: STORAGE_BUCKET_NAME, path: storagePath },
+      new TextEncoder().encode("this is not a Word file at all"),
+    );
+    const { data: document, error } = await db()
+      .from("documents")
+      .insert({
+        workspace_id: workspaceId,
+        created_by: ownerId,
+        title: `${label} ${randomUUID().slice(0, 8)}.docx`,
+        file_type: "docx",
+        size_bytes: 30,
+        storage_path: storagePath,
+        conversion_status: "pending",
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+    const jobId = await enqueue({
+      type: "document.convert",
+      workspaceId,
+      payload: { documentId: document.id, workspaceId, storagePath },
+      maxAttempts,
+    });
+    return { documentId: document.id as string, jobId };
+  };
+
+  test("a conversion whose failure record also fails releases its own claim and retries at once, then ends failed (round 5 e)", async () => {
+    test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no retries");
+    test.setTimeout(300_000);
+    // Owner's round 5 decision (e): the write that records a conversion's
+    // final failure fails too. On fe43d0c the document stayed "converting"
+    // under the attempt's claim until the 210 s processing lease ran out.
+    // Now the job hands its own claim back and retries at once; after the
+    // last attempt the dead hook records the failure. The fault fails that
+    // one write once (a trigger on `documents`, local database only).
+    await withFailedFailureRecordWrite(async (fault) => {
+      // A: default attempts. Attempt 1's failure record fails.
+      const startedAt = Date.now();
+      const a = await brokenDocxJob("Failure record A");
+      const keyA = fault.arm(a.documentId);
+      const firstA = await runOneAttempt(a.jobId, 0);
+      const afterFirstA = await conversionState(a.documentId);
+      console.log(
+        `[fact] (e) A after attempt 1, its failure record failed (${fault.fired(keyA)}): job ${firstA.status} (${firstA.last_error_code}), attempts ${firstA.attempts}; document ${afterFirstA.conversion_status}, claim ${afterFirstA.conversion_claim_id ?? "none"}, ${Math.round((Date.now() - startedAt) / 1000)} s`,
+      );
+      expect(fault.fired(keyA), "the failure record write failed").toBe(true);
+      expect(firstA.status, "the job waits to retry").toBe("failed");
+      expect(firstA.attempts).toBe(1);
+      expect(firstA.last_error_code).not.toBe("document_busy");
+      expect(
+        afterFirstA.conversion_status,
+        "the job released its own claim",
+      ).toBe("pending");
+      expect(afterFirstA.conversion_claim_id).toBeNull();
+
+      const { error: dueError } = await db().rpc(
+        "run_background_job_now" as never,
+        { p_job_id: a.jobId } as never,
+      );
+      if (dueError) throw new Error(dueError.message);
+      const secondA = await runOneAttempt(a.jobId, 1);
+      const finalA = await conversionState(a.documentId);
+      const elapsedA = Math.round((Date.now() - startedAt) / 1000);
+      console.log(
+        `[fact] (e) A after attempt 2: job ${secondA.status} (${secondA.last_error_code}), attempts ${secondA.attempts}; document ${finalA.conversion_status} (${finalA.conversion_fallback_reason}), ${elapsedA} s after the start`,
+      );
+      expect(
+        secondA.status,
+        "attempt 2 converts again and fails for good",
+      ).toBe("dead");
+      expect(secondA.attempts).toBe(2);
+      expect(secondA.last_error_code, "not held by a claim").not.toBe(
+        "document_busy",
+      );
+      expect(finalA.conversion_status).toBe("failed");
+      expect(finalA.conversion_fallback_reason).toEqual(expect.any(String));
+      expect(finalA.conversion_claim_id).toBeNull();
+      expect(elapsedA, "no 210 s wait").toBeLessThan(210);
+
+      // B: one attempt allowed. Its failure record fails; the dead hook
+      // records the failure right away.
+      const startedB = Date.now();
+      const b = await brokenDocxJob("Failure record B", 1);
+      const keyB = fault.arm(b.documentId);
+      const onlyB = await runOneAttempt(b.jobId, 0);
+      const finalB = await conversionState(b.documentId);
+      const elapsedB = Math.round((Date.now() - startedB) / 1000);
+      console.log(
+        `[fact] (e) B, one attempt, failure record failed (${fault.fired(keyB)}): job ${onlyB.status} (${onlyB.last_error_code}); document ${finalB.conversion_status} (${finalB.conversion_fallback_reason}), claim ${finalB.conversion_claim_id ?? "none"}, ${elapsedB} s`,
+      );
+      expect(fault.fired(keyB)).toBe(true);
+      expect(onlyB.status).toBe("dead");
+      expect(onlyB.attempts).toBe(1);
+      expect(finalB.conversion_status, "not converting until 210 s").toBe(
+        "failed",
+      );
+      expect(finalB.conversion_fallback_reason).toEqual(expect.any(String));
+      expect(finalB.conversion_claim_id).toBeNull();
+      expect(elapsedB).toBeLessThan(210);
+
+      // Control: the same file with the trigger installed but not armed
+      // fails for good in one attempt, as before.
+      const c = await brokenDocxJob("Failure record control");
+      const onlyC = await runOneAttempt(c.jobId, 0);
+      const finalC = await conversionState(c.documentId);
+      console.log(
+        `[fact] (e) control, no fault: job ${onlyC.status} (${onlyC.last_error_code}), attempts ${onlyC.attempts}; document ${finalC.conversion_status} (${finalC.conversion_fallback_reason})`,
+      );
+      expect(onlyC.status).toBe("dead");
+      expect(onlyC.attempts).toBe(1);
+      expect(finalC.conversion_status).toBe("failed");
+    });
+  });
+
+  test("a new version uploaded while an earlier version's retry runs gets its own claim; the old job does not mark it (round 5 f)", async () => {
+    test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no retries");
+    test.setTimeout(300_000);
+    // Owner's round 5 decision (f). The retry job of version A starts its
+    // attempt; before the runner reads the document, version B replaces A
+    // (what finishing an upload writes). On fe43d0c the runner gave B the
+    // job's claim id and the job's failure handling. Now B gets a fresh
+    // random claim and is converted as its own version; the old job ends as
+    // superseded and leaves B alone. The runner's document read is held for
+    // 4 s (a PostgREST pre-request hook, local only) while the test writes
+    // version B through psql.
+    const pptx = readFileSync(
+      "tests/fixtures/sprint-2-engine/chart-pptx-office-col.pptx",
+    );
+    const sha = (bytes: Uint8Array) =>
+      createHash("sha256").update(bytes).digest("hex");
+    const putVersion = async () => {
+      const path = `${workspaceId}/ground-floor-jobs/${randomUUID()}.pptx`;
+      await putTestObject({ logicalBucket: STORAGE_BUCKET_NAME, path }, pptx);
+      return path;
+    };
+    const insertPptx = async (storagePath: string, label: string) => {
+      const { data, error } = await db()
+        .from("documents")
+        .insert({
+          workspace_id: workspaceId,
+          created_by: ownerId,
+          title: `${label} ${randomUUID().slice(0, 8)}.pptx`,
+          file_type: "pptx",
+          size_bytes: pptx.byteLength,
+          storage_path: storagePath,
+          conversion_status: "pending",
+        })
+        .select("id")
+        .single();
+      if (error) throw new Error(error.message);
+      return data.id as string;
+    };
+    const claimOf = (convertedPath: string) =>
+      convertedPath
+        .split("/")
+        .pop()!
+        .replace(/\.pdf$/, "");
+    const longTick = async () => {
+      const res = await page.request.post("/api/internal/jobs/process", {
+        headers: { authorization },
+        data: { wait: true, budgetMs: 60_000 },
+        timeout: 150_000,
+      });
+      expect(res.status()).toBe(200);
+      return (await res.json()) as Record<string, unknown>;
+    };
+
+    // Control: no new version. The attempt converts A under the job's claim.
+    const controlPath = await putVersion();
+    const controlId = await insertPptx(controlPath, "Version control");
+    const controlJob = await enqueue({
+      type: "document.convert",
+      workspaceId,
+      payload: { documentId: controlId, workspaceId, storagePath: controlPath },
+    });
+    await longTick();
+    const controlRun = await jobRow(controlJob);
+    const control = await conversionState(controlId);
+    console.log(
+      `[fact] (f) control: job ${controlRun.status}, attempts ${controlRun.attempts}; document ${control.conversion_status}, PDF claim tag ${control.converted_storage_path ? claimTagOf(claimOf(control.converted_storage_path)) : "none"} (job tag ${jobAttemptClaimTag(controlJob, 1)})`,
+    );
+    expect(controlRun.status).toBe("succeeded");
+    expect(control.conversion_status).toBe("completed");
+    expect(claimTagOf(claimOf(control.converted_storage_path!))).toBe(
+      jobAttemptClaimTag(controlJob, 1),
+    );
+
+    // The race.
+    const pathA = await putVersion();
+    const pathB = await putVersion();
+    const hashA = sha(
+      await readTestObject({ logicalBucket: STORAGE_BUCKET_NAME, path: pathA }),
+    );
+    const documentId = await insertPptx(pathA, "Version race");
+    const jobA = await enqueue({
+      type: "document.convert",
+      workspaceId,
+      payload: { documentId, workspaceId, storagePath: pathA },
+    });
+    let sleptForRunnerRead = false;
+    await withSlowSecondRead("/documents", 4, async (fault) => {
+      const keys = fault.arm();
+      const ticking = longTick();
+      await expect
+        .poll(() => fault.sleeping(), { timeout: 30_000, intervals: [100] })
+        .toBe(true);
+      sleptForRunnerRead = fault.fired(keys.first) && fault.fired(keys.second);
+      // Version B replaces A, as finishing an upload writes it.
+      localSql(`update public.documents set storage_path = '${pathB}',
+        conversion_status = 'pending', conversion_claim_id = null,
+        conversion_fallback_reason = null, converted_storage_path = null,
+        updated_at = now() where id = '${documentId}';`);
+      await ticking;
+    });
+    const runA = await jobRow(jobA);
+    const state = await conversionState(documentId);
+    const registered = (
+      await db()
+        .from("document_artifact_candidates" as never)
+        .select("producer_token, storage_path")
+        .eq("document_id", documentId)
+    ).data as unknown as { producer_token: string; storage_path: string }[];
+    const claimB = state.converted_storage_path
+      ? claimOf(state.converted_storage_path)
+      : null;
+    const hashAAfter = sha(
+      await readTestObject({ logicalBucket: STORAGE_BUCKET_NAME, path: pathA }),
+    );
+    console.log(
+      `[fact] (f) race (second read held ${sleptForRunnerRead}): old job ${runA.status} (${runA.last_error_code ?? "no error"}), attempts ${runA.attempts}; document version ${state.storage_path === pathB ? "B" : "A"}, ${state.conversion_status}, reason ${state.conversion_fallback_reason ?? "none"}; B's PDF claim tag ${claimB ? claimTagOf(claimB) : "none"} (old job's tags ${[1, 2, 3].map((n) => jobAttemptClaimTag(jobA, n)).join(", ")}); registrations ${registered.length}; A's file unchanged ${hashAAfter === hashA}`,
+    );
+    expect(sleptForRunnerRead, "the runner's read was held").toBe(true);
+    expect(state.storage_path).toBe(pathB);
+    expect(state.conversion_status, "B is converted as its own version").toBe(
+      "completed",
+    );
+    expect(
+      state.conversion_fallback_reason,
+      "not failed, not retry pending",
+    ).toBeNull();
+    expect(claimB, "B has a converted PDF").not.toBeNull();
+    for (const attempt of [1, 2, 3]) {
+      expect(claimTagOf(claimB!), "B's claim is not the old job's").not.toBe(
+        jobAttemptClaimTag(jobA, attempt),
+      );
+    }
+    expect(runA.status, "the old job ends as superseded").toBe("succeeded");
+    expect(registered.map((c) => c.producer_token)).toEqual([claimB]);
+    expect(hashAAfter, "version A's file is not overwritten").toBe(hashA);
   });
 });
