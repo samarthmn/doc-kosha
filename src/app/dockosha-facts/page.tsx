@@ -105,7 +105,7 @@ const faqItems: SeoFaqItem[] = [
   {
     question: "Is DocKosha open source?",
     answer:
-      "Yes. DocKosha has one open-source edition of DocKosha under AGPL-3.0-or-later, available for inspection and contribution. Hosted Cloud subscriptions have their own capacity and feature limits.",
+      "Yes. DocKosha has one open-source edition. It is available under AGPL-3.0-or-later for inspection and contribution. Hosted Cloud subscriptions have their own capacity and feature limits.",
   },
   {
     question: "Can I self-host DocKosha?",
