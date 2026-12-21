@@ -34,7 +34,7 @@
       "items": [
         {
           "q": "Is DocKosha open source?",
-          "a": "Yes. The application source is public under AGPL-3.0-or-later at github.com/samarthmn/doc-kosha. You can inspect the code and contribute improvements. DocKosha has one public application source edition; Enterprise licensing requires a separate signed agreement."
+          "a": "Yes. The application source is public under AGPL-3.0-or-later at github.com/samarthmn/doc-kosha. You can inspect the code and contribute improvements. DocKosha has one open-source edition of DocKosha; Enterprise licensing requires a separate signed agreement."
         },
         {
           "q": "Can I self-host DocKosha today?",
