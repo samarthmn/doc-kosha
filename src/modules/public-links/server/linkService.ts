@@ -479,6 +479,7 @@ const gateStateOf = (view: {
 
 const WEAKENING_WORDS: Record<LinkWeakeningReason, string> = {
   password_removed: "remove the password",
+  password_replaced: "replace the password",
   email_verification_removed: "remove the email check",
   verified_email_no_longer_required: "stop asking for a verified email",
   nda_removed: "remove the NDA",
@@ -898,7 +899,9 @@ export const updateLink = async (
     dynamic_watermark_datetime: pick("dynamic_watermark_datetime"),
     screenshot_protection: pick("screenshot_protection"),
   });
-  const weakening = classifyLinkGateChange(gateStateOf(view), after);
+  const weakening = classifyLinkGateChange(gateStateOf(view), after, {
+    setsPassword: changes.password_hash != null,
+  });
   if (weakening.length > 0 && caller.capabilities?.canWeakenGates !== true) {
     return weakeningNotAllowed(weakening);
   }

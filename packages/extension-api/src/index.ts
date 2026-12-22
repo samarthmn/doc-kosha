@@ -603,6 +603,7 @@ export type ExtensionLinkSettingsInput = {
 /** What made an allowed link update easier to open. */
 export type ExtensionLinkWeakeningReason =
   | "password_removed"
+  | "password_replaced"
   | "email_verification_removed"
   | "verified_email_no_longer_required"
   | "nda_removed"

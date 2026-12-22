@@ -34,19 +34,19 @@ A workspace can have 50 active keys. At that number, revoke one you no longer us
 
 A key never has more rights than the owner who created it, and those rights are checked again on every request. Permissions and rooms only narrow them. If the person who created a key stops being the workspace owner, the key stops working; the current owner creates a new one.
 
-| Permission                                 | Lets the tool                                                                                                                                   |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Read data rooms** (`rooms:read`)         | List data rooms, read their settings and folder trees.                                                                                          |
-| **Change data rooms** (`rooms:write`)      | Rename data rooms and change their descriptions.                                                                                                |
-| **Create data rooms** (`rooms:create`)     | Create new data rooms with their folders. Only for keys that reach all data rooms.                                                              |
-| **Read documents** (`documents:read`)      | List documents and folders, read version details and download the current file.                                                                 |
-| **Change documents** (`documents:write`)   | Upload files, create folders, rename and move them.                                                                                             |
-| **Read sharing links** (`links:read`)      | List sharing links and read their settings.                                                                                                     |
-| **Change sharing links** (`links:write`)   | Create sharing links, tighten their settings and disable them.                                                                                  |
-| **Loosen link protection** (`links:gates`) | Make a link easier to open: remove a password, NDA, email check or access list entry, extend the expiry, allow downloads or remove a watermark. |
-| **Read access lists** (`access:read`)      | Read who is allowed or blocked on a sharing link.                                                                                               |
-| **Change access lists** (`access:write`)   | Allow or block email addresses and groups on a sharing link.                                                                                    |
-| **Read analytics** (`analytics:read`)      | Read views, visitors, pages and downloads, as the analytics screens show them.                                                                  |
+| Permission                                 | Lets the tool                                                                                                                                                        |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Read data rooms** (`rooms:read`)         | List data rooms, read their settings and folder trees.                                                                                                               |
+| **Change data rooms** (`rooms:write`)      | Rename data rooms and change their descriptions.                                                                                                                     |
+| **Create data rooms** (`rooms:create`)     | Create new data rooms with their folders. Only for keys that reach all data rooms.                                                                                   |
+| **Read documents** (`documents:read`)      | List documents and folders, read version details and download the current file.                                                                                      |
+| **Change documents** (`documents:write`)   | Upload files, create folders, rename and move them.                                                                                                                  |
+| **Read sharing links** (`links:read`)      | List sharing links and read their settings.                                                                                                                          |
+| **Change sharing links** (`links:write`)   | Create sharing links, tighten their settings and disable them.                                                                                                       |
+| **Loosen link protection** (`links:gates`) | Make a link easier to open: remove or replace a password, remove an NDA, email check or access list entry, extend the expiry, allow downloads or remove a watermark. |
+| **Read access lists** (`access:read`)      | Read who is allowed or blocked on a sharing link.                                                                                                                    |
+| **Change access lists** (`access:write`)   | Allow or block email addresses and groups on a sharing link.                                                                                                         |
+| **Read analytics** (`analytics:read`)      | Read views, visitors, pages and downloads, as the analytics screens show them.                                                                                       |
 
 New keys get the five read permissions only. Changing a link so that it is easier to open always needs **Loosen link protection**, on top of **Change sharing links** or **Change access lists**; without it, the change is refused and nothing is written.
 

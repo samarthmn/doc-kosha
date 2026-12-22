@@ -50,9 +50,10 @@ export type ServiceCaller = {
   actor: ServiceCallerActor;
   /**
    * Extra rights the add-on grants this call. Each defaults to false.
-   * `canWeakenGates`: may make a link easier to open (remove a password,
-   * NDA, email check or access-list entry, extend expiry, allow downloads,
-   * remove a watermark). Same shape as `@dockosha/extension-api`.
+   * `canWeakenGates`: may make a link easier to open (remove or replace a
+   * password, remove an NDA, email check or access-list entry, extend
+   * expiry, allow downloads, remove a watermark). Same shape as
+   * `@dockosha/extension-api`.
    */
   capabilities?: { canWeakenGates?: boolean };
 };

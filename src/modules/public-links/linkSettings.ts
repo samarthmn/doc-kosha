@@ -374,6 +374,7 @@ export type LinkGateState = {
 /** One way a change makes a link easier to open. */
 export type LinkWeakeningReason =
   | "password_removed"
+  | "password_replaced"
   | "email_verification_removed"
   | "verified_email_no_longer_required"
   | "nda_removed"
@@ -391,19 +392,32 @@ const timeOf = (value: string | null): number | null => {
   return Number.isFinite(time) ? time : null;
 };
 
+/** What an update does besides the resulting gates. */
+export type LinkGateChange = {
+  /** The update sets a new password (any non-empty value). */
+  setsPassword?: boolean;
+};
+
 /**
  * Every way `after` is easier to open than `before`. Empty when the change
- * keeps or tightens every gate. Adding or changing a password, adding a gate,
- * an earlier expiry and other settings (name, language, Q&A, comments,
- * notifications, custom URL) never weaken.
+ * keeps or tightens every gate. Removing a password weakens, and so does
+ * replacing an existing one (`change.setsPassword` on a link that had a
+ * password): the caller knows the new password, so the gate is open to them
+ * (the old hash cannot be compared, so the same password also counts).
+ * Adding a password to a link that had none, adding a gate, an earlier
+ * expiry and other settings (name, language, Q&A, comments, notifications,
+ * custom URL) never weaken.
  */
 export const classifyLinkGateChange = (
   before: LinkGateState,
   after: LinkGateState,
+  change: LinkGateChange = {},
 ): LinkWeakeningReason[] => {
   const reasons: LinkWeakeningReason[] = [];
   if (before.hasPassword && !after.hasPassword)
     reasons.push("password_removed");
+  else if (before.hasPassword && change.setsPassword === true)
+    reasons.push("password_replaced");
   if (before.emailVerification && !after.emailVerification)
     reasons.push("email_verification_removed");
   const requiredEmail = (state: LinkGateState) =>
