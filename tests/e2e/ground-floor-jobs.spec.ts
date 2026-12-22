@@ -260,6 +260,50 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
     expect(reason?.[1], "a safe reason sentence").toEqual(expect.any(String));
   });
 
+  // Fix round 9, finding 2: the hosted worker never sends `wait`. The route
+  // must answer 202 at once and run the due jobs after the response, with no
+  // second call and no local ticker (PLAYWRIGHT=true keeps it off). With
+  // BACKGROUND_JOBS=off it answers 200 `disabled` and runs nothing.
+  test("round 9: the hosted tick, a POST without wait, answers 202 at once and runs the due job after the response", async () => {
+    const id = await enqueue({
+      type: "e2e.no-handler",
+      workspaceId,
+      payload: {},
+      maxAttempts: 1,
+    });
+    const started = Date.now();
+    const res = await page.request.post("/api/internal/jobs/process", {
+      headers: { authorization },
+      data: {},
+    });
+    if (BACKGROUND_JOBS_OFF) {
+      expect(res.status()).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, disabled: true });
+      const waited = await page.request.post("/api/internal/jobs/process", {
+        headers: { authorization },
+        data: { wait: true, budgetMs: 5_000 },
+      });
+      expect(await waited.json()).toEqual({ ok: true, disabled: true });
+      expect((await jobRow(id)).status, "the switch stops the tick").toBe(
+        "queued",
+      );
+      return;
+    }
+    expect(res.status()).toBe(202);
+    expect(await res.json()).toEqual({ ok: true, accepted: true });
+    // Nothing else calls the route: the work ran after the 202.
+    await expect
+      .poll(async () => (await jobRow(id)).status, {
+        timeout: 60_000,
+        intervals: [250, 500, 1_000],
+      })
+      .toBe("dead");
+    expect((await jobRow(id)).last_error_code).toBe("handler_missing");
+    console.log(
+      `[fact] 202 tick: job ${id} dead (handler_missing) ${Date.now() - started} ms after one POST without wait`,
+    );
+  });
+
   test("a conversion retry recovers on the next run, with no second upload", async () => {
     test.skip(BACKGROUND_JOBS_OFF, "BACKGROUND_JOBS=off runs no retries");
     test.setTimeout(180_000);
