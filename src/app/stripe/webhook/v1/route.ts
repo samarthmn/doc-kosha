@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import type Stripe from "stripe";
 
+import { runExtensionBillingEventHandler } from "@/extensions/server";
 import {
   getStripeConfig,
   requireWebhookSecret,
 } from "@/modules/billing/server/stripeClient";
-import { processStripeWebhookEvent } from "@/modules/billing/server/webhook";
+import {
+  processStripeWebhookEvent,
+  toExtensionBillingEvent,
+} from "@/modules/billing/server/webhook";
 
 export const runtime = "nodejs";
 
@@ -18,6 +22,7 @@ export async function POST(req: NextRequest) {
   const rawBody = Buffer.from(await req.arrayBuffer());
 
   // Signature/config failures are non-retryable request rejections (400).
+  // An unverified event reaches neither Core nor the add-on.
   let event: Stripe.Event;
   try {
     const { stripe } = getStripeConfig();
@@ -30,8 +35,13 @@ export async function POST(req: NextRequest) {
 
   // Processing failures are server faults (500) so Stripe retries them
   // and they do not show up in the dashboard as signature errors.
+  // Core's own subscription work runs first, unchanged; then the add-on's
+  // billing handler for the event type, if it has one. A throw from either
+  // answers 500, so Stripe sends the event again: both must be safe to
+  // repeat. Without an add-on handler this is exactly the previous path.
   try {
     await processStripeWebhookEvent(event);
+    await runExtensionBillingEventHandler(toExtensionBillingEvent(event));
     return NextResponse.json({ received: true });
   } catch (err) {
     console.error("[stripe/webhook] processing error", err);
