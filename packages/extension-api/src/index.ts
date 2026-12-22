@@ -789,6 +789,11 @@ export type ExtensionPageText = {
   text: string;
   hasVisibleText: boolean;
   imageOnly: boolean;
+  /**
+   * No visible text, but the page draws something (a scan, text drawn as
+   * outlines) or could not be read. Never true for a blank page.
+   */
+  needsRecognition: boolean;
   /** Page size in PDF points, before rotation. */
   width: number;
   height: number;
@@ -873,7 +878,9 @@ export type ExtensionPageImageAnswer =
         | "unreadable"
         | "not_accessible"
         | "stale_version"
-        | "engine_unsupported";
+        | "engine_unsupported"
+        | "unsupported_format"
+        | "not_converted";
     };
 
 export type ExtensionPageImagesService = {

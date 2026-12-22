@@ -12,7 +12,11 @@ type RequiredProviderMethods =
   | "markdownToPdf"
   | "officeToPdf"
   | "redactPdfWithReport"
-  | "probe";
+  | "probe"
+  | "pageText"
+  | "pageImages"
+  | "pageImage"
+  | "mapPageRegion";
 
 type DocumentProcessingFacade = Omit<
   DocumentProcessingProvider,
@@ -110,6 +114,37 @@ export const createDocumentProcessingFacade = (
       };
     }
     return provider.probe(timeoutMs);
+  },
+  // Page text and page images are optional capabilities: the released engine
+  // pinned by DocKosha does not offer them, and the facade answers the typed
+  // `unsupported_feature` failure instead of calling the provider.
+  pageText: async (pdf, options) => {
+    const provider = resolveProvider();
+    if (!provider.capabilities.has("page_text") || !provider.pageText) {
+      return unsupportedOperation(provider, "page_text", "pdf");
+    }
+    return provider.pageText(pdf, options);
+  },
+  pageImages: async (pdf, options) => {
+    const provider = resolveProvider();
+    if (!provider.capabilities.has("page_images") || !provider.pageImages) {
+      return unsupportedOperation(provider, "page_images", "pdf");
+    }
+    return provider.pageImages(pdf, options);
+  },
+  pageImage: async (pdf, options) => {
+    const provider = resolveProvider();
+    if (!provider.capabilities.has("page_images") || !provider.pageImage) {
+      return unsupportedOperation(provider, "page_images", "pdf");
+    }
+    return provider.pageImage(pdf, options);
+  },
+  mapPageRegion: async (input) => {
+    const provider = resolveProvider();
+    if (!provider.capabilities.has("page_images") || !provider.mapPageRegion) {
+      return unsupportedOperation(provider, "page_images");
+    }
+    return provider.mapPageRegion(input);
   },
 });
 
