@@ -25,8 +25,18 @@ const normalizeUrl = (value: string): string => value.replace(/\/+$/, "");
 //   for example a 404 page, a proxy error or a protection wall.
 // - "error": the call threw (unreachable, refused, bad address) or its answer
 //   could not be read.
+// - "timeout": the jobs call, body included, took longer than
+//   JOBS_TICK_TIMEOUT_MS and was aborted.
 // - "no-app-url": the NEXT_PUBLIC_APP_URL secret is not set; no call is made.
 const JOBS_TICK_HEADER = "x-dockosha-jobs-tick";
+
+// The whole jobs call, from sending the request to the end of the body read.
+// The jobs route answers before it does any work (the work runs after the
+// response), so a normal tick takes well under a second; 10 s leaves room
+// for a cold start of the app's function. A tick cut off here is lost, and
+// the next minute's tick tries again.
+const JOBS_TICK_TIMEOUT_MS = 10_000;
+const TIMED_OUT = Symbol("timed out");
 
 // Statuses whose answer must have no body; new Response("", ...) throws on
 // them, so they are passed on with a null body.
@@ -84,32 +94,55 @@ Deno.serve(async (req: Request) => {
   const jobsUrl = `${normalizeUrl(appUrl)}/api/internal/jobs/process`;
   // What answered the jobs call (see JOBS_TICK_HEADER above). Redirects are
   // followed as before, so a working address that redirects keeps working;
-  // the value says that it redirected.
+  // the value says that it redirected. The time limit covers the request and
+  // the body read: the abort stops both, and the race settles the value even
+  // if a stalled read ignored the abort.
   let jobsTickStatus = "error";
-  const jobsTick = fetch(jobsUrl, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${workerSecret}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({}),
-  })
-    .then(async (response) => {
+  const jobsTick = (async () => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<typeof TIMED_OUT>((resolve) => {
+      timer = setTimeout(() => resolve(TIMED_OUT), JOBS_TICK_TIMEOUT_MS);
+    });
+    const call = (async () => {
+      const response = await fetch(jobsUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${workerSecret}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+        signal: controller.signal,
+      });
       const text = await response.text();
-      jobsTickStatus = jobsTickValue(response, text);
+      return { value: jobsTickValue(response, text), response };
+    })();
+    try {
+      const outcome = await Promise.race([call, timedOut]);
+      if (outcome === TIMED_OUT) {
+        controller.abort();
+        jobsTickStatus = "timeout";
+        console.error("[lifecycle-email-worker] jobs tick timed out", {
+          limitMs: JOBS_TICK_TIMEOUT_MS,
+        });
+        return;
+      }
+      jobsTickStatus = outcome.value;
       if (jobsTickStatus !== "202") {
         console.error("[lifecycle-email-worker] jobs tick not accepted", {
           tick: jobsTickStatus,
-          redirected: response.redirected,
+          redirected: outcome.response.redirected,
         });
       }
-    })
-    .catch((error: unknown) => {
+    } catch (error: unknown) {
       jobsTickStatus = "error";
       console.error("[lifecycle-email-worker] jobs tick failed", {
         error: error instanceof Error ? error.message : String(error),
       });
-    });
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
 
   try {
     // A lifecycle call that cannot reach the app (wrong host, refused

@@ -255,14 +255,20 @@ policies: only the service role reads or writes it, through the functions in
   - `unexpected-<status>`: an answer that is not one of the route's, such as
     a 404 page, a proxy error or a protection wall;
   - `error`: the call threw or its answer could not be read;
+  - `timeout`: the jobs call, body read included, took more than 10 seconds
+    and was aborted (the route answers before it works, so a normal tick
+    takes well under a second; the next minute's tick tries again);
   - `no-app-url`: the function secret `NEXT_PUBLIC_APP_URL` is not set, and
     no call is made.
 
   The lifecycle answer passes through, with no body for `204`, `205` and
   `304`. A lifecycle call that cannot reach the app answers `502`, and any
-  other failure while answering gives `500` with the header. A deployed
-  function without that header predates the jobs tick and never calls the
-  route. Vercel deployments do not deploy this function:
+  other failure while answering gives `500` with the header. The lifecycle
+  call has no time limit of its own: its route sets no `maxDuration`, so
+  only the platforms bound it. If the app never answers it, the platform
+  ends the worker and that answer has no header. A deployed function
+  without the header, answering at once, predates the jobs tick and never
+  calls the route. Vercel deployments do not deploy this function:
   `supabase functions deploy lifecycle-email-worker` does. In local
   development the cron job makes no call (the local vault holds no
   `project_url` or `lifecycle_processor_secret`), and the dev server ticks
