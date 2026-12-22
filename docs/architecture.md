@@ -245,10 +245,13 @@ policies: only the service role reads or writes it, through the functions in
   `POST /api/internal/jobs/process` with the processor secret
   (`LIFECYCLE_PROCESSOR_SECRET`), next to the lifecycle email call. The route
   answers at once and works for up to 20 seconds of claims after the
-  response. The function's own answer carries `x-dockosha-jobs-tick`: the
-  status the jobs route gave (`202` accepted, `200` with the switch off) or
-  `error`. A deployed function without that header predates the jobs tick
-  and never calls the route. Vercel deployments do not deploy this function:
+  response. Every answer of the function after its secret check carries
+  `x-dockosha-jobs-tick`: the status the jobs route gave (`202` accepted,
+  `200` with the switch off), `error` when the jobs call could not reach the
+  app, or `no-app-url` when the function secret `NEXT_PUBLIC_APP_URL` is not
+  set. The lifecycle answer passes through; a lifecycle call that cannot
+  reach the app answers `502`. A deployed function without that header
+  predates the jobs tick and never calls the route. Vercel deployments do not deploy this function:
   `supabase functions deploy lifecycle-email-worker` does. In local
   development the cron job makes no call (the local vault holds no
   `project_url` or `lifecycle_processor_secret`), and the dev server ticks
