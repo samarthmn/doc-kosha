@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
@@ -9,6 +9,7 @@ import {
   buildWorkspaceRemovedEmail,
 } from "@/server/emails/templates";
 import { getOrCreateNotificationPreferences } from "@/server/notificationPreferences";
+import { recordAccessChanged } from "@/modules/documents/server/documentLifecycle";
 
 const AccessLevelSchema = z.enum(["none", "viewer", "editor"]);
 const RoomAccessLevelSchema = z.enum(["viewer", "editor"]);
@@ -563,6 +564,17 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    // Item 18: the add-on hears that this member's access changed.
+    recordAccessChanged(
+      {
+        workspaceId,
+        scope: { kind: "workspace" },
+        userId: targetUserId,
+        actor: { type: "member", userId: actorUserId },
+      },
+      { runAfterResponse: after },
+    );
+
     const {
       data: { user: targetAuthUser },
       error: targetAuthUserError,
@@ -680,6 +692,17 @@ export async function DELETE(req: NextRequest) {
         clearRoomsError,
       );
     }
+
+    // Item 18: the add-on hears that this member's access changed.
+    recordAccessChanged(
+      {
+        workspaceId,
+        scope: { kind: "workspace" },
+        userId: targetUserId,
+        actor: { type: "member", userId: actorUserId },
+      },
+      { runAfterResponse: after },
+    );
 
     const {
       data: { user: targetAuthUser },

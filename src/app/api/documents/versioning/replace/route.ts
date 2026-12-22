@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import {
   replaceWithVersioning,
   versioningReplaceSchema,
@@ -13,10 +13,11 @@ import {
 } from "@/modules/document-versioning/server/errors";
 import { validateVersioningReplaceStoragePaths } from "@/modules/document-versioning/server/replaceStoragePaths";
 import { verifyReplacementUpload } from "@/modules/documents/server/finishUpload";
+import { recordDocumentFileChange } from "@/modules/documents/server/documentLifecycle";
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuthenticatedUser();
+    const user = await requireAuthenticatedUser();
 
     const body = await req.json().catch(() => ({}));
     const parsed = versioningReplaceSchema.safeParse(body);
@@ -76,7 +77,21 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    return NextResponse.json(result);
+    const { previousStoragePath, ...responseBody } = result;
+    await recordDocumentFileChange(
+      {
+        kind: parsed.data.reason === "redaction" ? "redacted" : "replaced",
+        workspaceId: parsed.data.workspaceId,
+        documentId: parsed.data.documentId,
+        dataRoomId: parsed.data.uploaded.dataRoomId ?? null,
+        previousStoragePath,
+        storagePath: storagePaths.storagePath,
+        actor: { type: "member", userId: user.id },
+      },
+      { runAfterResponse: after },
+    );
+
+    return NextResponse.json(responseBody);
   } catch (error) {
     if (isDocumentVersioningError(error) && error.code === "unauthorized") {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

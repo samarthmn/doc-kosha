@@ -320,6 +320,8 @@ export const replaceWithVersioning = async (params: {
 
     return {
       document: updatedDocument,
+      /** The current file before the replacement (item 18's hooks). */
+      previousStoragePath: document.storage_path,
       createdVersionId: null,
       pruned: {
         count: retentionPlan.pruned.length,
@@ -364,6 +366,8 @@ export const replaceWithVersioning = async (params: {
 
   return {
     document: updatedDocument,
+    /** The current file before the replacement (item 18's hooks). */
+    previousStoragePath: document.storage_path,
     createdVersionId: createdVersion.id,
     pruned: {
       count: retentionPlan.pruned.length,
@@ -467,6 +471,8 @@ export const restoreVersionToCurrent = async (params: {
 
   return {
     document: updatedDocument,
+    /** The current file before the restore (item 18's hooks). */
+    previousStoragePath: document.storage_path,
     pruned: {
       count: retentionPlan.pruned.length,
       ids: retentionPlan.pruned.map((item) => item.id),

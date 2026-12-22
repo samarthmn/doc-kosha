@@ -1,8 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import { recordAccessChanged } from "@/modules/documents/server/documentLifecycle";
 
 const ListSchema = z.object({
   dataRoomId: z.string().uuid(),
@@ -367,6 +368,17 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    // Item 18: the add-on hears that this member's room access changed.
+    recordAccessChanged(
+      {
+        workspaceId,
+        scope: { kind: "data_room", dataRoomId },
+        userId: targetUserId,
+        actor: { type: "member", userId: actorUserId },
+      },
+      { runAfterResponse: after },
+    );
+
     return NextResponse.json({ ok: true });
   } catch (err) {
     if (err instanceof Response) return err;
@@ -389,7 +401,8 @@ export async function DELETE(req: NextRequest) {
     }
 
     const { dataRoomId, userId: targetUserId } = parsed.data;
-    const { workspaceId } = await ensureOwnerForDataRoom(dataRoomId);
+    const { workspaceId, actorUserId } =
+      await ensureOwnerForDataRoom(dataRoomId);
     const admin = createSupabaseServiceClient();
 
     const { error: deleteError } = await admin
@@ -406,6 +419,17 @@ export async function DELETE(req: NextRequest) {
         { status: 500 },
       );
     }
+
+    // Item 18: the add-on hears that this member's room access changed.
+    recordAccessChanged(
+      {
+        workspaceId,
+        scope: { kind: "data_room", dataRoomId },
+        userId: targetUserId,
+        actor: { type: "member", userId: actorUserId },
+      },
+      { runAfterResponse: after },
+    );
 
     return NextResponse.json({ ok: true });
   } catch (err) {

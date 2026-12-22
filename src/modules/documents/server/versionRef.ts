@@ -13,7 +13,12 @@ import { createHash } from "node:crypto";
 // while the document exists, its current `versionRef` equals the stored one
 // and the caller still has access.
 //
-// Item 18 (version and content lifecycles) owns this file and may extend it.
+// Item 18 (version and content lifecycles) owns this file. It is the one
+// source of the rule: the document, room tree and room inventory services,
+// the permitted rendition, derived content and redaction suggestions all call
+// `computeVersionRef`. The same rule in SQL is
+// `public.document_version_ref(workspace_id, document_id, storage_path)`
+// (20261222100600_document_derived_content.sql); the two must stay equal.
 
 export const VERSION_REF_PATTERN = /^dv_[0-9a-f]{32}$/;
 

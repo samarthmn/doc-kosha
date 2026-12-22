@@ -1,28 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
-import {
-  isCompletedConversionEligibleExtension,
-  isPdfExtension,
-} from "@/lib/fileTypes";
-import {
-  CONVERTED_STORAGE_BUCKET_NAME,
-  DATA_ROOM_CONVERTED_BUCKET_NAME,
-  DATA_ROOM_STORAGE_BUCKET_NAME,
-  PDF_PROCESSING_MAX_INPUT_BYTES,
-  REDACTION_OPERATION_TIMEOUT_MS,
-  STORAGE_BUCKET_NAME,
-} from "@/lib/constants";
-import { downloadToBufferBounded } from "@/server/storage";
+import { REDACTION_OPERATION_TIMEOUT_MS } from "@/lib/constants";
 import {
   buildRedactionWarningsHeader,
   REDACTION_WARNINGS_HEADER,
-  redactPdf,
 } from "@/server/redactionService";
-import {
-  createOperationDeadline,
-  runWithinOperationDeadline,
-} from "@/server/operationDeadline";
+import { createOperationDeadline } from "@/server/operationDeadline";
 import {
   engineFailureSchema,
   toPublicEngineErrorResponse,
@@ -32,30 +16,15 @@ import {
   requireAuthenticatedUser,
 } from "@/modules/document-versioning/server/access";
 import { isDocumentVersioningError } from "@/modules/document-versioning/server/errors";
-
-const RedactionSchema = z.object({
-  pageIndex: z.number().int().min(0),
-  left: z.number().finite().min(0).max(100),
-  top: z.number().finite().min(0).max(100),
-  width: z.number().finite().gt(0).max(100),
-  height: z.number().finite().gt(0).max(100),
-});
+import {
+  redactionAreasSchema,
+  runDocumentRedaction,
+} from "@/modules/documents/server/redaction";
 
 const BodySchema = z.object({
   workspaceId: z.string().uuid(),
   documentId: z.string().uuid(),
-  redactions: z
-    .array(RedactionSchema)
-    .min(1)
-    .max(800)
-    .refine(
-      (items) => items.every((item) => item.left + item.width <= 100),
-      "Redaction boxes must stay inside page bounds",
-    )
-    .refine(
-      (items) => items.every((item) => item.top + item.height <= 100),
-      "Redaction boxes must stay inside page bounds",
-    ),
+  redactions: redactionAreasSchema,
 });
 
 export async function POST(req: NextRequest) {
@@ -72,115 +41,30 @@ export async function POST(req: NextRequest) {
     const { workspaceId, documentId, redactions } = parsed.data;
     const supabase = await createSupabaseServerClient();
 
-    const { data: doc, error: docError } = await supabase
-      .from("documents")
-      .select(
-        "id,workspace_id,data_room_id,file_type,storage_path,converted_storage_path,conversion_status,num_pages",
-      )
-      .eq("id", documentId)
-      .eq("workspace_id", workspaceId)
-      .maybeSingle();
-
-    if (docError) {
-      console.error("[documents.redaction] failed to load document", docError);
-      return NextResponse.json(
-        { error: "Failed to load document" },
-        { status: 500 },
-      );
-    }
-
-    if (!doc) {
-      return NextResponse.json({ error: "Not found" }, { status: 404 });
-    }
-
-    const canEdit = await canEditDocumentsScope({
+    // The shared server logic (also used by redaction suggestions, item 21):
+    // load through the user's client, check edit rights, pick the PDF,
+    // download it within limits and run the engine.
+    const redacted = await runDocumentRedaction({
+      supabase,
       workspaceId,
-      dataRoomId: doc.data_room_id ?? null,
-    });
-    if (!canEdit) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    }
-
-    const ext = (doc.file_type ?? "").toLowerCase();
-    let sourcePath: string | null = null;
-    let sourceBucket:
-      | typeof STORAGE_BUCKET_NAME
-      | typeof DATA_ROOM_STORAGE_BUCKET_NAME
-      | typeof CONVERTED_STORAGE_BUCKET_NAME
-      | typeof DATA_ROOM_CONVERTED_BUCKET_NAME
-      | null = null;
-
-    if (isPdfExtension(ext)) {
-      sourcePath = doc.storage_path ?? null;
-      sourceBucket = doc.data_room_id
-        ? DATA_ROOM_STORAGE_BUCKET_NAME
-        : STORAGE_BUCKET_NAME;
-    } else if (isCompletedConversionEligibleExtension(ext)) {
-      if (
-        doc.conversion_status !== "completed" ||
-        !doc.converted_storage_path?.trim()
-      ) {
-        return NextResponse.json(
-          {
-            error:
-              "This file is still processing. Redaction is available after PDF conversion is complete.",
-          },
-          { status: 409 },
-        );
-      }
-      sourcePath = doc.converted_storage_path;
-      sourceBucket = doc.data_room_id
-        ? DATA_ROOM_CONVERTED_BUCKET_NAME
-        : CONVERTED_STORAGE_BUCKET_NAME;
-    } else {
-      return NextResponse.json(
-        {
-          error:
-            "Redaction is currently available only for PDF and convertible document formats.",
-        },
-        { status: 400 },
-      );
-    }
-
-    if (!sourcePath || !sourceBucket) {
-      return NextResponse.json(
-        { error: "Document source is not available" },
-        { status: 409 },
-      );
-    }
-
-    const source = await runWithinOperationDeadline(deadline, {
-      operation: "redaction",
-      format: "pdf",
-      run: async () =>
-        downloadToBufferBounded({
-          logicalBucket: sourceBucket,
-          path: sourcePath,
-          maxBytes: PDF_PROCESSING_MAX_INPUT_BYTES,
+      documentId,
+      redactions,
+      deadline,
+      canEdit: (doc) =>
+        canEditDocumentsScope({
+          workspaceId,
+          dataRoomId: doc.data_room_id ?? null,
         }),
     });
 
-    if (!source.ok) {
-      if (source.status === 413) {
+    if (!redacted.ok) {
+      if (redacted.kind === "refused") {
         return NextResponse.json(
-          { error: "This PDF is too large to redact." },
-          { status: 413 },
+          { error: redacted.error },
+          { status: redacted.status },
         );
       }
-      return NextResponse.json(
-        { error: "Unable to load source PDF" },
-        { status: source.status >= 400 ? source.status : 500 },
-      );
-    }
-
-    const redacted = await redactPdf({
-      sourcePdf: source.buffer,
-      redactions,
-      deadlineAt: deadline.deadlineAt,
-    });
-
-    if (!redacted.ok) {
-      const publicFailure = toPublicEngineErrorResponse(redacted);
+      const publicFailure = toPublicEngineErrorResponse(redacted.failure);
       return NextResponse.json(publicFailure.body, {
         status: publicFailure.status,
       });
@@ -191,13 +75,8 @@ export async function POST(req: NextRequest) {
       "Cache-Control": "private, max-age=0, no-store",
     });
 
-    const fallbackPageCount =
-      typeof doc.num_pages === "number" && doc.num_pages > 0
-        ? doc.num_pages
-        : null;
-    const pageCount = redacted.pageCount ?? fallbackPageCount;
-    if (pageCount) {
-      headers.set("X-Redaction-Page-Count", String(pageCount));
+    if (redacted.pageCount) {
+      headers.set("X-Redaction-Page-Count", String(redacted.pageCount));
     }
     // Stable enum codes only; never forward warning messages or document data.
     const warningHeader = buildRedactionWarningsHeader(redacted.warningCodes);

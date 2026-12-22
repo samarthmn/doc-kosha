@@ -9,6 +9,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { assertDocumentUploadAllowed } from "@/modules/billing/server/planGuards";
 import { replaceWithVersioning } from "@/modules/document-versioning";
+import { recordDocumentFileChange } from "@/modules/documents/server/documentLifecycle";
 import {
   isDocumentVersioningError,
   VersioningPreMutationConflictError,
@@ -743,6 +744,8 @@ const finishClaimedUpload = async (params: {
     request.purpose === "redaction" ? (request.numPages ?? null) : null;
 
   let document: FinishedDocument;
+  // Set when this finish replaced the current file of an existing document.
+  let replacedFile: { previousStoragePath: string | null } | null = null;
   if (access.kind === "caller") {
     const recorded = await recordCallerDocument({
       caller: access.caller,
@@ -787,6 +790,7 @@ const finishClaimedUpload = async (params: {
       }
     }
   } else if (intent.replaceDocumentId) {
+    replacedFile = { previousStoragePath: null };
     const replaced = await recordReplacement({
       workspaceId,
       documentId: intent.replaceDocumentId,
@@ -819,6 +823,7 @@ const finishClaimedUpload = async (params: {
       }
     } else {
       document = replaced.document;
+      replacedFile = { previousStoragePath: replaced.previousStoragePath };
     }
   } else {
     const { data: inserted, error: insertError } = await access.supabase
@@ -911,17 +916,34 @@ const finishClaimedUpload = async (params: {
     }
   }
 
+  const hookActor =
+    access.kind === "caller"
+      ? callerAuditActor(access.caller)
+      : { type: "member" as const, userId };
   deps.runAfterResponse(() =>
     runExtensionHook("document.uploadFinished", {
       workspaceId,
       documentId: document.id,
       dataRoomId: document.dataRoomId,
-      actor:
-        access.kind === "caller"
-          ? callerAuditActor(access.caller)
-          : { type: "member", userId },
+      actor: hookActor,
     }),
   );
+  if (replacedFile) {
+    // Item 18: stale derived content of the replaced file, the cleanup job,
+    // and `document.redacted` / `document.replaced` for the add-on.
+    await recordDocumentFileChange(
+      {
+        kind: request.purpose === "redaction" ? "redacted" : "replaced",
+        workspaceId,
+        documentId: document.id,
+        dataRoomId: document.dataRoomId,
+        previousStoragePath: replacedFile.previousStoragePath,
+        storagePath,
+        actor: hookActor,
+      },
+      { runAfterResponse: deps.runAfterResponse },
+    );
+  }
 
   return success({
     document,
@@ -1160,7 +1182,7 @@ export const finishDocumentUploadForCaller = async (
 };
 
 type ReplacementResult =
-  | { ok: true; document: FinishedDocument }
+  | { ok: true; document: FinishedDocument; previousStoragePath: string | null }
   | { ok: false; kind: "refused"; response: FinishUploadResponse }
   | { ok: false; kind: "ambiguous" };
 
@@ -1206,6 +1228,7 @@ const recordReplacement = async (params: {
         dataRoomId: updated?.data_room_id ?? params.destination.dataRoomId,
         conversionStatus: updated?.conversion_status ?? params.conversionStatus,
       },
+      previousStoragePath: result.previousStoragePath ?? null,
     };
   } catch (error) {
     if (error instanceof Error && error.name === "STORAGE_QUOTA_EXCEEDED") {
