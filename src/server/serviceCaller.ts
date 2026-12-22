@@ -48,6 +48,13 @@ export type ServiceCaller = {
   userId: string;
   /** The audit actor. */
   actor: ServiceCallerActor;
+  /**
+   * Extra rights the add-on grants this call. Each defaults to false.
+   * `canWeakenGates`: may make a link easier to open (remove a password,
+   * NDA, email check or access-list entry, extend expiry, allow downloads,
+   * remove a watermark). Same shape as `@dockosha/extension-api`.
+   */
+  capabilities?: { canWeakenGates?: boolean };
 };
 
 const uuidSchema = z
@@ -82,6 +89,10 @@ export const serviceCallerSchema = z
     workspaceId: uuidSchema,
     userId: uuidSchema,
     actor: serviceCallerActorSchema,
+    capabilities: z
+      .object({ canWeakenGates: z.boolean().optional() })
+      .strict()
+      .optional(),
   })
   .strict()
   .superRefine((caller, ctx) => {
