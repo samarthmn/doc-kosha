@@ -12,6 +12,7 @@ import {
   getVersionById,
   getWorkspacePlanId,
   getWorkspaceStorageUsedBytes,
+  deleteArchivedVersion,
   insertArchivedVersion,
   listAvailableVersionsForDocument,
   listHistoryForDocument,
@@ -211,6 +212,12 @@ export const replaceWithVersioning = async (params: {
     folderId: string | null;
     dataRoomId: string | null;
   };
+  /**
+   * The current file the caller worked on. When set, the replacement is made
+   * only while it is still current, in the same update that replaces it;
+   * otherwise it throws `version_changed` and saves nothing.
+   */
+  expectedStoragePath?: string;
 }) => {
   await runVersioningPreMutation(() =>
     cleanupExpiredPrunedMetadata({
@@ -224,6 +231,16 @@ export const replaceWithVersioning = async (params: {
     throw new DocumentVersioningError(
       "document_not_found",
       "Document not found",
+    );
+  }
+  const expectedStoragePath = params.expectedStoragePath;
+  if (
+    expectedStoragePath !== undefined &&
+    document.storage_path !== expectedStoragePath
+  ) {
+    throw new DocumentVersioningError(
+      "version_changed",
+      "The document's current file changed",
     );
   }
 
@@ -298,6 +315,7 @@ export const replaceWithVersioning = async (params: {
         numPages: params.uploaded.numPages,
         folderId: params.uploaded.folderId,
         dataRoomId: params.uploaded.dataRoomId,
+        expectedStoragePath,
       }),
     );
 
@@ -334,21 +352,45 @@ export const replaceWithVersioning = async (params: {
     insertArchivedVersion(document),
   );
 
-  const updatedDocument = await runVersioningPreMutation(() =>
-    updateDocumentCurrentFromUpload({
-      documentId: document.id,
-      workspaceId: document.workspace_id,
-      title: params.uploaded.title,
-      fileType: params.uploaded.fileType,
-      storagePath: params.uploaded.storagePath,
-      convertedStoragePath: params.uploaded.convertedStoragePath,
-      conversionStatus: params.uploaded.conversionStatus,
-      sizeBytes: params.uploaded.sizeBytes,
-      numPages: params.uploaded.numPages,
-      folderId: params.uploaded.folderId,
-      dataRoomId: params.uploaded.dataRoomId,
-    }),
-  );
+  let updatedDocument: Awaited<
+    ReturnType<typeof updateDocumentCurrentFromUpload>
+  >;
+  try {
+    updatedDocument = await runVersioningPreMutation(() =>
+      updateDocumentCurrentFromUpload({
+        documentId: document.id,
+        workspaceId: document.workspace_id,
+        title: params.uploaded.title,
+        fileType: params.uploaded.fileType,
+        storagePath: params.uploaded.storagePath,
+        convertedStoragePath: params.uploaded.convertedStoragePath,
+        conversionStatus: params.uploaded.conversionStatus,
+        sizeBytes: params.uploaded.sizeBytes,
+        numPages: params.uploaded.numPages,
+        folderId: params.uploaded.folderId,
+        dataRoomId: params.uploaded.dataRoomId,
+        expectedStoragePath,
+      }),
+    );
+  } catch (error) {
+    // Another change replaced the file first: the version archived above
+    // is not this replacement's, so it goes again.
+    if (
+      error instanceof DocumentVersioningError &&
+      error.code === "version_changed"
+    ) {
+      await deleteArchivedVersion({
+        workspaceId: document.workspace_id,
+        versionId: createdVersion.id,
+      }).catch((cleanupError: unknown) => {
+        console.error("[versioning] unused archived version not removed", {
+          versionId: createdVersion.id,
+          error: cleanupError,
+        });
+      });
+    }
+    throw error;
+  }
 
   const currentVersions = await listAvailableVersionsForDocument(document.id);
   const retentionPlan = createVersionRetentionPlan({

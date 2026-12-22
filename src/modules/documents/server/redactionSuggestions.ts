@@ -89,7 +89,9 @@ import {
 //    covered but readable result is never kept;
 // 4. stores the output as a new file and replaces the document's current
 //    file through the versioning service (the previous file stays in version
-//    history as for any redaction-replace);
+//    history as for any redaction-replace), only while the checked version
+//    is still current: a change after the check fails as VERSION_CHANGED
+//    and saves nothing;
 // 5. marks the set applied, invalidates the document's derived content and
 //    fires `document.redacted` (item 18).
 //
@@ -839,6 +841,10 @@ const mapReplaceError = (error: unknown): ServiceFailure | null => {
   ) {
     return serviceNotFound();
   }
+  // The document's version changed after the check (DK-82 N4).
+  if (isDocumentVersioningError(error) && error.code === "version_changed") {
+    return REFUSALS.VERSION_CHANGED();
+  }
   return null;
 };
 
@@ -1069,6 +1075,9 @@ export const applyRedactionSuggestions = async (
       const replaced = await (deps.replace ?? replaceWithVersioning)({
         workspaceId,
         documentId: claim.documentId,
+        // Saved only while the checked version is still current: a change
+        // after the check fails as out of date (DK-82 N4).
+        expectedStoragePath: claim.storagePath,
         uploaded: {
           storagePath,
           convertedStoragePath: null,
