@@ -7,18 +7,30 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+import { Info } from "@phosphor-icons/react";
 import { UpgradePrompt } from "@/components/billing/UpgradePrompt";
 import { useWorkspaceFeature } from "@/hooks/useWorkspaceFeature";
-import { isPaidFeature, type PaidFeature } from "@/modules/billing/features";
+import { cn } from "@/lib/utils";
+import {
+  isPaidFeature,
+  PAID_FEATURES,
+  type PaidFeature,
+} from "@/modules/billing/features";
 
 // The one paid-feature control. It shows the paid control only when the
-// server says the add-on is installed, the caller owns the workspace and the
-// workspace's plan includes the feature. The browser decides nothing about
-// access here: the paid action re-checks on the server every time.
+// server says the feature is installed and switched on, the caller owns the
+// workspace and the workspace's subscription includes the feature. The
+// browser decides nothing about access here: the paid action re-checks on the
+// server every time.
 
 export type PaidFeatureGateView =
   /** Render nothing: loading, error, or the add-on is not installed. */
   | "hidden"
+  /**
+   * The feature is switched off on this server: a plain note for everyone,
+   * no upgrade action (a plan change would not turn it on).
+   */
+  | "disabled"
   /** Entitled owner: render the paid control. */
   | "content"
   /** Owner without the plan: the upgrade prompt. */
@@ -29,6 +41,8 @@ export type PaidFeatureGateView =
 export type PaidFeatureGateState = {
   entitled: boolean;
   installed: boolean;
+  /** The feature's server switch is on (features without a switch: true). */
+  enabled: boolean;
   isOwner: boolean;
   isLoading: boolean;
   error: string | null;
@@ -37,16 +51,23 @@ export type PaidFeatureGateState = {
 /**
  * Which view the gate shows. Loading shows nothing (no flash of the prompt)
  * and an error fails closed (no prompt and no control). Without the add-on
- * there is nothing to offer, so nothing is shown and nothing is claimed.
+ * there is nothing to offer, so nothing is shown and nothing is claimed. A
+ * feature switched off on the server is unavailable to everyone, whatever the
+ * plan, so it shows a plain note instead of the control or an upgrade prompt.
  */
 export const paidFeatureGateView = (
   state: PaidFeatureGateState,
 ): PaidFeatureGateView => {
   if (state.isLoading || state.error !== null) return "hidden";
   if (!state.installed) return "hidden";
+  if (!state.enabled) return "disabled";
   if (!state.isOwner) return "owner-only";
   return state.entitled ? "content" : "upgrade";
 };
+
+/** The note shown when a feature is switched off on the server. */
+export const paidFeatureDisabledText = (feature: PaidFeature): string =>
+  `${PAID_FEATURES[feature].name} is turned off on this DocKosha service right now, so it is not available in any workspace. Changing your plan does not change this.`;
 
 // "Not now" lasts for the browser tab's session, per workspace and feature.
 const DISMISS_KEY_PREFIX = "dockosha:upgrade-prompt-dismissed";
@@ -139,6 +160,21 @@ export function PaidFeatureGate({
           audience="member"
           className={className}
         />
+      );
+    case "disabled":
+      return (
+        <div
+          role="note"
+          className={cn(
+            "flex min-w-0 items-start gap-2.5 rounded-md border border-border/70 bg-muted/30 px-3 py-2.5 text-sm text-muted-foreground",
+            className,
+          )}
+        >
+          <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p className="min-w-0 leading-relaxed break-words">
+            {paidFeatureDisabledText(feature)}
+          </p>
+        </div>
       );
     case "hidden":
       return null;
