@@ -11,6 +11,7 @@ import type { PaidFeature } from "@/modules/billing/features";
 type UseWorkspaceFeatureResult = {
   entitled: boolean;
   installed: boolean;
+  enabled: boolean;
   isOwner: boolean;
   isLoading: boolean;
   error: string | null;
@@ -20,6 +21,7 @@ type UseWorkspaceFeatureResult = {
 const FeatureAccessSchema = z.object({
   entitled: z.boolean(),
   installed: z.boolean(),
+  enabled: z.boolean(),
   isOwner: z.boolean(),
 });
 
@@ -30,12 +32,14 @@ const ResponseSchema = z.object({
 type FeatureState = {
   entitled: boolean;
   installed: boolean;
+  enabled: boolean;
   isOwner: boolean;
 };
 
 const NO_ACCESS: FeatureState = {
   entitled: false,
   installed: false,
+  enabled: false,
   isOwner: false,
 };
 
