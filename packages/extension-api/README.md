@@ -32,8 +32,8 @@ Routes, hooks and jobs get a host object from the app, so an add-on never
 imports app code. Version 1 lends a logger, text helpers, database clients,
 a paid-feature check, email and viewer text. Version 2 adds:
 
-- `features.access(workspaceId, feature)`: `{ eligible, installed, enabled,
-allowed }`, failing closed;
+- `features.access(workspaceId, feature)`, which answers `eligible`,
+  `installed`, `enabled` and `allowed`, failing closed;
 - `services`: Core's `rooms`, `folders`, `documents`, `links`, `linkAccess`,
   `analytics`, `text`, `pageImages`, `inventory` and `redaction` services;
 - `jobs` (`enqueue`, `get`, `cancel`), `rateLimit.consume`, `audit.record`

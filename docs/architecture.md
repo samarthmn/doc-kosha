@@ -79,29 +79,48 @@ and Turbopack (`pnpm dev`): `.premium/` when it holds `dockosha-addon.json`,
 `server.js` and `client.js`, otherwise the stub. `tsconfig.json` maps the
 same names to `.premium/` first and the stub second.
 
-The registry checks the manifest before using any of it. When `apiVersion`
-differs from `EXTENSION_API_VERSION`, or anything else is malformed, it logs
-the reason once and the app behaves as if no add-on were linked.
+The extension API is at version 2. The registry checks the manifest before
+using any of it. When `apiVersion` differs from `EXTENSION_API_VERSION` (an
+add-on built for version 1, for example), or a version-1 point is malformed,
+it logs the reason once and the app behaves as if no add-on were linked. A
+malformed entry of a point that version 2 added is dropped and logged once,
+and the rest of the add-on loads; dropping an entry can only remove a
+control or a handler, never grant access.
 
-### The seven extension points
+### The extension points
 
-| Point        | Where in the app                                                                       | Without an add-on |
-| ------------ | -------------------------------------------------------------------------------------- | ----------------- |
-| Routes       | `src/app/api/x/[...path]/route.ts` serves `/api/x/<path>`                              | 404               |
-| Screens      | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members | not found         |
-| Slots        | `<ExtensionSlot id="audit-log.actions" />` inside existing screens                     | renders nothing   |
-| Server hooks | `runExtensionHook("dataRoom.created" \| "document.uploadFinished" \| "job.dead", …)`   | does nothing      |
-| Job handlers | `getExtensionJobHandler(type)`; the app's own job types come first                     | none              |
-| Emails       | `getExtensionEmail(id)`, or the host's `sendEmail`                                     | none              |
-| Viewer text  | `viewerMessages` in English, French, Spanish and German                                | empty             |
+| Point          | Where in the app                                                                                                                                                                | Without an add-on |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| Routes         | `/api/x/<path>`, and `/api/v1/<path>` (the REST API) for routes with `prefix: "v1"`                                                                                             | 404               |
+| Screens        | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members                                                                                          | not found         |
+| Slots          | `<ExtensionSlot id="…" />` for `audit-log.actions`, `settings.tabs`, `data-room.actions` and `document.actions`                                                                 | renders nothing   |
+| Server hooks   | `runExtensionHook(point, …)`: room created, upload finished, document replaced, deleted or redacted, access changed, link disabled, job dead or cancelled, subscription changed | does nothing      |
+| Job handlers   | `getExtensionJobHandler(type)`; the app's own job types come first                                                                                                              | none              |
+| Emails         | `getExtensionEmail(id)`, or the host's `sendEmail`                                                                                                                              | none              |
+| Viewer text    | `viewerMessages` in English, French, Spanish and German                                                                                                                         | empty             |
+| Billing events | `runExtensionBillingEventHandler(event)`, after the app's own webhook work                                                                                                      | none              |
 
 `src/extensions/server.ts` holds the server side and
 `src/extensions/client.tsx` the browser side. A hook that throws or takes
 longer than five seconds is logged and Core carries on; a route that throws
 answers 500; a slot or screen that fails to render is replaced by nothing or by
-an error message. Add-on routes and screens get a host object from the app
+an error message. A billing event handler that throws or takes longer than
+15 seconds makes the webhook answer 500, so the payment provider sends the
+event again. Add-on routes and screens get a host object from the app
 (signed-in user, database clients, paid-feature check, email), so an add-on
 never imports app code. The host's paid-feature check fails closed.
+
+Version 2 adds Core services to the host: data rooms, folders, documents and
+uploads, sharing links and their access lists, analytics, page text, page
+images, room inventories and redaction suggestions, plus background jobs,
+rate limits, audit rows and billing. Each service call names a caller: the
+workspace, the member whose rights apply, and the actor the audit log
+records (the member, an API key or a delegated agent). The app checks that
+member's current rights on every call, so an add-on can narrow what a member
+may do but never widen it. Services answer a result, never an exception, for
+an expected refusal. Until a service is wired to Core it answers
+`503 SERVICE_UNAVAILABLE`, feature access answers "not allowed", and the rate
+limiter refuses: everything fails closed.
 
 Workspace names that would produce the share-link prefix `x` get another
 prefix, because `/x/` belongs to add-on screens.
@@ -122,8 +141,7 @@ pnpm premium:unlink                  # delete .premium/; the app is standalone a
 Restart `pnpm dev`, or rebuild, after linking or unlinking. `premium:link`
 refuses a build made for another API version and leaves the current state
 as it was. After `premium:unlink`, `git status` is clean.
-`tests/fixtures/sample-addon/` is a public example add-on that uses all seven
-points; link it with
+`tests/fixtures/sample-addon/` is a public example add-on; link it with
 `pnpm premium:link --path tests/fixtures/sample-addon/prebuilt`.
 
 ### Pairing rule
