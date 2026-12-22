@@ -641,7 +641,10 @@ export type ExtensionLinkAccessService = {
 
 /**
  * A period of analytics, ISO timestamps (`from` inclusive, `to` exclusive).
- * Omitted ends mean the whole retained period.
+ * Omitted ends mean the whole retained period (365 days). Analytics are kept
+ * per UTC day, so a period covers whole UTC days: the day of `from` through
+ * the day of the last instant before `to`. The answer's `period` gives the
+ * days actually counted.
  */
 export type ExtensionAnalyticsPeriod = {
   from?: string | null;
@@ -686,8 +689,11 @@ export type ExtensionDocumentAnalytics = {
 };
 
 /**
- * One visitor, as the app's analytics screen shows them. `email` is set only
- * where the app shows it (consented, collected). No IP address exists.
+ * One visitor on one link, as the app's analytics screen shows them. Only
+ * visitors whose email the link collects for analytics are listed; anonymous
+ * and withheld identities never are. `viewerKey` is an opaque id, stable
+ * within the workspace. No IP address exists. Lists are ordered by
+ * `lastSeenAt` (newest first), then `viewerKey`, then `linkId`.
  */
 export type ExtensionAnalyticsVisitor = {
   viewerKey: string;
@@ -709,6 +715,11 @@ export type ExtensionDocumentAnalyticsInput = ExtensionAnalyticsPeriod & {
   documentId: string;
   /** Only this link's numbers. */
   linkId?: string | null;
+  /**
+   * `current` (the default, as the app's screen opens) counts the current
+   * file only; `all` counts every version, replaced ones included.
+   */
+  versions?: "current" | "all" | null;
 };
 
 export type ExtensionAnalyticsService = {
