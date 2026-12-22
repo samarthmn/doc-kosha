@@ -952,13 +952,23 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
       expect(file.status).toBe(200);
       const archive = await viewer.request.get(String(file.body.url));
       expect(archive.status()).toBe(200);
-      const entries = unzipSync(await archive.body());
+      const bytes = await archive.body();
+      const entries = unzipSync(bytes);
       const names = Object.keys(entries).filter((name) => !name.endsWith("/"));
       console.log(
         `[fact] hosted-tick archive: ${names.length} files; nested: ${names.filter((name) => name.includes("/")).join(", ")}`,
       );
       expect(names).toHaveLength(DIRECT_MAX_FILES + 2);
-      expect(new Set(names).size).toBe(names.length);
+      // unzipSync keys entries by name, so a repeated name would collapse.
+      // The central directory's own count must equal the distinct names.
+      const eocd = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      expect(
+        eocd,
+        "the archive has an end-of-central-directory record",
+      ).toBeGreaterThan(0);
+      expect(bytes.readUInt16LE(eocd + 10), "no repeated entry names").toBe(
+        Object.keys(entries).length,
+      );
       expect(
         names.filter((name) => name.endsWith("Alpha/Beta/deep.pdf")),
       ).toHaveLength(1);
@@ -992,12 +1002,22 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
         "watermark_failed",
       ],
     ] as const) {
-      const { room, link } = await roomLink(
-        uniqueName(`Pending ${label}`),
-        DIRECT_MAX_FILES + 2,
-      );
-      const viewer = await browser.newContext();
-      try {
+      // The owner changes the link while the archive is still pending. With
+      // the cron tick a minute boundary can fall between the request and the
+      // change, and a claim there would test nothing: the job must still be
+      // queued with no attempt after the change, or the setup starts again
+      // on a new room (at most three times).
+      let room: { id: string } | undefined;
+      let link: { id: string } | undefined;
+      let viewer: BrowserContext | undefined;
+      let jobId = "";
+      for (let setup = 1; setup <= 3 && !jobId; setup += 1) {
+        await viewer?.close();
+        ({ room, link } = await roomLink(
+          uniqueName(`Pending ${label}`),
+          DIRECT_MAX_FILES + 2,
+        ));
+        viewer = await browser.newContext();
         await enterRoom(viewer.request, link.id, room.id);
         const requested = await post(
           viewer.request,
@@ -1007,24 +1027,39 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
         expect(requested.status, JSON.stringify(requested.body)).toBeLessThan(
           300,
         );
-        const jobId = (requested.body.job as { jobId: string }).jobId;
-        // The owner changes the link while the archive is still pending.
-        expect((await hostedJob(jobId)).status).toBe("queued");
+        const candidate = (requested.body.job as { jobId: string }).jobId;
         const { error } = await db()
           .from("links")
           .update(change)
           .eq("id", link.id);
         if (error) throw new Error(error.message);
-
-        const settled = await settleOnHostedTick(viewer.request, jobId);
+        const { data: row } = await db()
+          .from("background_jobs" as never)
+          .select("status, attempts")
+          .eq("id", candidate)
+          .single();
+        const state = row as unknown as { status: string; attempts: number };
+        if (state.status === "queued" && state.attempts === 0) {
+          jobId = candidate;
+        } else {
+          console.log(
+            `[fact] ${label}: setup ${setup} was claimed before the change (${state.status}, ${state.attempts} attempts); starting again`,
+          );
+        }
+      }
+      expect(jobId, `${label}: a job still pending after the change`).not.toBe(
+        "",
+      );
+      try {
+        const settled = await settleOnHostedTick(viewer!.request, jobId);
         expect(
           [settled.job.status, settled.job.last_error_code],
           label,
         ).toEqual(["dead", code]);
         const status = await post(
-          viewer.request,
+          viewer!.request,
           "/api/public/links/room-zip/status",
-          { linkId: link.id, dataRoomId: room.id, jobId },
+          { linkId: link!.id, dataRoomId: room!.id, jobId },
         );
         console.log(
           `[fact] ${label}: status ${status.status} ${JSON.stringify(status.body)}`,
@@ -1034,11 +1069,11 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
           label,
         ).not.toBe("ready");
         const file = await post(
-          viewer.request,
+          viewer!.request,
           "/api/public/links/room-zip/file",
           {
-            linkId: link.id,
-            dataRoomId: room.id,
+            linkId: link!.id,
+            dataRoomId: room!.id,
             jobId,
           },
         );
@@ -1058,7 +1093,7 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
           `${label}: no stored archive`,
         ).toEqual(["failed", null]);
       } finally {
-        await viewer.close();
+        await viewer?.close();
       }
     }
   });

@@ -90,6 +90,12 @@ const watchViewerAssets = (page: Page): AssetAnswer[] => {
       type: response.headers()["content-type"] ?? "",
     });
   });
+  // A request that fails before any answer (aborted, refused) counts too.
+  page.on("requestfailed", (request) => {
+    const url = new URL(request.url());
+    if (!/^\/(pdfjs|wasm)\//.test(url.pathname)) return;
+    answers.push({ path: url.pathname, status: 0, type: "request failed" });
+  });
   return answers;
 };
 
@@ -101,6 +107,17 @@ const expectAssetsServed = (answers: AssetAnswer[], label: string) => {
   expect(paths, `${label} loads the PDF.js worker`).toContain(
     "/pdfjs/pdf.worker.min.mjs",
   );
+  expect(paths, `${label} loads the PDF.js viewer stylesheet`).toContain(
+    "/pdfjs/pdf_viewer.css",
+  );
+  const typeOf = (path: string) =>
+    answers.filter((answer) => answer.path === path).map((a) => a.type);
+  for (const type of typeOf("/pdfjs/pdf.worker.min.mjs")) {
+    expect(type, `${label}: the worker is JavaScript`).toMatch(/javascript/);
+  }
+  for (const type of typeOf("/pdfjs/pdf_viewer.css")) {
+    expect(type, `${label}: the stylesheet is CSS`).toMatch(/text\/css/);
+  }
   for (const answer of answers) {
     expect([200, 304], `${label}: ${answer.path}`).toContain(answer.status);
     expect(
