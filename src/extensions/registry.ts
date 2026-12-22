@@ -3,6 +3,7 @@ import "server-only";
 import * as premiumServer from "@dockosha/premium/server";
 import type {
   ExtensionRoute,
+  ExtensionRoutePrefix,
   ExtensionScreenDeclaration,
   ServerExtensionManifest,
 } from "@dockosha/extension-api";
@@ -15,12 +16,18 @@ import { readManifestExport, validateServerManifest } from "./validate";
  * add-on, `@dockosha/premium/server` is the empty stub in
  * `src/extensions/none/`; with one, it is `.premium/server.js` (see
  * next.config.ts and tsconfig.json). An invalid or incompatible manifest is
- * logged once and treated as no add-on.
+ * logged once and treated as no add-on; a dropped version-2 entry is logged
+ * once and the rest loads.
  */
 
 export type ServerExtensionRegistry = {
   manifest: ServerExtensionManifest;
-  routes: ReadonlyArray<{ route: ExtensionRoute; path: CompiledExtensionPath }>;
+  routes: ReadonlyArray<{
+    route: ExtensionRoute;
+    path: CompiledExtensionPath;
+    /** `x` for /api/x/, `v1` for /api/v1/. */
+    prefix: ExtensionRoutePrefix;
+  }>;
   screens: ReadonlyArray<{
     screen: ExtensionScreenDeclaration;
     path: CompiledExtensionPath;
@@ -37,6 +44,7 @@ const compile = (
   routes: (manifest.routes ?? []).map((route) => ({
     route,
     path: compileExtensionPath(route.path) ?? [],
+    prefix: route.prefix ?? "x",
   })),
   screens: (manifest.screens ?? []).map((screen) => ({
     screen,
@@ -61,6 +69,11 @@ const load = (): ServerExtensionRegistry | null => {
       `[extensions] ignoring the linked add-on: ${result.reason}. The app runs without it.`,
     );
     return null;
+  }
+  for (const warning of result.warnings) {
+    processLogger.warn(
+      `[extensions] dropped part of add-on ${result.manifest.id}: ${warning}`,
+    );
   }
   processLogger.info(
     `[extensions] add-on ${result.manifest.id} ${result.manifest.revision} loaded`,
