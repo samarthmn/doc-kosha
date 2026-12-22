@@ -246,17 +246,29 @@ policies: only the service role reads or writes it, through the functions in
   (`LIFECYCLE_PROCESSOR_SECRET`), next to the lifecycle email call. The route
   answers at once and works for up to 20 seconds of claims after the
   response. Every answer of the function after its secret check carries
-  `x-dockosha-jobs-tick`: the status the jobs route gave (`202` accepted,
-  `200` with the switch off), `error` when the jobs call could not reach the
-  app, or `no-app-url` when the function secret `NEXT_PUBLIC_APP_URL` is not
-  set. The lifecycle answer passes through; a lifecycle call that cannot
-  reach the app answers `502`. A deployed function without that header
-  predates the jobs tick and never calls the route. Vercel deployments do not deploy this function:
+  `x-dockosha-jobs-tick`, which names what answered the jobs call:
+  - `202`, `200` or `401`: the jobs route itself (tick accepted, switch off,
+    secret refused), recognised by its status and JSON body, with no
+    redirect on the way;
+  - `redirected-<status>`: the address redirected, and the final address
+    answered `<status>` (both calls still follow redirects);
+  - `unexpected-<status>`: an answer that is not one of the route's, such as
+    a 404 page, a proxy error or a protection wall;
+  - `error`: the call threw or its answer could not be read;
+  - `no-app-url`: the function secret `NEXT_PUBLIC_APP_URL` is not set, and
+    no call is made.
+
+  The lifecycle answer passes through, with no body for `204`, `205` and
+  `304`. A lifecycle call that cannot reach the app answers `502`, and any
+  other failure while answering gives `500` with the header. A deployed
+  function without that header predates the jobs tick and never calls the
+  route. Vercel deployments do not deploy this function:
   `supabase functions deploy lifecycle-email-worker` does. In local
   development the cron job makes no call (the local vault holds no
   `project_url` or `lifecycle_processor_secret`), and the dev server ticks
   every 10 seconds itself (not under Playwright, where tests call the route
   with `"wait": true`).
+
 - **Switch.** `BACKGROUND_JOBS=off` stops all of it: no retries are queued and
   the tick does nothing. Jobs already queued wait until it is on again.
 - **Errors.** A job row stores only a short error code. The raw error goes to
