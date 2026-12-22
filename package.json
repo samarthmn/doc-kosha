@@ -24,7 +24,7 @@
     "dev:production:turbopack": "node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs && env-cmd -f .env.production next dev --turbopack",
     "predev": "node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs",
     "prebuild": "node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs",
-    "build": "node scripts/premium.mjs prebuild && next build --webpack",
+    "build": "node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs && node scripts/premium.mjs prebuild && next build --webpack",
     "build:staging": "node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs && env-cmd -f .env.staging node scripts/premium.mjs prebuild && env-cmd -f .env.staging next build --webpack",
     "build:production": "node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs && env-cmd -f .env.production node scripts/premium.mjs prebuild && env-cmd -f .env.production next build --webpack",
     "start": "next start",

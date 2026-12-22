@@ -70,8 +70,11 @@ pnpm build && node scripts/verify-engine-build-artifact.mjs
 ```
 
 The final verification requires the document engine, fonts, and runtime files
-to be present in the server bundle. A missing DocYantra package or incomplete
-bundle must fail the build.
+to be present in the server bundle, and the PDF.js and engine browser assets
+to be present in `public/pdfjs/` and `public/wasm/`. A missing DocYantra
+package, an incomplete bundle or missing browser assets must fail the build.
+The build log then shows `[sync-pdfjs-assets] copied shared PDF.js …` and
+`Verified browser viewer assets …`.
 
 The install needs no registry token. A project set up while DocYantra came
 from GitHub Packages still has an install command that requires

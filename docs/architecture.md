@@ -145,8 +145,13 @@ functions in its own tests.
 
 ### Paired builds
 
-`pnpm build`, `pnpm build:staging` and `pnpm build:production` first run
-`node scripts/premium.mjs prebuild`, then `next build`. Without any of the
+`pnpm build`, `pnpm build:staging` and `pnpm build:production` first copy
+the browser viewer assets into `public/pdfjs/` and `public/wasm/`
+(`scripts/sync-pdfjs-assets.mjs`, `scripts/prepare-engine-assets.mjs`), then
+run `node scripts/premium.mjs prebuild`, then `next build`. Each command runs
+the copy steps itself and does not rely on the `prebuild` hook: pnpm skips a
+`pre<name>` hook when the script's own text contains `pre<name>`, and the
+add-on step's name, `prebuild`, is in that text. Without any of the
 settings below that step only prints that the build is standalone, so a
 public clone builds as before. The hosted builds use the same commands, so
 running one locally with the same settings reproduces it. If a hosting
