@@ -21,10 +21,18 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { motion } from "motion/react";
 import { layoutTween } from "@/lib/motion";
 import {
+  ExtensionSettingsTabPanel,
+  resolveExtensionSettingsTab,
+  useExtensionSettingsTabs,
+} from "@/extensions/slotHosts";
+import { useWorkspaceRole } from "@/hooks/useWorkspaceRole";
+import { useGlobalStore } from "@/providers/globalStoreProvider";
+import {
   Bell,
   Eye,
   GlobeHemisphereWest,
   Palette,
+  PuzzlePiece,
   Receipt,
   UserCircle,
 } from "@phosphor-icons/react";
@@ -107,15 +115,26 @@ const commitSettingsTabUrl = (
 const SettingsClient: React.FC = () => {
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  const urlTab = resolveSettingsTab(searchParams);
-  const [selectedTab, setSelectedTab] = useState(urlTab);
+  // Tabs an add-on adds (`settings.tabs`); none without an add-on.
+  const addonTabs = useExtensionSettingsTabs();
+  const workspaceId = useGlobalStore((store) => store.currentWorkspaceId);
+  // Read only when an add-on tab exists; it shapes the tab, never access.
+  const { role: workspaceRole, isLoading: roleLoading } = useWorkspaceRole(
+    addonTabs.length > 0 ? workspaceId : null,
+  );
+  const coreTab = resolveSettingsTab(searchParams);
+  const urlTab: string =
+    resolveExtensionSettingsTab(searchParams, addonTabs) ?? coreTab;
+  const [selectedTab, setSelectedTab] = useState<string>(urlTab);
 
   useEffect(() => {
     setSelectedTab(urlTab);
   }, [urlTab]);
 
   const handleTabChange = (next: string): void => {
-    const nextTab = coerceSettingsTab(next);
+    const nextTab = addonTabs.some((tab) => tab.value === next)
+      ? next
+      : coerceSettingsTab(next);
     const nextUrl = buildSettingsTabUrl({
       pathname,
       searchParams,
@@ -175,12 +194,40 @@ const SettingsClient: React.FC = () => {
                 </TabsTrigger>
               );
             })}
+            {addonTabs.map((tab) => (
+              <TabsTrigger
+                key={tab.value}
+                className="mt-1 h-11 flex-none rounded-none px-3 text-xs data-[state=active]:bg-primary/[0.04] data-[state=active]:after:bg-transparent sm:text-sm"
+                value={tab.value}
+              >
+                <PuzzlePiece size={16} aria-hidden="true" />
+                {tab.label}
+                {selectedTab === tab.value ? (
+                  <motion.span
+                    layoutId={TAB_UNDERLINE_LAYOUT_ID}
+                    className="absolute inset-x-2 -bottom-px h-0.5 bg-primary"
+                    transition={layoutTween}
+                    aria-hidden="true"
+                  />
+                ) : null}
+              </TabsTrigger>
+            ))}
           </TabsList>
         </div>
 
         {SETTINGS_TABS.map(({ value, Panel }) => (
           <TabsContent key={value} value={value} className="space-y-6">
             <Panel />
+          </TabsContent>
+        ))}
+        {addonTabs.map((tab) => (
+          <TabsContent key={tab.value} value={tab.value} className="space-y-6">
+            <ExtensionSettingsTabPanel
+              tab={tab}
+              workspaceId={workspaceId}
+              isOwner={workspaceRole === "owner"}
+              isLoading={roleLoading}
+            />
           </TabsContent>
         ))}
       </Tabs>

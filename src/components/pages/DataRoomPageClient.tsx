@@ -48,6 +48,7 @@ import { useDataRoomMetrics } from "@/hooks/useDataRoomMetrics";
 import { useWorkspaceRole } from "@/hooks/useWorkspaceRole";
 import { formatDuration } from "@/lib/format";
 import { RoomZipPanel } from "@/components/data-rooms/RoomZipPanel";
+import { DataRoomActionsSlot } from "@/extensions/slotHosts";
 import {
   readBackgroundZipAvailability,
   useRoomZipJob,
@@ -478,6 +479,11 @@ const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
+              <DataRoomActionsSlot
+                workspaceId={dataRoom.workspace_id}
+                dataRoomId={dataRoom.id}
+                canEdit={canEditDataRoom}
+              />
             </>
           }
         />
