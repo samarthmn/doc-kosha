@@ -48,6 +48,12 @@ to open also need `capabilities.canWeakenGates`. Every service answers
 `{ ok: true, ... }` or `{ ok: false, status, code, message }` and never
 throws for an expected refusal.
 
+Routes with `prefix: "v1"` are served under `/api/v1/` only when the add-on
+lists `rest_api` in its `features` and the app's `REST_API` switch is on;
+otherwise `/api/v1/*` answers 404. `services.redaction.submitSuggestions`
+and `billing.createOneTimeCheckout` answer `503 SERVICE_UNAVAILABLE` until
+the app wires them.
+
 ## Compatibility
 
 The app ignores an add-on whose `apiVersion` differs from
