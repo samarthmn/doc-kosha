@@ -177,3 +177,53 @@ test("a wrong secret gets 401 with no app call and no jobs header", async () => 
   assert.equal(response.headers.get("x-dockosha-jobs-tick"), null);
   assert.equal(calls.length, 0);
 });
+
+// Fix round 10: after the secret check every answer carries the header, so
+// a missing header means only an older deployed worker.
+for (const [label, jobs, expected] of [
+  ["the jobs call worked", json(202, { ok: true, accepted: true }), "202"],
+  ["the jobs call failed too", new TypeError("fetch failed"), "error"],
+] as const) {
+  test(`a lifecycle call that throws answers 502 with the jobs header (${expected}) when ${label}`, async () => {
+    setUp(jobs, new TypeError("error sending request"));
+    const response = await callWorker();
+    assert.equal(response.status, 502);
+    assert.equal(response.headers.get("content-type"), "application/json");
+    assert.deepEqual(await response.json(), {
+      error: "Could not reach the lifecycle processor",
+    });
+    assert.equal(response.headers.get("x-dockosha-jobs-tick"), expected);
+    assert.equal(
+      calls.filter((call) => call.url === JOBS_URL).length,
+      1,
+      "the jobs call is still made once",
+    );
+  });
+}
+
+test("no NEXT_PUBLIC_APP_URL secret answers 500 with no-app-url and makes no call", async () => {
+  setUp(json(202, { ok: true, accepted: true }));
+  env = { LIFECYCLE_PROCESSOR_SECRET: SECRET };
+  const response = await callWorker();
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), {
+    error: "NEXT_PUBLIC_APP_URL is not configured",
+  });
+  assert.equal(response.headers.get("x-dockosha-jobs-tick"), "no-app-url");
+  assert.equal(calls.length, 0);
+});
+
+test("a request that is not a POST gets 405 with no header and no call", async () => {
+  setUp(json(202, { ok: true, accepted: true }));
+  const response = await (
+    await loadWorker()
+  )(
+    new Request("http://edge.test/functions/v1/lifecycle-email-worker", {
+      method: "GET",
+      headers: { "x-lifecycle-processor-secret": SECRET },
+    }),
+  );
+  assert.equal(response.status, 405);
+  assert.equal(response.headers.get("x-dockosha-jobs-tick"), null);
+  assert.equal(calls.length, 0);
+});
