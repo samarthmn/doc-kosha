@@ -118,9 +118,53 @@ workspace, the member whose rights apply, and the actor the audit log
 records (the member, an API key or a delegated agent). The app checks that
 member's current rights on every call, so an add-on can narrow what a member
 may do but never widen it. Services answer a result, never an exception, for
-an expected refusal. Until a service is wired to Core it answers
-`503 SERVICE_UNAVAILABLE`, feature access answers "not allowed", and the rate
-limiter refuses: everything fails closed.
+an expected refusal.
+
+`src/extensions/hostServices.ts` lends each member straight from the Core
+module that owns it, loaded on first use, and adds no rules of its own
+beyond adapting argument shapes:
+
+| Host member                                           | Core                                                                                                           |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `features.access`                                     | `getFeatureAccess` (eligible, installed, enabled, allowed)                                                     |
+| `services.rooms`                                      | `src/modules/data-rooms/server/roomService.ts`                                                                 |
+| `services.folders`                                    | `src/modules/documents/server/organize.ts`                                                                     |
+| `services.documents`                                  | `documentService.ts`, `organize.ts`, `startUpload.ts` and `finishUpload.ts` in `src/modules/documents/server/` |
+| `services.links`, `services.linkAccess`               | `linkService.ts` and `linkAccessService.ts` in `src/modules/public-links/server/`                              |
+| `services.analytics`                                  | `analyticsReadService` in `src/modules/advanced-analytics/server/analyticsRead.ts`                             |
+| `services.text`, `services.pageImages`                | `pageText.ts` and `pageImages.ts` in `src/modules/documents/server/`                                           |
+| `services.inventory`                                  | `startRoomInventory` and `readRoomInventory` (the `room.inventory` job)                                        |
+| `jobs`                                                | `enqueueExtensionJobForCaller`, `getJobForCaller` and `cancelJobForCaller` in `src/server/jobs/access.ts`      |
+| `rateLimit.consume`                                   | `record_rate_limit_attempt`, the add-on's buckets stored as `ext:<add-on id>:<bucket>`                         |
+| `audit.record`                                        | `recordServerAuditEvent`, under the caller's actor, for the add-on's own actions                               |
+| `billing.workspaceBilling`                            | `readWorkspaceBillingStatus` in `src/modules/billing/server/workspaceBillingStatus.ts`                         |
+| `services.redaction`, `billing.createOneTimeCheckout` | not wired yet: `503 SERVICE_UNAVAILABLE`                                                                       |
+
+Where a service returns a hook event (room created, link disabled, a link's
+viewer rules changed), the host runs the hook after the answer. A document's
+rename, move or upload finish is read back through the document service, so
+the add-on gets the full document with its version reference. An upload's
+conversion runs after the answer, outside the job runner, so
+`conversionJobId` is always null. The host's own checks are few: the audit
+writer and the billing status need the caller's user to be a member of the
+workspace; an audit row may not use Core's own event or resource types (so it
+never passes for a Core action) and gets `addon: <id>` in its metadata; and
+the rate limiter validates its input. A member that throws answers
+`500 SERVER_ERROR`, feature access answers "not allowed", and the rate limiter
+refuses: everything fails closed.
+
+`/api/v1/<path>` (`src/app/api/v1/[...path]/route.ts`) is served only when the
+linked add-on lists `rest_api` among its features and `REST_API` is not `off`;
+otherwise every path and method answers 404 in the API's error shape. `OPTIONS`
+answers 204 with an `Allow` header for a path some route serves, and 404
+otherwise. Each workspace's access is the add-on's to check on every request,
+through `features.access`.
+
+The slot hosts live in `src/extensions/slotHosts.tsx`: add-on tabs on the
+settings screen (`?tab=addon-<entry id>`), controls after the app's own on a
+data room's screen and in a document's details. A control that names a paid
+feature sits behind the paid-feature gate. Without an add-on they render
+nothing and read nothing.
 
 Workspace names that would produce the share-link prefix `x` get another
 prefix, because `/x/` belongs to add-on screens.
@@ -293,6 +337,21 @@ policies: only the service role reads or writes it, through the functions in
   every 10 seconds itself (not under Playwright, where tests call the route
   with `"wait": true`).
 
+- **Cancel.** A waiting job is cancelled at once; a running one stops when
+  its current step returns, and a cancelled job saves no result (its view
+  shows no progress). The runner then claims the job once more for its
+  handler's `onCancelled` cleanup and the `job.cancelled` hook. A finished
+  job is returned unchanged.
+- **Caller access.** `getJobForCaller` and `cancelJobForCaller`
+  (`src/server/jobs/access.ts`) check, on every call, that the job belongs to
+  the caller's workspace and that the job's handler has an access rule
+  (`canAccess`) that allows the caller. A refusal looks like a missing job
+  (404). Core jobs without a rule (conversion, room ZIP) are never readable
+  this way and keep their own routes. An add-on job's rule is Core's
+  requester rule (the caller's user enqueued it and is still a member), then
+  the add-on's own `canAccess`. Add-on job types are found through the job
+  bridge, so whoever calls these first runs `installJobExtensionBridge()`;
+  the host's `jobs` member does.
 - **Switch.** `BACKGROUND_JOBS=off` stops all of it: no retries are queued and
   the tick does nothing. Jobs already queued wait until it is on again.
 - **Errors.** A job row stores only a short error code. The raw error goes to

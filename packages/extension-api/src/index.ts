@@ -307,24 +307,41 @@ export type ExtensionRoomsService = {
   >;
 };
 
+/**
+ * A folder write's answer. `changed` is false when the request asked for
+ * what was already there (the same name, the same parent): nothing was
+ * written and no audit row was added.
+ */
+export type ExtensionFolderWriteResult = {
+  folder: ExtensionFolder;
+  changed: boolean;
+};
+
 export type ExtensionFoldersService = {
-  /** Inside a room when `dataRoomId` is set, otherwise among workspace documents. */
+  /**
+   * Inside a room when `dataRoomId` is set, otherwise among workspace
+   * documents. A name already used by a sibling folder (ignoring case) is
+   * refused.
+   */
   create: ServiceOperation<
     {
       dataRoomId: string | null;
       parentFolderId: string | null;
       name: string;
     },
-    { folder: ExtensionFolder }
+    ExtensionFolderWriteResult
   >;
   rename: ServiceOperation<
     { folderId: string; name: string },
-    { folder: ExtensionFolder }
+    ExtensionFolderWriteResult
   >;
-  /** Within the same room, or within workspace documents. Never into itself. */
+  /**
+   * Within the same room, or within workspace documents. Never into itself
+   * or one of its own folders.
+   */
   move: ServiceOperation<
     { folderId: string; parentFolderId: string | null },
-    { folder: ExtensionFolder }
+    ExtensionFolderWriteResult
   >;
 };
 
@@ -437,14 +454,22 @@ export type ExtensionDocumentsService = {
     { documentId: string },
     { document: ExtensionDocument }
   >;
+  /**
+   * The file type's extension is kept. A title already used in the same
+   * folder (ignoring case) is refused. `changed` is false when the title was
+   * already this one.
+   */
   rename: ServiceOperation<
     { documentId: string; title: string },
-    { document: ExtensionDocument }
+    { document: ExtensionDocument; changed: boolean }
   >;
-  /** Within the same room, or within workspace documents. */
+  /**
+   * Within the same room, or within workspace documents. `changed` is false
+   * when the document was already in that folder.
+   */
   move: ServiceOperation<
     { documentId: string; folderId: string | null },
-    { document: ExtensionDocument }
+    { document: ExtensionDocument; changed: boolean }
   >;
   /**
    * The current version first, then previous versions newest first (by
@@ -454,7 +479,10 @@ export type ExtensionDocumentsService = {
     { documentId: string } & ServicePageRequest,
     { page: ServicePage<ExtensionDocumentVersion> }
   >;
-  /** The current version only; counted in the workspace's bandwidth. */
+  /**
+   * The current version only; counted in the workspace's bandwidth. An
+   * Office file gives its converted PDF, and 409 until it is converted.
+   */
   content: ServiceOperation<
     { documentId: string },
     { content: ExtensionDocumentContent }
@@ -464,13 +492,23 @@ export type ExtensionDocumentsService = {
     ExtensionUploadStartInput,
     { upload: ExtensionUploadTicket }
   >;
-  /** Safe to repeat: the same upload finishes into one document. */
+  /**
+   * Safe to repeat: the same upload finishes into one document. Runs the
+   * `document.uploadFinished` hook after a first finish.
+   */
   finishUpload: ServiceOperation<
     ExtensionUploadFinishInput,
     {
       document: ExtensionDocument;
-      /** The conversion job, when the file needs one. */
+      /**
+       * The conversion job, when the file needs one. Always null for now:
+       * an Office file's conversion starts after the answer, outside the
+       * job runner, and has no job id. Watch `conversionStatus` instead.
+       */
       conversionJobId: string | null;
+      /** True when this finish started the document's conversion. */
+      conversionStarted: boolean;
+      /** True when an earlier finish of the same upload made the document. */
       replayed: boolean;
     }
   >;
@@ -478,6 +516,10 @@ export type ExtensionDocumentsService = {
 
 // --- Sharing links ---------------------------------------------------------
 
+/**
+ * What a link opens. Links to one folder of a room are not offered: create
+ * refuses a `folderId`, and links read back with it null.
+ */
 export type ExtensionLinkTarget =
   | { kind: "document"; documentId: string }
   | { kind: "data_room"; dataRoomId: string; folderId?: string | null };
@@ -517,9 +559,20 @@ export type ExtensionLink = {
   /** True once the link is disabled; a disabled link never opens again. */
   disabled: boolean;
   disabledAt: string | null;
+  /** When an open-once link was opened; it then serves only that browser. */
+  openOnceUsedAt: string | null;
+  /** Questions and answers shown to viewers. */
+  showQas: boolean;
+  curatedQas: ReadonlyArray<{ question: string; answer: string }>;
+  showFeedback: boolean;
+  commentsEnabled: boolean;
+  commentsVisibility: ExtensionLinkCommentsVisibility;
   createdBy: string;
   createdAt: string;
 };
+
+/** `shared`: viewers see each other's comments; `private`: only their own. */
+export type ExtensionLinkCommentsVisibility = "shared" | "private";
 
 /** Settings a link may be created or updated with. */
 export type ExtensionLinkSettingsInput = {
@@ -540,7 +593,27 @@ export type ExtensionLinkSettingsInput = {
   emailNotify?: boolean;
   customSlug?: string | null;
   language?: ExtensionViewerLanguageOverride;
+  showQas?: boolean;
+  curatedQas?: ReadonlyArray<{ question: string; answer: string }>;
+  showFeedback?: boolean;
+  commentsEnabled?: boolean;
+  commentsVisibility?: ExtensionLinkCommentsVisibility;
 };
+
+/** What made an allowed link update easier to open. */
+export type ExtensionLinkWeakeningReason =
+  | "password_removed"
+  | "email_verification_removed"
+  | "verified_email_no_longer_required"
+  | "nda_removed"
+  | "expiry_removed"
+  | "expiry_extended"
+  | "open_once_removed"
+  | "download_allowed"
+  | "watermark_removed"
+  | "dynamic_watermark_removed"
+  | "screenshot_protection_removed"
+  | (string & {});
 
 export type ExtensionLinkCreateInput = ExtensionLinkSettingsInput & {
   target: ExtensionLinkTarget;
@@ -561,15 +634,27 @@ export type ExtensionLinksService = {
   create: ServiceOperation<ExtensionLinkCreateInput, { link: ExtensionLink }>;
   /**
    * Changes only the fields given. A change that makes the link easier to
-   * open needs `caller.capabilities.canWeakenGates`. A disabled link stays
-   * disabled.
+   * open needs `caller.capabilities.canWeakenGates` (else 403
+   * `WEAKENING_NOT_ALLOWED`, nothing written). A disabled link cannot be
+   * changed (409 `LINK_DISABLED`). `weakening` lists how an allowed change
+   * made the link easier to open; `changed` is false when nothing changed.
    */
   update: ServiceOperation<
     { linkId: string } & ExtensionLinkSettingsInput,
-    { link: ExtensionLink }
+    {
+      link: ExtensionLink;
+      changed: boolean;
+      weakening: readonly ExtensionLinkWeakeningReason[];
+    }
   >;
-  /** Closes the link for good. Repeating it changes nothing. */
-  disable: ServiceOperation<{ linkId: string }, { link: ExtensionLink }>;
+  /**
+   * Closes the link for good. Repeating it changes nothing (`changed:
+   * false`). The first disable runs the `link.disabled` hook.
+   */
+  disable: ServiceOperation<
+    { linkId: string },
+    { link: ExtensionLink; changed: boolean }
+  >;
 };
 
 // --- Link access lists -----------------------------------------------------
@@ -584,9 +669,9 @@ export type ExtensionLinkAccessSubjects = {
 };
 
 /**
- * The viewer rules on a link. A document link has allow and block lists. A
- * room link has rules for the whole room, for folders and for documents.
- * Group members are never listed.
+ * The viewer rules on a link. Every link has link-wide allow and block lists
+ * (emails and groups). A room link also has allow rules for the whole room,
+ * for folders and for documents. Group members are never listed.
  */
 export type ExtensionLinkAccessRules =
   | {
@@ -598,6 +683,9 @@ export type ExtensionLinkAccessRules =
   | {
       kind: "data_room";
       linkId: string;
+      /** The link-wide lists; the viewer applies them to room links too. */
+      allowed: ExtensionLinkAccessSubjects;
+      blocked: ExtensionLinkAccessSubjects;
       room: ExtensionLinkAccessSubjects;
       folders: ReadonlyArray<
         { folderId: string } & ExtensionLinkAccessSubjects
@@ -608,17 +696,41 @@ export type ExtensionLinkAccessRules =
     };
 
 /**
- * One rule to grant or revoke. `list: "block"` and `scope: "link"` are for
- * document links; folder and document scopes are for room links. Every
- * folder, document and group must belong to the link's workspace and room.
+ * One rule to grant or revoke.
+ * - `scope: link`: the link-wide allow or block list, on any link.
+ * - `scope: room | folder | document`: a room link's allow rules.
+ * - `list: "block"` exists for the link scope only.
+ *
+ * Every folder, document and group must belong to the link's workspace and
+ * room; a group from anywhere else answers like one that does not exist.
+ * At most 100 entries per call.
  */
 export type ExtensionLinkAccessEntry = {
   list: "allow" | "block";
   scope:
     | { kind: "link" }
+    | { kind: "room" }
     | { kind: "folder"; folderId: string }
     | { kind: "document"; documentId: string };
   subject: ExtensionLinkAccessSubject;
+};
+
+/** What made an allowed revoke easier to open. */
+export type ExtensionLinkAccessWeakeningReason =
+  | "block_entry_removed"
+  | "allow_list_removed"
+  | "room_rules_removed"
+  | (string & {});
+
+/**
+ * A grant's or revoke's answer. `changed` is false when every entry was
+ * already in (or already out of) its list; a change runs the
+ * `access.changed` hook. `weakened` is empty for grants.
+ */
+export type ExtensionLinkAccessChange = {
+  rules: ExtensionLinkAccessRules;
+  changed: boolean;
+  weakened: readonly ExtensionLinkAccessWeakeningReason[];
 };
 
 export type ExtensionLinkAccessService = {
@@ -626,14 +738,22 @@ export type ExtensionLinkAccessService = {
     { linkId: string },
     { rules: ExtensionLinkAccessRules }
   >;
-  /** Adding to a block list is never weakening; the other changes may be. */
+  /**
+   * Adds entries, all or none. Granting never weakens a gate. An email may
+   * not end up both allowed and blocked.
+   */
   grant: ServiceOperation<
     { linkId: string; entries: readonly ExtensionLinkAccessEntry[] },
-    { rules: ExtensionLinkAccessRules }
+    ExtensionLinkAccessChange
   >;
+  /**
+   * Removes entries, all or none. Removing a block entry, the last
+   * allow-list entry or the last room, folder or document rule needs
+   * `caller.capabilities.canWeakenGates` (else 403 `WEAKENING_NOT_ALLOWED`).
+   */
   revoke: ServiceOperation<
     { linkId: string; entries: readonly ExtensionLinkAccessEntry[] },
-    { rules: ExtensionLinkAccessRules }
+    ExtensionLinkAccessChange
   >;
 };
 
@@ -794,13 +914,21 @@ export type ExtensionPageText = {
    * outlines) or could not be read. Never true for a blank page.
    */
   needsRecognition: boolean;
-  /** Page size in PDF points, before rotation. */
+  /** Draws nothing visible. */
+  empty: boolean;
+  /** Page size in PDF points, before rotation; 0 when it could not be read. */
   width: number;
   height: number;
   rotation: ExtensionPageRotation;
   /** Characters left out because they were invisible or outside the page. */
   omittedCharacters: number;
+  /** Why the page could not be read; null when it was read. */
+  failure: ExtensionPageReadFailure | null;
 };
+
+/** Why one page could not be read. */
+export type ExtensionPageReadFailure =
+  "unsupported" | "too_large" | "unreadable";
 
 export type ExtensionPageTextAnswer =
   | {
@@ -833,13 +961,17 @@ export type ExtensionPageImageInfo = {
   /** Zero-based within the page. */
   imageIndex: number;
   status: ExtensionPageImageStatus;
+  /** Machine reason for `too_large` or `unreadable` (`jbig2`, `pixel_limit`). */
+  reason: string | null;
   /** Null when the image could not be read. */
   pixelWidth: number | null;
   pixelHeight: number | null;
-  /** Where the image sits on the page. */
+  /** Where the image sits on the page (may reach outside 0 to 100). */
   placement: ExtensionPageRegion;
   /** JPEG is passed through; other formats are served as PNG. */
   format: "jpeg" | "png" | null;
+  /** The image has a mask or soft mask, which is not applied to its bytes. */
+  hasMask: boolean;
 };
 
 export type ExtensionPageImagesPage = {
@@ -852,7 +984,13 @@ export type ExtensionPageImagesPage = {
   needsRecognition: boolean;
   /** False when no usable image exists, for example text drawn as outlines. */
   imageAvailable: boolean;
+  /** Draws nothing visible. */
+  empty: boolean;
+  /** Why the page could not be read; null when it was read. */
+  failure: ExtensionPageReadFailure | null;
   images: readonly ExtensionPageImageInfo[];
+  /** Images drawn hidden, transparent, clipped away or off the page. */
+  leftOutImages: number;
 };
 
 export type ExtensionPageImagesManifest =
@@ -860,6 +998,9 @@ export type ExtensionPageImagesManifest =
       status: "ok";
       versionRef: ExtensionVersionRef;
       rendition: ExtensionRendition;
+      pageCount: number;
+      /** Zero-based pages that need recognition, in order. */
+      recognitionPages: readonly number[];
       pages: readonly ExtensionPageImagesPage[];
     }
   | { status: Exclude<ExtensionDocumentReadStatus, "ok" | "image_only_pages"> };
@@ -871,6 +1012,10 @@ export type ExtensionPageImageAnswer =
       bytes: Uint8Array;
       pixelWidth: number;
       pixelHeight: number;
+      versionRef: ExtensionVersionRef;
+      pageIndex: number;
+      imageIndex: number;
+      placement: ExtensionPageRegion;
     }
   | {
       status:
@@ -1040,17 +1185,28 @@ export type ExtensionJobsHost = {
 // --- Rate limits -----------------------------------------------------------
 
 export type ExtensionRateLimitInput = {
-  /** The add-on's bucket name; Core keeps it apart from Core's own buckets. */
+  /**
+   * The add-on's bucket name: lower-case letters, digits, ".", "_" and "-",
+   * at most 64 characters. Core keeps it apart from Core's own buckets.
+   */
   bucket: string;
-  /** A workspace, key or other id. Never an IP address or an email. */
+  /**
+   * A workspace, key or other id, at most 200 characters, without spaces or
+   * "@". Never an IP address or an email.
+   */
   identifier: string;
+  /** Whole number, 1 to 1,000,000. */
   limit: number;
+  /** Whole seconds, 1 to 86,400. Windows are fixed, aligned to the epoch. */
   windowSeconds: number;
-  /** Defaults to 1. */
+  /** Whole number, 0 to 1,000. Defaults to 1; 0 only reads the count. */
   increment?: number;
 };
 
-/** Fails closed: any error answers `allowed: false` with a null count. */
+/**
+ * Fails closed: an invalid input or any error answers `allowed: false` with
+ * a null count.
+ */
 export type ExtensionRateLimitDecision = {
   allowed: boolean;
   count: number | null;
@@ -1070,6 +1226,15 @@ export type ExtensionRateLimitHost = {
 
 // --- Audit -----------------------------------------------------------------
 
+/**
+ * One add-on audit row. The add-on names its own actions: Core refuses event
+ * and resource types that are Core's (`insert`, `update`, `delete`,
+ * `comment_*`, `link_access_*`, the viewer events; the resources
+ * `documents`, `data_rooms`, `folders`, `links`, `link_*`, comments, room
+ * members, user groups, workspaces). The audit screen lists only Core's own
+ * actions, so an add-on row never shows there as a Core action. Core adds
+ * `addon: <add-on id>` to the metadata.
+ */
 export type ExtensionAuditRecordInput = {
   /** Lowercase snake_case, for example `api_key_created`. */
   eventType: string;
@@ -1078,12 +1243,16 @@ export type ExtensionAuditRecordInput = {
   resourceId?: string | null;
   documentId?: string | null;
   dataRoomId?: string | null;
-  /** Never secrets, passwords or document content. */
+  /** Never secrets, passwords or document content. At most 16 KiB of JSON. */
   metadata?: ExtensionJsonObject;
 };
 
 export type ExtensionAuditHost = {
-  /** Records one audit row in `caller.workspaceId`, under `caller.actor`. */
+  /**
+   * Records one audit row in `caller.workspaceId`, under `caller.actor`.
+   * The caller's user must be a member of the workspace; a `dataRoomId` or
+   * `documentId` must be one the user may read.
+   */
   record: ServiceOperation<ExtensionAuditRecordInput, object>;
 };
 
@@ -1100,6 +1269,11 @@ export type ExtensionSubscriptionStatus =
   | "expired"
   | "incomplete";
 
+/**
+ * A workspace's subscription, read-only. `planId` is the subscription's plan
+ * even when the subscription no longer gives access to it (`free` without a
+ * subscription); decide with `paidActive` or `trialActive`.
+ */
 export type ExtensionWorkspaceBilling = {
   workspaceId: string;
   planId: ExtensionPlanId;
@@ -1107,6 +1281,8 @@ export type ExtensionWorkspaceBilling = {
   status: ExtensionSubscriptionStatus;
   /** Active, paid and inside its period. A trial is never paid. */
   paidActive: boolean;
+  /** A trial that has not ended yet. */
+  trialActive: boolean;
   trialEndsAt: string | null;
   currentPeriodEndsAt: string | null;
   cancelAtPeriodEnd: boolean;
@@ -1130,7 +1306,10 @@ export type ExtensionOneTimeCheckoutInput = {
 };
 
 export type ExtensionBillingHost = {
-  /** The plan and subscription of `caller.workspaceId`. */
+  /**
+   * The plan and subscription of `caller.workspaceId`. The caller's user
+   * must be a member of the workspace.
+   */
   workspaceBilling: (
     caller: ServiceCaller,
   ) => Promise<ServiceResult<{ billing: ExtensionWorkspaceBilling }>>;
@@ -1415,8 +1594,17 @@ export type ExtensionHookPayloads = {
     actor: ExtensionActor;
   };
   /**
-   * Version 2. Members' access changed. `userId` is the member whose access
-   * changed, or null when it may be several (for example a role change).
+   * Version 2. Who may see something changed: members' access, or a link's
+   * viewer rules (its access lists).
+   *
+   * - Members' access: `userId` is the member whose access changed, or null
+   *   when it may be several (for example a role change); `linkId` is null
+   *   or absent.
+   * - Viewer rules: `linkId` names the link, `scope` is the link's room or
+   *   document, and `userId` is null (viewers are not members).
+   *
+   * Derived data (text, page images, findings) that depends on who may see
+   * the scope should be checked again.
    */
   "access.changed": {
     workspaceId: string;
@@ -1425,6 +1613,8 @@ export type ExtensionHookPayloads = {
       | { kind: "data_room"; dataRoomId: string }
       | { kind: "document"; documentId: string };
     userId: string | null;
+    /** Set when a link's viewer rules changed. */
+    linkId?: string | null;
     actor: ExtensionActor;
   };
   /** Version 2. A sharing link was disabled. */
