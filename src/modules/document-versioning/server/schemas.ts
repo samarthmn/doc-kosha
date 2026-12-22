@@ -66,6 +66,12 @@ export const versioningReplaceSchema = z.object({
     dataRoomId: z.string().uuid().nullable().optional(),
   }),
   idempotencyKey: z.string().trim().min(8).max(255),
+  /**
+   * `redaction` when the redaction studio saves a redacted copy over the
+   * document. Only names the add-on hook fired (`document.redacted` instead
+   * of `document.replaced`); it grants nothing.
+   */
+  reason: z.enum(["replace", "redaction"]).optional(),
 });
 
 export const versioningRestoreSchema = z.object({
