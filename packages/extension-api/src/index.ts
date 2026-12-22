@@ -1662,6 +1662,12 @@ export type ExtensionServerHooks = {
 // ---------------------------------------------------------------------------
 // 5. Job handlers, looked up by job type. The app's own types win.
 
+/**
+ * A step's result. A `retry` or `fail` code is stored on the job and shown
+ * as its last error: lowercase letters, digits, `_` and `.`, starting with
+ * a letter or digit, at most 64 characters (for example `service_unavailable`).
+ * The runner stores any other code as `handler_crashed`.
+ */
 export type ExtensionJobStepResult =
   | { kind: "continue"; progress: unknown }
   | { kind: "done"; progress?: unknown }
