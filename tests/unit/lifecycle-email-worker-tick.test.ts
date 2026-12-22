@@ -17,8 +17,8 @@ const JOBS_URL = `${APP_URL}/api/internal/jobs/process`;
 
 type Handler = (req: Request) => Promise<Response>;
 type Call = { url: string; method: string; headers: Headers; body: string };
-// A fresh Response per call: a cloned body cannot be cancelled on its own
-// (a tee branch waits for the other), and the worker cancels the jobs body.
+// A fresh Response per call: a cloned body cannot be read or cancelled on
+// its own (a tee branch waits for the other).
 type Reply = Error | (() => Response | Promise<Response>);
 
 let handler: Handler | null = null;
@@ -108,10 +108,11 @@ for (const [label, jobs, expected] of [
   ],
   ["BACKGROUND_JOBS is off", json(200, { ok: true, disabled: true }), "200"],
   ["the app refused the secret", json(401, { error: "Unauthorized" }), "401"],
+  // Fix round 11: only the jobs route's own answer gives a bare status.
   [
     "no jobs route at that address",
     () => new Response("<html>not found</html>", { status: 404 }),
-    "404",
+    "unexpected-404",
   ],
   ["the app could not be reached", new TypeError("fetch failed"), "error"],
 ] as const) {
@@ -226,4 +227,176 @@ test("a request that is not a POST gets 405 with no header and no call", async (
   assert.equal(response.status, 405);
   assert.equal(response.headers.get("x-dockosha-jobs-tick"), null);
   assert.equal(calls.length, 0);
+});
+
+// Fix round 11: the header names what answered the jobs call. "202", "200"
+// and "401" only for the jobs route's own answer (its status and its JSON,
+// no redirect); a redirect gives redirected-<status>, any other answer
+// unexpected-<status>, an answer that cannot be read "error".
+
+const html =
+  (status: number, text = "<html>Sign in</html>") =>
+  () =>
+    new Response(text, { status, headers: { "content-type": "text/html" } });
+
+/** A Response built by hand has redirected false; fetch sets it after a followed redirect. */
+const redirected = (reply: () => Response) => () => {
+  const response = reply();
+  Object.defineProperty(response, "redirected", { value: true });
+  return response;
+};
+
+for (const [label, jobs, expected] of [
+  [
+    "a redirect ends at a sign-in page that answers 200",
+    redirected(html(200)),
+    "redirected-200",
+  ],
+  [
+    "a redirect ends at the jobs route, which accepted the tick",
+    redirected(json(202, { ok: true, accepted: true })),
+    "redirected-202",
+  ],
+  [
+    "a redirect ends at the jobs route with the switch off",
+    redirected(json(200, { ok: true, disabled: true })),
+    "redirected-200",
+  ],
+  [
+    "a cross-origin redirect dropped the secret and the route refused",
+    redirected(json(401, { error: "Unauthorized" })),
+    "redirected-401",
+  ],
+  ["an HTML page answers 200 with no redirect", html(200), "unexpected-200"],
+  [
+    "an HTML protection wall answers 401 with no redirect",
+    html(401),
+    "unexpected-401",
+  ],
+  ["a protection wall answers 403", html(403), "unexpected-403"],
+  ["a proxy answers 502", html(502, "Bad gateway"), "unexpected-502"],
+  [
+    "the app crashes with the route's error shape",
+    json(500, { error: "Server error" }),
+    "unexpected-500",
+  ],
+  [
+    "the route refuses the body (400, not possible with {})",
+    json(400, { error: "Invalid input" }),
+    "unexpected-400",
+  ],
+  [
+    "a 200 JSON answer that is not the switch-off answer",
+    json(200, { ok: true }),
+    "unexpected-200",
+  ],
+  [
+    "a 202 JSON answer that is not the accepted answer",
+    json(202, { ok: true, disabled: true }),
+    "unexpected-202",
+  ],
+  [
+    "a 401 JSON answer that is not the route's",
+    json(401, { error: "Authentication required" }),
+    "unexpected-401",
+  ],
+  [
+    "a 200 answer whose JSON is not an object",
+    () => new Response("true", { status: 200 }),
+    "unexpected-200",
+  ],
+  [
+    "an answer with no body (204)",
+    () => new Response(null, { status: 204 }),
+    "unexpected-204",
+  ],
+  [
+    "the answer's body cannot be read",
+    () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new Error("connection reset"));
+          },
+        }),
+        { status: 202, headers: { "content-type": "application/json" } },
+      ),
+    "error",
+  ],
+] as const) {
+  test(`round 11: x-dockosha-jobs-tick is ${expected} when ${label}, and the lifecycle answer is unchanged`, async () => {
+    setUp(jobs);
+    const response = await callWorker();
+    assert.equal(response.headers.get("x-dockosha-jobs-tick"), expected);
+    assert.equal(response.status, 200);
+    assert.equal(
+      response.headers.get("content-type"),
+      "application/json; charset=utf-8",
+    );
+    assert.deepEqual(await response.json(), { ok: true, sent: 3 });
+  });
+}
+
+test("round 11: the header waits for a jobs body that arrives late", async () => {
+  setUp(
+    () =>
+      new Response(
+        new ReadableStream({
+          async start(controller) {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            controller.enqueue(
+              new TextEncoder().encode('{"ok":true,"accepted":true}'),
+            );
+            controller.close();
+          },
+        }),
+        { status: 202, headers: { "content-type": "application/json" } },
+      ),
+  );
+  const response = await callWorker();
+  assert.equal(response.headers.get("x-dockosha-jobs-tick"), "202");
+});
+
+for (const status of [204, 205, 304]) {
+  test(`round 11: a lifecycle ${status} passes through with no body and the jobs header`, async () => {
+    setUp(
+      json(202, { ok: true, accepted: true }),
+      () => new Response(null, { status }),
+    );
+    const response = await callWorker();
+    assert.equal(response.status, status);
+    assert.equal(response.body, null);
+    assert.equal(await response.text(), "");
+    assert.equal(response.headers.get("x-dockosha-jobs-tick"), "202");
+  });
+}
+
+test("round 11: a failure while building the answer gives 500 Worker failed with the jobs header", async () => {
+  // A status the Response constructor refuses (outside 200-599).
+  setUp(
+    json(202, { ok: true, accepted: true }),
+    () =>
+      ({
+        status: 600,
+        redirected: false,
+        headers: new Headers({ "content-type": "application/json" }),
+        text: async () => "{}",
+      }) as unknown as Response,
+  );
+  const response = await callWorker();
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: "Worker failed" });
+  assert.equal(response.headers.get("x-dockosha-jobs-tick"), "202");
+});
+
+test("round 11: a redirected lifecycle answer passes through unchanged", async () => {
+  setUp(
+    redirected(html(200)),
+    redirected(html(200, "<html>Sign in to continue</html>")),
+  );
+  const response = await callWorker();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "text/html");
+  assert.equal(await response.text(), "<html>Sign in to continue</html>");
+  assert.equal(response.headers.get("x-dockosha-jobs-tick"), "redirected-200");
 });
