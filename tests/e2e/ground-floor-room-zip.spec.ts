@@ -767,6 +767,337 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
     }
   });
 
+  // Fix round 9, finding 2: on staging a room ZIP stayed at 0 of 102 until
+  // an operator ran the jobs by hand. The hosted chain is the minute cron
+  // job, then the `lifecycle-email-worker` function, then a POST to the jobs
+  // route WITHOUT `wait`, which answers 202 and works after the response.
+  // Every other test here ticks with `wait: true`. These ones use only the
+  // hosted tick: by default the test sends that same POST (the function's
+  // body is `{}`); with DOCKOSHA_E2E_JOBS_TICK=cron it sends nothing and waits
+  // for the cron job, the locally served function and the route to do it.
+  const CRON_TICK = process.env.DOCKOSHA_E2E_JOBS_TICK === "cron";
+  const hostedTicker = async (request: APIRequestContext) => {
+    let authorization = "";
+    let posts = 0;
+    const tick = async () => {
+      if (CRON_TICK) return;
+      if (!authorization) {
+        for (const secret of processorSecrets()) {
+          const res = await request.post("/api/internal/jobs/process", {
+            headers: { authorization: `Bearer ${secret}` },
+            data: {},
+          });
+          posts += 1;
+          if (res.status() === 202) {
+            expect(await res.json()).toEqual({ ok: true, accepted: true });
+            authorization = `Bearer ${secret}`;
+            return;
+          }
+        }
+        expect(authorization, "a processor secret the server accepts").not.toBe(
+          "",
+        );
+      }
+      const res = await request.post("/api/internal/jobs/process", {
+        headers: { authorization },
+        data: {},
+      });
+      posts += 1;
+      expect(res.status(), "the hosted tick answers 202 at once").toBe(202);
+    };
+    return { tick, posts: () => posts };
+  };
+  type HostedJob = { status: string; last_error_code: string | null };
+  const hostedJob = async (jobId: string): Promise<HostedJob> =>
+    (
+      await db()
+        .from("background_jobs" as never)
+        .select("status, last_error_code")
+        .eq("id", jobId)
+        .single()
+    ).data as unknown as HostedJob;
+  /** Drives the hosted tick until the job leaves queued and running. */
+  const settleOnHostedTick = async (
+    request: APIRequestContext,
+    jobId: string,
+  ): Promise<{ job: HostedJob; posts: number; seconds: number }> => {
+    const ticker = await hostedTicker(request);
+    const started = Date.now();
+    let job: HostedJob = { status: "", last_error_code: null };
+    await expect
+      .poll(
+        async () => {
+          await ticker.tick();
+          job = await hostedJob(jobId);
+          return job.status;
+        },
+        {
+          timeout: CRON_TICK ? 300_000 : 180_000,
+          intervals: CRON_TICK ? [5_000] : [2_000],
+        },
+      )
+      .not.toMatch(/^(queued|running)$/);
+    const seconds = Math.round((Date.now() - started) / 1000);
+    console.log(
+      `[fact] job ${jobId}: ${job.status} (${job.last_error_code ?? "no error"}) after ${seconds} s, ${CRON_TICK ? "cron chain only, no POST from the test" : `${ticker.posts()} POSTs without wait`}`,
+    );
+    return { job, posts: ticker.posts(), seconds };
+  };
+
+  test("round 9: a 102-file room ZIP with nested folders reaches Ready on the hosted tick alone (no wait, no run now)", async ({
+    browser,
+  }) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    test.setTimeout(420_000);
+    const room = await insertDataRoom({
+      workspaceId,
+      userId: ownerId,
+      name: uniqueName("Hosted tick"),
+    });
+    const folderA = await insertFolder({
+      workspaceId,
+      userId: ownerId,
+      name: "Alpha",
+      dataRoomId: room.id,
+    });
+    const folderB = await insertFolder({
+      workspaceId,
+      userId: ownerId,
+      name: "Beta",
+      dataRoomId: room.id,
+      parentFolderId: folderA.id,
+    });
+    const folderC = await insertFolder({
+      workspaceId,
+      userId: ownerId,
+      name: "Gamma",
+      dataRoomId: room.id,
+    });
+    await insertDocumentRows({
+      workspaceId,
+      ownerId,
+      dataRoomId: room.id,
+      storagePath: pdfPath,
+      count: DIRECT_MAX_FILES,
+      sizeBytes: () => pdfBytes.byteLength,
+    });
+    for (const [folderId, title] of [
+      [folderB.id, "deep.pdf"],
+      [folderC.id, "side.pdf"],
+    ] as const) {
+      const { error } = await db().from("documents").insert({
+        workspace_id: workspaceId,
+        created_by: ownerId,
+        data_room_id: room.id,
+        folder_id: folderId,
+        title,
+        file_type: "pdf",
+        size_bytes: pdfBytes.byteLength,
+        storage_path: pdfPath,
+        conversion_status: "completed",
+      });
+      if (error) throw new Error(error.message);
+    }
+    const link = await insertLink({
+      workspace_id: workspaceId,
+      data_room_id: room.id,
+      created_by: ownerId,
+      name: uniqueName("Hosted tick link"),
+      apply_watermark: false,
+      can_download: true,
+    });
+    const viewer = await browser.newContext();
+    try {
+      await enterRoom(viewer.request, link.id, room.id);
+      const requested = await post(
+        viewer.request,
+        "/api/public/links/room-zip/request",
+        { linkId: link.id, dataRoomId: room.id, scope: "room" },
+      );
+      expect(requested.status, JSON.stringify(requested.body)).toBeLessThan(
+        300,
+      );
+      const job = requested.body.job as { jobId: string; total: number };
+      expect(job.total).toBe(DIRECT_MAX_FILES + 2);
+
+      const settled = await settleOnHostedTick(viewer.request, job.jobId);
+      expect(settled.job.status).toBe("succeeded");
+      const status = await post(
+        viewer.request,
+        "/api/public/links/room-zip/status",
+        { linkId: link.id, dataRoomId: room.id, jobId: job.jobId },
+      );
+      const view = status.body.job as {
+        state: string;
+        done: number;
+        total: number;
+      };
+      expect([view.state, view.done, view.total]).toEqual([
+        "ready",
+        DIRECT_MAX_FILES + 2,
+        DIRECT_MAX_FILES + 2,
+      ]);
+      const file = await post(
+        viewer.request,
+        "/api/public/links/room-zip/file",
+        {
+          linkId: link.id,
+          dataRoomId: room.id,
+          jobId: job.jobId,
+        },
+      );
+      expect(file.status).toBe(200);
+      const archive = await viewer.request.get(String(file.body.url));
+      expect(archive.status()).toBe(200);
+      const bytes = await archive.body();
+      const entries = unzipSync(bytes);
+      const names = Object.keys(entries).filter((name) => !name.endsWith("/"));
+      console.log(
+        `[fact] hosted-tick archive: ${names.length} files; nested: ${names.filter((name) => name.includes("/")).join(", ")}`,
+      );
+      expect(names).toHaveLength(DIRECT_MAX_FILES + 2);
+      // unzipSync keys entries by name, so a repeated name would collapse.
+      // The central directory's own count must equal the distinct names.
+      const eocd = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      expect(
+        eocd,
+        "the archive has an end-of-central-directory record",
+      ).toBeGreaterThan(0);
+      expect(bytes.readUInt16LE(eocd + 10), "no repeated entry names").toBe(
+        Object.keys(entries).length,
+      );
+      expect(
+        names.filter((name) => name.endsWith("Alpha/Beta/deep.pdf")),
+      ).toHaveLength(1);
+      expect(
+        names.filter((name) => name.endsWith("Gamma/side.pdf")),
+      ).toHaveLength(1);
+      for (const name of names) {
+        expect(
+          Buffer.from(entries[name]).equals(Buffer.from(pdfBytes)),
+          name,
+        ).toBe(true);
+      }
+    } finally {
+      await viewer.close();
+    }
+  });
+
+  test("round 9: on the hosted tick, a pending ZIP gives no archive once downloads stop or an IP watermark is required", async ({
+    browser,
+  }) => {
+    test.skip(
+      BACKGROUND_JOBS_OFF,
+      "BACKGROUND_JOBS=off makes no background ZIP",
+    );
+    test.setTimeout(420_000);
+    for (const [label, change, code] of [
+      ["downloads turned off", { can_download: false }, "access_revoked"],
+      [
+        "an IP watermark turned on",
+        { apply_watermark: true, dynamic_watermark_ip: true },
+        "watermark_failed",
+      ],
+    ] as const) {
+      // The owner changes the link while the archive is still pending. With
+      // the cron tick a minute boundary can fall between the request and the
+      // change, and a claim there would test nothing: the job must still be
+      // queued with no attempt after the change, or the setup starts again
+      // on a new room (at most three times).
+      let room: { id: string } | undefined;
+      let link: { id: string } | undefined;
+      let viewer: BrowserContext | undefined;
+      let jobId = "";
+      for (let setup = 1; setup <= 3 && !jobId; setup += 1) {
+        await viewer?.close();
+        ({ room, link } = await roomLink(
+          uniqueName(`Pending ${label}`),
+          DIRECT_MAX_FILES + 2,
+        ));
+        viewer = await browser.newContext();
+        await enterRoom(viewer.request, link.id, room.id);
+        const requested = await post(
+          viewer.request,
+          "/api/public/links/room-zip/request",
+          { linkId: link.id, dataRoomId: room.id, scope: "room" },
+        );
+        expect(requested.status, JSON.stringify(requested.body)).toBeLessThan(
+          300,
+        );
+        const candidate = (requested.body.job as { jobId: string }).jobId;
+        const { error } = await db()
+          .from("links")
+          .update(change)
+          .eq("id", link.id);
+        if (error) throw new Error(error.message);
+        const { data: row } = await db()
+          .from("background_jobs" as never)
+          .select("status, attempts")
+          .eq("id", candidate)
+          .single();
+        const state = row as unknown as { status: string; attempts: number };
+        if (state.status === "queued" && state.attempts === 0) {
+          jobId = candidate;
+        } else {
+          console.log(
+            `[fact] ${label}: setup ${setup} was claimed before the change (${state.status}, ${state.attempts} attempts); starting again`,
+          );
+        }
+      }
+      expect(jobId, `${label}: a job still pending after the change`).not.toBe(
+        "",
+      );
+      try {
+        const settled = await settleOnHostedTick(viewer!.request, jobId);
+        expect(
+          [settled.job.status, settled.job.last_error_code],
+          label,
+        ).toEqual(["dead", code]);
+        const status = await post(
+          viewer!.request,
+          "/api/public/links/room-zip/status",
+          { linkId: link!.id, dataRoomId: room!.id, jobId },
+        );
+        console.log(
+          `[fact] ${label}: status ${status.status} ${JSON.stringify(status.body)}`,
+        );
+        expect(
+          (status.body.job as { state?: string } | undefined)?.state,
+          label,
+        ).not.toBe("ready");
+        const file = await post(
+          viewer!.request,
+          "/api/public/links/room-zip/file",
+          {
+            linkId: link!.id,
+            dataRoomId: room!.id,
+            jobId,
+          },
+        );
+        expect(file.status, `${label}: no archive`).not.toBe(200);
+        expect(file.body.url, `${label}: no archive URL`).toBeUndefined();
+        const { data: record } = await db()
+          .from("room_zip_jobs" as never)
+          .select("status, storage_key")
+          .eq("job_id", jobId)
+          .single();
+        const zip = record as unknown as {
+          status: string;
+          storage_key: string | null;
+        };
+        expect(
+          [zip.status, zip.storage_key],
+          `${label}: no stored archive`,
+        ).toEqual(["failed", null]);
+      } finally {
+        await viewer?.close();
+      }
+    }
+  });
+
   test("the file ceiling: exactly 20,000 files is accepted, 20,001 is refused", async ({
     browser,
   }) => {

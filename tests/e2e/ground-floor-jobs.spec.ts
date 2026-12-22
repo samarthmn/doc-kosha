@@ -1,5 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
@@ -136,6 +138,71 @@ const jobAttemptClaimId = (jobId: string, attempt: number): string => {
   ].join("-");
 };
 
+type WorkerHandler = (req: Request) => Promise<Response>;
+let workerHandler: WorkerHandler | null = null;
+let workerEnv: Record<string, string | undefined> = {};
+
+/**
+ * Fix round 11: run the real lifecycle-email-worker (a Deno function) under
+ * Node against the app under test. Its jobs call goes to the real app; its
+ * lifecycle call gets a stub 200, so no lifecycle email is processed.
+ */
+const callWorkerAgainstApp = async (appUrl: string, secret: string) => {
+  if (!workerHandler) {
+    (globalThis as unknown as { Deno: unknown }).Deno = {
+      serve: (handler: WorkerHandler) => {
+        workerHandler = handler;
+      },
+      env: { get: (key: string) => workerEnv[key] },
+    };
+    // A computed URL keeps tsc from type-checking the Deno file as Node code.
+    await import(
+      pathToFileURL(
+        path.join(
+          process.cwd(),
+          "supabase/functions/lifecycle-email-worker/index.ts",
+        ),
+      ).href
+    );
+  }
+  expect(workerHandler, "the worker registers its handler").toBeTruthy();
+  workerEnv = {
+    LIFECYCLE_PROCESSOR_SECRET: secret,
+    NEXT_PUBLIC_APP_URL: appUrl,
+  };
+  const lifecycleUrl = `${appUrl.replace(/\/+$/, "")}/api/internal/lifecycle/process`;
+  const realFetch = globalThis.fetch;
+  let lifecycleCalls = 0;
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url === lifecycleUrl) {
+      lifecycleCalls += 1;
+      return Response.json({ ok: true, sent: 0 });
+    }
+    return realFetch(input, init);
+  }) as typeof fetch;
+  try {
+    const response = await workerHandler!(
+      new Request("http://edge.test/functions/v1/lifecycle-email-worker", {
+        method: "POST",
+        headers: { "x-lifecycle-processor-secret": secret },
+      }),
+    );
+    expect(response.status, "the stub lifecycle answer passes through").toBe(
+      200,
+    );
+    return {
+      tick: response.headers.get("x-dockosha-jobs-tick"),
+      lifecycleCalls,
+    };
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+};
+
 test.describe("Ground floor: background jobs and conversion retries @ground-floor", () => {
   let context: BrowserContext;
   let page: Page;
@@ -258,6 +325,97 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
     }
     const reason = Object.entries(listed!).find(([key]) => /reason/i.test(key));
     expect(reason?.[1], "a safe reason sentence").toEqual(expect.any(String));
+  });
+
+  // Fix round 9, finding 2: the hosted worker never sends `wait`. The route
+  // must answer 202 at once and run the due jobs after the response, with no
+  // second call and no local ticker (PLAYWRIGHT=true keeps it off). With
+  // BACKGROUND_JOBS=off it answers 200 `disabled` and runs nothing.
+  test("round 9: the hosted tick, a POST without wait, answers 202 at once and runs the due job after the response", async () => {
+    const id = await enqueue({
+      type: "e2e.no-handler",
+      workspaceId,
+      payload: {},
+      maxAttempts: 1,
+    });
+    const started = Date.now();
+    const res = await page.request.post("/api/internal/jobs/process", {
+      headers: { authorization },
+      data: {},
+    });
+    if (BACKGROUND_JOBS_OFF) {
+      expect(res.status()).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, disabled: true });
+      const waited = await page.request.post("/api/internal/jobs/process", {
+        headers: { authorization },
+        data: { wait: true, budgetMs: 5_000 },
+      });
+      expect(await waited.json()).toEqual({ ok: true, disabled: true });
+      expect((await jobRow(id)).status, "the switch stops the tick").toBe(
+        "queued",
+      );
+      return;
+    }
+    expect(res.status()).toBe(202);
+    expect(await res.json()).toEqual({ ok: true, accepted: true });
+    // Nothing else calls the route: the work ran after the 202.
+    await expect
+      .poll(async () => (await jobRow(id)).status, {
+        timeout: 60_000,
+        intervals: [250, 500, 1_000],
+      })
+      .toBe("dead");
+    expect((await jobRow(id)).last_error_code).toBe("handler_missing");
+    console.log(
+      `[fact] 202 tick: job ${id} dead (handler_missing) ${Date.now() - started} ms after one POST without wait`,
+    );
+  });
+
+  // Fix round 11: the worker gives "202", "200" or "401" only when it
+  // recognises the jobs route's own JSON. This ties the two: the real worker
+  // code (run here under Node, with Deno.serve and Deno.env replaced) calls
+  // the real route of the app under test, so a change to the route's JSON
+  // fails here instead of showing as unexpected-<status> after a deploy.
+  // Only the lifecycle call is answered by a stub, so no lifecycle email is
+  // processed by this test.
+  test("round 11: the worker recognises the jobs route's real answers (202 or 200 with the switch off, and 401)", async () => {
+    const appUrl = String(test.info().project.use.baseURL);
+    const secret = authorization.replace(/^Bearer /, "");
+    const id = await enqueue({
+      type: "e2e.no-handler",
+      workspaceId,
+      payload: {},
+      maxAttempts: 1,
+    });
+    const tick = async (workerSecret: string) => {
+      const answer = await callWorkerAgainstApp(appUrl, workerSecret);
+      expect(answer.lifecycleCalls, "the lifecycle call stays stubbed").toBe(1);
+      return answer.tick;
+    };
+    expect(
+      await tick(secret),
+      "the route's own answer to the worker's call",
+    ).toBe(BACKGROUND_JOBS_OFF ? "200" : "202");
+    if (!BACKGROUND_JOBS_OFF) {
+      // The tick the worker sent runs the due job after the 202.
+      await expect
+        .poll(async () => (await jobRow(id)).status, {
+          timeout: 60_000,
+          intervals: [250, 500, 1_000],
+        })
+        .toBe("dead");
+    }
+    // The worker and the app hold different secrets: the route's 401.
+    expect(await tick("e2e-not-the-app-secret")).toBe("401");
+    if (BACKGROUND_JOBS_OFF) {
+      // Checked after two more full calls to the same app, so work the 200
+      // might have scheduled after its response has had that time to run.
+      // With the switch on the same job is dead within about a second.
+      expect(await tick(secret)).toBe("200");
+      const row = await jobRow(id);
+      expect(row.status, "the switch stops the tick").toBe("queued");
+      expect(row.attempts, "no attempt was claimed").toBe(0);
+    }
   });
 
   test("a conversion retry recovers on the next run, with no second upload", async () => {

@@ -145,8 +145,13 @@ functions in its own tests.
 
 ### Paired builds
 
-`pnpm build`, `pnpm build:staging` and `pnpm build:production` first run
-`node scripts/premium.mjs prebuild`, then `next build`. Without any of the
+`pnpm build`, `pnpm build:staging` and `pnpm build:production` first copy
+the browser viewer assets into `public/pdfjs/` and `public/wasm/`
+(`scripts/sync-pdfjs-assets.mjs`, `scripts/prepare-engine-assets.mjs`), then
+run `node scripts/premium.mjs prebuild`, then `next build`. Each command runs
+the copy steps itself and does not rely on the `prebuild` hook: pnpm skips a
+`pre<name>` hook when the script's own text contains `pre<name>`, and the
+add-on step's name, `prebuild`, is in that text. Without any of the
 settings below that step only prints that the build is standalone, so a
 public clone builds as before. The hosted builds use the same commands, so
 running one locally with the same settings reproduces it. If a hosting
@@ -240,8 +245,36 @@ policies: only the service role reads or writes it, through the functions in
   `POST /api/internal/jobs/process` with the processor secret
   (`LIFECYCLE_PROCESSOR_SECRET`), next to the lifecycle email call. The route
   answers at once and works for up to 20 seconds of claims after the
-  response. In local development the dev server ticks every 10 seconds itself
-  (not under Playwright, where tests call the route with `"wait": true`).
+  response. Every answer of the function after its secret check carries
+  `x-dockosha-jobs-tick`, which names what answered the jobs call:
+  - `202`, `200` or `401`: the jobs route itself (tick accepted, switch off,
+    secret refused), recognised by its status and JSON body, with no
+    redirect on the way;
+  - `redirected-<status>`: the address redirected, and the final address
+    answered `<status>` (both calls still follow redirects);
+  - `unexpected-<status>`: an answer that is not one of the route's, such as
+    a 404 page, a proxy error or a protection wall;
+  - `error`: the call threw or its answer could not be read;
+  - `timeout`: the jobs call, body read included, took more than 10 seconds
+    and was aborted (the route answers before it works, so a normal tick
+    takes well under a second; the next minute's tick tries again);
+  - `no-app-url`: the function secret `NEXT_PUBLIC_APP_URL` is not set, and
+    no call is made.
+
+  The lifecycle answer passes through, with no body for `204`, `205` and
+  `304`. A lifecycle call that cannot reach the app answers `502`, and any
+  other failure while answering gives `500` with the header. The lifecycle
+  call has no time limit of its own: its route sets no `maxDuration`, so
+  only the platforms bound it. If the app never answers it, the platform
+  ends the worker and that answer has no header. A deployed function
+  without the header, answering at once, predates the jobs tick and never
+  calls the route. Vercel deployments do not deploy this function:
+  `supabase functions deploy lifecycle-email-worker` does. In local
+  development the cron job makes no call (the local vault holds no
+  `project_url` or `lifecycle_processor_secret`), and the dev server ticks
+  every 10 seconds itself (not under Playwright, where tests call the route
+  with `"wait": true`).
+
 - **Switch.** `BACKGROUND_JOBS=off` stops all of it: no retries are queued and
   the tick does nothing. Jobs already queued wait until it is on again.
 - **Errors.** A job row stores only a short error code. The raw error goes to
