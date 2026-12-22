@@ -396,11 +396,7 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
       await tick(secret),
       "the route's own answer to the worker's call",
     ).toBe(BACKGROUND_JOBS_OFF ? "200" : "202");
-    if (BACKGROUND_JOBS_OFF) {
-      expect((await jobRow(id)).status, "the switch stops the tick").toBe(
-        "queued",
-      );
-    } else {
+    if (!BACKGROUND_JOBS_OFF) {
       // The tick the worker sent runs the due job after the 202.
       await expect
         .poll(async () => (await jobRow(id)).status, {
@@ -411,6 +407,15 @@ test.describe("Ground floor: background jobs and conversion retries @ground-floo
     }
     // The worker and the app hold different secrets: the route's 401.
     expect(await tick("e2e-not-the-app-secret")).toBe("401");
+    if (BACKGROUND_JOBS_OFF) {
+      // Checked after two more full calls to the same app, so work the 200
+      // might have scheduled after its response has had that time to run.
+      // With the switch on the same job is dead within about a second.
+      expect(await tick(secret)).toBe("200");
+      const row = await jobRow(id);
+      expect(row.status, "the switch stops the tick").toBe("queued");
+      expect(row.attempts, "no attempt was claimed").toBe(0);
+    }
   });
 
   test("a conversion retry recovers on the next run, with no second upload", async () => {
