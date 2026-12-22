@@ -1,3 +1,4 @@
+import { roomInventoryJobHandler } from "@/modules/data-rooms/server/roomInventory";
 import { documentConvertJobHandler } from "@/server/jobs/documentConvert";
 import { registerJobHandler } from "@/server/jobs/registry";
 import {
@@ -14,4 +15,5 @@ export const registerCoreJobHandlers = (): void => {
   registerJobHandler(documentConvertJobHandler);
   registerJobHandler(roomZipJobHandler);
   registerJobHandler(roomZipCleanupJobHandler);
+  registerJobHandler(roomInventoryJobHandler);
 };

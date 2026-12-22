@@ -5,8 +5,10 @@ import type {
   ExtensionJobHandler,
 } from "@dockosha/extension-api";
 import { z } from "zod";
+import { jobRequesterCanAccess } from "@/server/jobs/access";
 import {
   setJobExtensionBridge,
+  type JobCancelledEvent,
   type JobDeadEvent,
   type JobExtensionBridge,
 } from "@/server/jobs/extensionBridge";
@@ -20,9 +22,10 @@ import {
 
 /**
  * Connects the job runner (`src/server/jobs`) to the add-on seam: add-on job
- * handlers for types Core does not handle, and the `job.dead` hook. Every
- * place that runs jobs installs it first. Without an add-on both sides find
- * nothing and do nothing.
+ * handlers for types Core does not handle (with their `onCancelled` cleanup
+ * and `canAccess` rule), and the `job.dead` and `job.cancelled` hooks. Every
+ * place that runs jobs, or reads or cancels them for a caller, installs it
+ * first. Without an add-on both sides find nothing and do nothing.
  */
 
 const ExtensionStepResultSchema = z.discriminatedUnion("kind", [
@@ -88,6 +91,45 @@ const adaptExtensionJobHandler = (
       return crashed;
     }
   },
+  // Cleanup after a cancel. The runner logs a throw and bounds the time.
+  onCancelled: extension.onCancelled
+    ? async (ctx) => {
+        const host = getExtensionBackgroundHost();
+        if (!host || !extension.onCancelled) return;
+        await extension.onCancelled({
+          jobId: ctx.job.id,
+          type: ctx.job.type,
+          workspaceId: ctx.job.workspaceId,
+          payload: ctx.payload,
+          progress: ctx.progress,
+          actor: { ...ctx.job.actor },
+          host,
+        });
+      }
+    : undefined,
+  // Core's requester rule first, then the add-on's own check, if any.
+  // False or a throw refuses (the caller of canAccess catches throws).
+  canAccess: async (ctx) => {
+    if (!(await jobRequesterCanAccess(ctx))) return false;
+    if (!extension.canAccess) return true;
+    const host = getExtensionBackgroundHost();
+    if (!host) return false;
+    return (
+      (await extension.canAccess({
+        job: { ...ctx.job },
+        payload: ctx.payload,
+        caller: {
+          workspaceId: ctx.caller.workspaceId,
+          userId: ctx.caller.userId,
+          actor: { ...ctx.caller.actor },
+          ...(ctx.caller.capabilities
+            ? { capabilities: { ...ctx.caller.capabilities } }
+            : {}),
+        },
+        host,
+      })) === true
+    );
+  },
 });
 
 const extensionJobBridge: JobExtensionBridge = {
@@ -102,6 +144,14 @@ const extensionJobBridge: JobExtensionBridge = {
       type: event.type,
       workspaceId: event.workspaceId,
       lastErrorCode: event.errorCode,
+      attempts: event.attempts,
+    }),
+  // Runs once a cancelled job's cleanup ran. No payload.
+  onCancelled: (event: JobCancelledEvent) =>
+    runExtensionHook("job.cancelled", {
+      jobId: event.jobId,
+      type: event.type,
+      workspaceId: event.workspaceId,
       attempts: event.attempts,
     }),
 };

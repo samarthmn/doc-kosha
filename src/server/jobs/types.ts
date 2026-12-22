@@ -1,7 +1,9 @@
 import type { z } from "zod";
+import type { ServiceCaller } from "@/server/serviceCaller";
 
 /** Core job types. Add-on (extension) job types are plain strings. */
-export type JobType = "document.convert" | "room.zip" | "room.zip.cleanup";
+export type JobType =
+  "document.convert" | "room.zip" | "room.zip.cleanup" | "room.inventory";
 
 /** A core type or an add-on's own type name. */
 export type AnyJobType = JobType | (string & {});
@@ -14,12 +16,14 @@ export const JOB_STATUSES = [
   "running",
   "succeeded",
   "failed",
+  "cancelled",
   "dead",
 ] as const;
 /**
  * `queued`: waiting or between steps. `running`: claimed under a lease.
  * `failed`: the last attempt failed, a retry waits for `runAfter`.
- * `succeeded` and `dead` are final.
+ * `succeeded`, `cancelled` and `dead` are final. A cancelled job delivers no
+ * result; its handler's `onCancelled` cleanup runs once afterwards.
  */
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
@@ -108,6 +112,55 @@ export type DeadJobContext<Payload = unknown> = {
   code: string;
 };
 
+/** What `onCancelled` gets: the job as it stopped. */
+export type CancelledJobContext<
+  Payload = unknown,
+  Progress extends JobJson = JobJson,
+> = {
+  job: ClaimedJobInfo;
+  /** The payload, when it still parses. */
+  payload: Payload | null;
+  /** Progress saved by the last step that continued, or null. */
+  progress: Progress | null;
+  /** Real time (ms since epoch) by which the cleanup must return. */
+  deadlineAt: number;
+  /** Aborted when the cleanup runs past its deadline. */
+  signal: AbortSignal;
+};
+
+/**
+ * A job's state as a caller sees it: no payload, no actor, no lease token.
+ * Same shape as `ExtensionJobView` in `@dockosha/extension-api`. `progress`
+ * is what the handler's `viewProgress` shows, and always null for a
+ * cancelled job.
+ */
+export type CallerJobView = {
+  id: string;
+  type: string;
+  workspaceId: string | null;
+  status: JobStatus;
+  progress: JobJson | null;
+  attempts: number;
+  maxAttempts: number;
+  steps: number;
+  lastErrorCode: string | null;
+  cancelRequestedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+};
+
+/** What a handler's `canAccess` gets: a caller asking for the job. */
+export type JobAccessContext<Payload = unknown> = {
+  /** The job as the caller would see it, before `viewProgress`. */
+  job: CallerJobView;
+  /** Who stored the job. */
+  actor: JobActor;
+  payload: Payload;
+  /** Already validated, and in the job's workspace. */
+  caller: ServiceCaller;
+};
+
 /**
  * A typed job handler. One step runs inside `stepTimeoutMs`, saves progress
  * by returning `continue`, and returns.
@@ -131,6 +184,26 @@ export type JobHandler<
    * persistent failure, a worker that kept stopping). Errors are logged.
    */
   onDead?(ctx: DeadJobContext<Payload>): Promise<void>;
+  /**
+   * Called once after the job is cancelled, to release what it held. Runs
+   * in the job runner's cleanup pass under a lease, so a worker that stops
+   * mid-cleanup is replaced; it should therefore be safe to run twice.
+   * Errors are logged.
+   */
+  onCancelled?(ctx: CancelledJobContext<Payload, Progress>): Promise<void>;
+  /**
+   * The job's own access rule for a caller's status read and cancel
+   * (`getJobForCaller`, `cancelJobForCaller`), checked on every call, so a
+   * caller who lost access gets nothing. Without it, no caller can read or
+   * cancel the job (conversion and room ZIP jobs have their own routes).
+   * False or a throw refuses.
+   */
+  canAccess?(ctx: JobAccessContext<Payload>): Promise<boolean>;
+  /**
+   * What a caller sees of the saved progress (for example counts instead of
+   * a long list). Defaults to the progress as saved.
+   */
+  viewProgress?(progress: Progress | null, job: CallerJobView): JobJson | null;
 };
 
 export type EnqueueJobInput = {
@@ -169,6 +242,7 @@ export type JobStatusView = {
   steps: number;
   runAfter: string;
   lastErrorCode: string | null;
+  cancelRequestedAt: string | null;
   createdAt: string;
   updatedAt: string;
   lastRunAt: string | null;
@@ -199,6 +273,10 @@ export type ProcessDueJobsResult = {
   continued: number;
   retried: number;
   dead: number;
+  /** Jobs that stopped because a cancel was asked for. */
+  cancelled: number;
+  /** Cancelled jobs whose cleanup ran in this tick. */
+  cleanedUp: number;
   /** Writes refused because the lease had been taken over. */
   stale: number;
 };
