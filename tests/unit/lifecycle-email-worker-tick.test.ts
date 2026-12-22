@@ -16,7 +16,13 @@ const LIFECYCLE_URL = `${APP_URL}/api/internal/lifecycle/process`;
 const JOBS_URL = `${APP_URL}/api/internal/jobs/process`;
 
 type Handler = (req: Request) => Promise<Response>;
-type Call = { url: string; method: string; headers: Headers; body: string };
+type Call = {
+  url: string;
+  method: string;
+  headers: Headers;
+  body: string;
+  signal?: AbortSignal;
+};
 // A fresh Response per call: a cloned body cannot be read or cancelled on
 // its own (a tee branch waits for the other).
 type Reply = Error | (() => Response | Promise<Response>);
@@ -74,6 +80,7 @@ const setUp = (jobs: Reply, lifecycle?: Reply) => {
       method: init?.method ?? "GET",
       headers: new Headers(init?.headers),
       body: String(init?.body ?? ""),
+      signal: init?.signal ?? undefined,
     });
     const reply = replies[url];
     if (!reply) throw new Error(`unexpected fetch ${url}`);
@@ -399,4 +406,137 @@ test("round 11: a redirected lifecycle answer passes through unchanged", async (
   assert.equal(response.headers.get("content-type"), "text/html");
   assert.equal(await response.text(), "<html>Sign in to continue</html>");
   assert.equal(response.headers.get("x-dockosha-jobs-tick"), "redirected-200");
+});
+
+// Fix round 12: the jobs call, body read included, has a 10 s limit. Past it
+// the worker aborts the call and answers with the lifecycle answer and
+// "timeout". The clock is mocked, so these tests do not wait 10 real seconds.
+
+const LIMIT_MS = 10_000;
+const flush = async () => {
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+};
+const jobsCall = () => calls.find((call) => call.url === JOBS_URL);
+
+/** Starts the worker call and reports whether it has answered yet. */
+const startWorker = () => {
+  let settled = false;
+  const answer = callWorker().then((response) => {
+    settled = true;
+    return response;
+  });
+  return { answer, settled: () => settled };
+};
+
+const expectLifecycleAnswerWithTimeout = async (response: Response) => {
+  assert.equal(response.headers.get("x-dockosha-jobs-tick"), "timeout");
+  assert.equal(response.status, 200);
+  assert.equal(
+    response.headers.get("content-type"),
+    "application/json; charset=utf-8",
+  );
+  assert.deepEqual(await response.json(), { ok: true, sent: 3 });
+};
+
+for (const [label, jobs] of [
+  [
+    "a jobs answer that starts and never finishes",
+    () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('{"ok":true'));
+          },
+        }),
+        { status: 202, headers: { "content-type": "application/json" } },
+      ),
+  ],
+  [
+    "a jobs server that never sends a status line",
+    () => new Promise<Response>(() => {}),
+  ],
+  [
+    "a jobs answer that completes after 12 seconds",
+    () =>
+      new Promise<Response>((resolve) =>
+        setTimeout(
+          () => resolve(json(202, { ok: true, accepted: true })()),
+          12_000,
+        ),
+      ),
+  ],
+] as const) {
+  test(`round 12: ${label} gives the lifecycle answer with timeout after 10 seconds, and the call is aborted`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    setUp(jobs);
+    const run = startWorker();
+    await flush();
+    t.mock.timers.tick(LIMIT_MS - 1);
+    await flush();
+    assert.equal(run.settled(), false, "no answer before the limit");
+    assert.equal(jobsCall()?.signal?.aborted, false);
+    t.mock.timers.tick(1);
+    await expectLifecycleAnswerWithTimeout(await run.answer);
+    assert.equal(jobsCall()?.signal?.aborted, true, "the jobs call is aborted");
+  });
+}
+
+test("round 12: a fetch that rejects on abort still gives timeout, with no unhandled rejection", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    setUp(
+      () =>
+        new Promise<Response>((_, reject) => {
+          const signal = jobsCall()?.signal;
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+    const run = startWorker();
+    await flush();
+    t.mock.timers.tick(LIMIT_MS);
+    await expectLifecycleAnswerWithTimeout(await run.answer);
+    await flush();
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("round 12: a jobs answer just inside the limit still gives 202", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  setUp(
+    () =>
+      new Promise<Response>((resolve) =>
+        setTimeout(
+          () => resolve(json(202, { ok: true, accepted: true })()),
+          LIMIT_MS - 100,
+        ),
+      ),
+  );
+  const run = startWorker();
+  await flush();
+  t.mock.timers.tick(LIMIT_MS - 100);
+  const response = await run.answer;
+  assert.equal(response.headers.get("x-dockosha-jobs-tick"), "202");
+  assert.equal(
+    jobsCall()?.signal?.aborted,
+    false,
+    "a call in time is not aborted",
+  );
+});
+
+test("round 12: the jobs call carries an abort signal and a normal tick answers at once with 202", async () => {
+  setUp(json(202, { ok: true, accepted: true }));
+  const started = performance.now();
+  const response = await callWorker();
+  assert.equal(response.headers.get("x-dockosha-jobs-tick"), "202");
+  assert.ok(jobsCall()?.signal instanceof AbortSignal);
+  assert.ok(performance.now() - started < 1_000, "no wait on the limit");
 });
