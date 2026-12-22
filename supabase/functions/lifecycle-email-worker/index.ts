@@ -33,6 +33,12 @@ Deno.serve(async (req: Request) => {
   // this call never holds the worker; its outcome never changes the
   // lifecycle answer below.
   const jobsUrl = `${normalizeUrl(appUrl)}/api/internal/jobs/process`;
+  // What the jobs call got: the app's HTTP status ("202" when the tick was
+  // accepted, "200" when BACKGROUND_JOBS is off) or "error" when the call
+  // failed. Returned in the x-dockosha-jobs-tick header, so one manual call
+  // of this function shows whether the deployed version drives the jobs and
+  // whether the app accepted the tick.
+  let jobsTickStatus = "error";
   const jobsTick = fetch(jobsUrl, {
     method: "POST",
     headers: {
@@ -42,6 +48,7 @@ Deno.serve(async (req: Request) => {
     body: JSON.stringify({}),
   })
     .then(async (response) => {
+      jobsTickStatus = String(response.status);
       await response.body?.cancel();
       if (!response.ok) {
         console.error("[lifecycle-email-worker] jobs tick failed", {
@@ -75,6 +82,7 @@ Deno.serve(async (req: Request) => {
     headers: {
       "Content-Type":
         upstreamResponse.headers.get("content-type") ?? "application/json",
+      "x-dockosha-jobs-tick": jobsTickStatus,
     },
   });
 });

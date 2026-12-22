@@ -245,8 +245,15 @@ policies: only the service role reads or writes it, through the functions in
   `POST /api/internal/jobs/process` with the processor secret
   (`LIFECYCLE_PROCESSOR_SECRET`), next to the lifecycle email call. The route
   answers at once and works for up to 20 seconds of claims after the
-  response. In local development the dev server ticks every 10 seconds itself
-  (not under Playwright, where tests call the route with `"wait": true`).
+  response. The function's own answer carries `x-dockosha-jobs-tick`: the
+  status the jobs route gave (`202` accepted, `200` with the switch off) or
+  `error`. A deployed function without that header predates the jobs tick
+  and never calls the route. Vercel deployments do not deploy this function:
+  `supabase functions deploy lifecycle-email-worker` does. In local
+  development the cron job makes no call (the local vault holds no
+  `project_url` or `lifecycle_processor_secret`), and the dev server ticks
+  every 10 seconds itself (not under Playwright, where tests call the route
+  with `"wait": true`).
 - **Switch.** `BACKGROUND_JOBS=off` stops all of it: no retries are queued and
   the tick does nothing. Jobs already queued wait until it is on again.
 - **Errors.** A job row stores only a short error code. The raw error goes to
