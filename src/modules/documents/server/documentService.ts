@@ -1,6 +1,5 @@
 import "server-only";
 
-import { createHash } from "node:crypto";
 import type {
   ExtensionDocument,
   ExtensionDocumentContent,
@@ -33,6 +32,7 @@ import {
   type ServiceFailure,
   type ServiceResult,
 } from "@/server/serviceCaller";
+import { computeVersionRef } from "@/modules/documents/server/versionRef";
 import {
   decodeServiceCursor,
   encodeServiceCursor,
@@ -84,23 +84,17 @@ const idSchema = z
 // Version reference
 // ---------------------------------------------------------------------------
 
-/**
- * Plan v1's version reference of a document's current file:
- * `"dv_" + first 32 hex of sha256(workspaceId:documentId:storage_path)`. It
- * changes on every replacement and redaction-replace.
- *
- * Item 18 owns `src/modules/documents/server/versionRef.ts`; once it lands,
- * this function should call it (the rule is the same).
- */
+/** Plan v1's version reference of the document's current file (item 18). */
 const documentVersionRef = (document: {
   workspace_id: string;
   id: string;
   storage_path: string;
 }): string =>
-  `dv_${createHash("sha256")
-    .update(`${document.workspace_id}:${document.id}:${document.storage_path}`)
-    .digest("hex")
-    .slice(0, 32)}`;
+  computeVersionRef({
+    workspaceId: document.workspace_id,
+    documentId: document.id,
+    storagePath: document.storage_path,
+  });
 
 // ---------------------------------------------------------------------------
 // Database

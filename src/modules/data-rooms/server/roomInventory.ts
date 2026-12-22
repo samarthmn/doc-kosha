@@ -1,6 +1,5 @@
 import "server-only";
 
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   isCompletedConversionEligibleExtension,
@@ -32,6 +31,7 @@ import {
   type ServiceCaller,
   type ServiceResult,
 } from "@/server/serviceCaller";
+import { computeVersionRef } from "@/modules/documents/server/versionRef";
 
 // Room scan inventories (Pre-AI, item 19).
 //
@@ -201,19 +201,14 @@ type InventoryProgress = z.infer<typeof progressSchema>;
 // ---------------------------------------------------------------------------
 
 /**
- * `"dv_" + first 32 hex of sha256(workspaceId:documentId:storage_path)`, the
- * plan's version reference. Item 18's `versionRef.ts` owns this rule; this
- * copy must give the same value and is replaced by it at integration.
+ * The plan's version reference of a document's current file. One rule for
+ * every service: `computeVersionRef` in versionRef.ts (item 18).
  */
 export const roomInventoryVersionRef = (
   workspaceId: string,
   documentId: string,
   storagePath: string,
-): string =>
-  `dv_${createHash("sha256")
-    .update(`${workspaceId}:${documentId}:${storagePath}`)
-    .digest("hex")
-    .slice(0, 32)}`;
+): string => computeVersionRef({ workspaceId, documentId, storagePath });
 
 type DocumentRow = {
   id: string;
