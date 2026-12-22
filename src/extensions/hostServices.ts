@@ -65,9 +65,7 @@ import type { Json } from "@/types/generated/supabase";
  *
  * Every member fails closed: a thrown error is logged and answers
  * `500 SERVER_ERROR`; feature access answers all false; the rate limiter
- * refuses. Two members stay stubs answering `503 SERVICE_UNAVAILABLE` until
- * their Core part lands: `services.redaction.submitSuggestions` (item 21)
- * and `billing.createOneTimeCheckout` (item 28).
+ * refuses.
  *
  * Core modules are loaded on first use. That keeps the add-on seam light for
  * code that only looks up the manifest, and it avoids import cycles: several
@@ -83,10 +81,6 @@ export const extensionServiceUnavailable = (): ServiceFailure => ({
   code: EXTENSION_SERVICE_UNAVAILABLE_CODE,
   message: "This service is not available in this version of the app.",
 });
-
-// Accepts any caller and input, so one stub fits every operation's type.
-const unavailable = async (..._args: unknown[]): Promise<ServiceFailure> =>
-  extensionServiceUnavailable();
 
 const NO_FEATURE_ACCESS: ExtensionFeatureAccess = Object.freeze({
   eligible: false,
@@ -108,6 +102,10 @@ const load = {
   startUpload: () => import("@/modules/documents/server/startUpload"),
   finishUpload: () => import("@/modules/documents/server/finishUpload"),
   pageText: () => import("@/modules/documents/server/pageText"),
+  derivedContent: () => import("@/modules/documents/server/derivedContent"),
+  redactionSuggestions: () =>
+    import("@/modules/documents/server/redactionSuggestions"),
+  oneTimeCheckout: () => import("@/modules/billing/server/oneTimeCheckout"),
   pageImages: () => import("@/modules/documents/server/pageImages"),
   links: () => import("@/modules/public-links/server/linkService"),
   linkAccess: () => import("@/modules/public-links/server/linkAccessService"),
@@ -551,7 +549,11 @@ export const createExtensionAnalyticsService = (
   ),
 });
 
-/** `src/modules/documents/server/pageText.ts`. */
+/**
+ * `getPageTextCached` in `src/modules/documents/server/derivedContent.ts`:
+ * `getPageText` behind the derived-content cache, which re-checks the
+ * document, its current version and the caller's access on every read.
+ */
 export const createExtensionTextService = (
   addonId: string,
 ): ExtensionTextService => ({
@@ -560,7 +562,7 @@ export const createExtensionTextService = (
     "text.pageText",
     async (caller, input) => {
       const given = fields(input);
-      return (await load.pageText()).getPageText(
+      return (await load.derivedContent()).getPageTextCached(
         caller,
         given.documentId as string,
         given.pages === undefined
@@ -673,13 +675,24 @@ export const createExtensionInventoryService = (
 });
 
 /**
- * Stub until item 21's Core part lands. Wire to
- * `src/modules/documents/server/redactionSuggestions.ts`.
+ * `submitRedactionSuggestions` in
+ * `src/modules/documents/server/redactionSuggestions.ts`. Suggestions only
+ * wait for a person's review; nothing is removed until a person applies them.
  */
 export const createExtensionRedactionService = (
-  _addonId: string,
+  addonId: string,
 ): ExtensionRedactionService => ({
-  submitSuggestions: unavailable,
+  submitSuggestions: guarded<ExtensionRedactionService["submitSuggestions"]>(
+    addonId,
+    "redaction.submitSuggestions",
+    async (caller, input) =>
+      (await load.redactionSuggestions()).submitRedactionSuggestions(caller, {
+        documentId: input.documentId,
+        versionRef: input.versionRef,
+        suggestions: input.suggestions,
+        requestKey: input.requestKey,
+      }),
+  ),
 });
 
 export const createExtensionCoreServices = (
@@ -1022,7 +1035,8 @@ export const createExtensionAuditHost = (
 /**
  * `billing.workspaceBilling`: the workspace's plan and subscription, read
  * from the billing module, for a member of the workspace.
- * `createOneTimeCheckout` stays a stub until item 28's Core part lands.
+ * `createOneTimeCheckout`: `createOneTimeCheckoutForAddon` in
+ * `src/modules/billing/server/oneTimeCheckout.ts`.
  */
 export const createExtensionBillingHost = (
   addonId: string,
@@ -1047,7 +1061,15 @@ export const createExtensionBillingHost = (
       return serviceOk({ billing });
     },
   ),
-  createOneTimeCheckout: unavailable,
+  createOneTimeCheckout: guarded<ExtensionBillingHost["createOneTimeCheckout"]>(
+    addonId,
+    "billing.createOneTimeCheckout",
+    async (caller, input) =>
+      (await load.oneTimeCheckout()).createOneTimeCheckoutForAddon(addonId)(
+        caller,
+        input,
+      ),
+  ),
 });
 
 export type ExtensionHostServices = {
