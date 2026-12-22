@@ -16,6 +16,7 @@ import type {
   ServerExtensionManifest,
 } from "@dockosha/extension-api";
 import { NextResponse } from "next/server";
+import { restApiEnabled } from "@/lib/featureSwitches";
 import { processLogger } from "@/server/processLogger";
 import { matchExtensionPath } from "./paths";
 import { getServerExtensionRegistry } from "./registry";
@@ -288,12 +289,53 @@ export const handleExtensionRouteRequest = async (
   }
 };
 
-/** Answers a request to /api/v1/<segments>: the add-on's `v1` routes. */
-export const handleExtensionApiV1Request = (
+/** The paid feature that `/api/v1` serves. */
+export const EXTENSION_API_V1_FEATURE = "rest_api";
+
+/**
+ * Whether this build serves `/api/v1` at all: the linked add-on implements
+ * the REST API (its manifest lists `rest_api`) and the `REST_API` switch is
+ * on. Each workspace's own access (plan, key) is the add-on's to check on
+ * every request, through `features.access`.
+ */
+export const isExtensionApiV1Served = (): boolean => {
+  try {
+    return (
+      isExtensionFeatureInstalled(EXTENSION_API_V1_FEATURE) && restApiEnabled()
+    );
+  } catch (error) {
+    processLogger.error("[extensions] /api/v1 availability check failed", {
+      error,
+    });
+    return false;
+  }
+};
+
+/**
+ * Answers a request to /api/v1/<segments>: the add-on's `v1` routes. 404
+ * for every path and method when the API is not served (no add-on, an
+ * add-on without the REST API, or `REST_API=off`). `OPTIONS` answers 204
+ * with the methods the path accepts, or 404 when it accepts none.
+ */
+export const handleExtensionApiV1Request = async (
   request: Request,
   pathSegments: readonly string[],
-): Promise<Response> =>
-  handleExtensionRouteRequest(request, pathSegments, "v1");
+): Promise<Response> => {
+  if (!isExtensionApiV1Served()) return routeNotFound("v1");
+  if (request.method.toUpperCase() === "OPTIONS") {
+    const allow = allowedExtensionRouteMethods(pathSegments, "v1");
+    if (allow.length === 0) return routeNotFound("v1");
+    return new Response(null, {
+      status: 204,
+      headers: {
+        Allow: [...allow, "OPTIONS"].join(", "),
+        "X-Request-Id": crypto.randomUUID(),
+        [EXTENSION_API_V1_VERSION_HEADER]: "1",
+      },
+    });
+  }
+  return handleExtensionRouteRequest(request, pathSegments, "v1");
+};
 
 export type ExtensionScreenMatch = {
   screen: ExtensionScreenDeclaration;
