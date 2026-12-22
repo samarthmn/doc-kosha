@@ -1,10 +1,12 @@
 import "server-only";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { isSupportedUploadExtension } from "@/lib/constants";
 import { usesServerUploadFinish } from "@/lib/featureSwitches";
 import { isActiveConvertibleExtension, isPdfExtension } from "@/lib/fileTypes";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
+import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { assertDocumentUploadAllowed } from "@/modules/billing/server/planGuards";
 import { replaceWithVersioning } from "@/modules/document-versioning";
 import {
@@ -15,6 +17,17 @@ import { runExtensionHook } from "@/extensions/server";
 import { admitDocumentProcessingJob } from "@/server/documentProcessingQueue";
 import { resolveMultipartAccessWithRetry } from "@/server/storage/multipartAccess";
 import {
+  callerAuditActor,
+  callerAuditActorJson,
+  callerHasPermission,
+  parseServiceCaller,
+  serviceFailure,
+  serviceOk,
+  type ServiceCaller,
+  type ServiceResult,
+} from "@/server/serviceCaller";
+import {
+  checkCallerEditRight,
   checkStoredUpload,
   deleteRefusedUpload,
   fileExtensionOf,
@@ -30,6 +43,7 @@ import {
   isStoragePathReferenced,
   releaseUploadCompletion,
 } from "./uploadCompletions";
+import type { Json } from "@/types/generated/supabase";
 
 // Server-finished uploads (Sprint 3, task 12).
 //
@@ -47,6 +61,21 @@ import {
 // With `UPLOAD_FINISH_MODE=client` the server answers 409
 // `UPLOAD_FINISH_CLIENT_MODE` before reading anything, and the browser runs
 // its previous path unchanged.
+//
+// Pre-AI, item 2: `finishDocumentUpload` takes an optional `ServiceCaller`
+// (an API key or a delegated grant acting for a member; see
+// src/server/serviceCaller.ts). Without it, the session path above runs
+// unchanged. With it there is no session: the intent must have been signed
+// for that caller (`startDocumentUpload`), every check runs for the caller's
+// user through the service role (the item 1 rights helpers), and the
+// document is recorded by `insert_uploaded_document_for_caller`
+// (20261222100200_folder_document_services.sql), which checks the right and
+// the destination again, refuses a second document with the same title in
+// the folder, and sets the caller's audit actor in the same transaction.
+// Completion stays keyed by storage path, so a repeat returns the same
+// document. The caller path has no browser fallback, so it does not depend
+// on `UPLOAD_FINISH_MODE`; it never replaces a document and never records a
+// redacted copy.
 
 const UPLOAD_FINISH_CLIENT_MODE_CODE = "UPLOAD_FINISH_CLIENT_MODE";
 
@@ -123,6 +152,36 @@ const toFinishedDocument = (row: DocumentRow): FinishedDocument => ({
 
 type UserClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
+/** Who finishes the upload: the signed-in session, or an explicit caller. */
+type FinishAccess =
+  | { kind: "session"; supabase: UserClient; userId: string }
+  | { kind: "caller"; caller: ServiceCaller; userId: string };
+
+/**
+ * The document a completed key points at, for a caller: read through the
+ * service role in the caller's workspace, and only while the caller's user
+ * may still read its room or the workspace's documents.
+ */
+const readFinishedDocumentForCaller = async (
+  caller: ServiceCaller,
+  documentId: string,
+): Promise<FinishedDocument | "forbidden" | null> => {
+  const { data } = await createSupabaseServiceClient()
+    .from("documents")
+    .select(DOCUMENT_SELECT)
+    .eq("id", documentId)
+    .eq("workspace_id", caller.workspaceId)
+    .maybeSingle();
+  if (!data) return null;
+  const canRead = await callerHasPermission(
+    caller,
+    data.data_room_id
+      ? { kind: "data_room.read", roomId: data.data_room_id }
+      : { kind: "workspace_documents.read" },
+  );
+  return canRead ? toFinishedDocument(data) : "forbidden";
+};
+
 /** The document a completed key points at, read with the user's session. */
 const readFinishedDocument = async (
   supabase: UserClient,
@@ -137,13 +196,18 @@ const readFinishedDocument = async (
 };
 
 const repeatResponse = async (
-  supabase: UserClient,
+  access: FinishAccess,
   documentId: string | null,
   replaced: boolean,
 ): Promise<FinishUploadResponse> => {
-  const document = documentId
-    ? await readFinishedDocument(supabase, documentId)
-    : null;
+  const document = !documentId
+    ? null
+    : access.kind === "session"
+      ? await readFinishedDocument(access.supabase, documentId)
+      : await readFinishedDocumentForCaller(access.caller, documentId);
+  if (document === "forbidden") {
+    return failure(403, "FORBIDDEN", "Forbidden: Insufficient permissions");
+  }
   if (!document) {
     return failure(
       410,
@@ -231,6 +295,57 @@ const checkDestination = async (
   return { ok: true };
 };
 
+/** `checkDestination` for a caller: the same checks through the service role. */
+const checkCallerDestination = async (
+  caller: ServiceCaller,
+  destination: UploadDestination,
+): Promise<DestinationCheck> => {
+  const supabase = createSupabaseServiceClient();
+  if (destination.dataRoomId) {
+    const { data: room, error } = await supabase
+      .from("data_rooms")
+      .select("id, workspace_id")
+      .eq("id", destination.dataRoomId)
+      .eq("workspace_id", caller.workspaceId)
+      .maybeSingle();
+    if (error) return { ok: false, unavailable: true };
+    if (!room) {
+      return {
+        ok: false,
+        unavailable: false,
+        response: failure(
+          404,
+          "UPLOAD_DESTINATION_NOT_FOUND",
+          "Data room not found or does not belong to workspace",
+        ),
+      };
+    }
+  }
+
+  if (destination.folderId) {
+    const { data: folder, error } = await supabase
+      .from("folders")
+      .select("id, workspace_id, data_room_id")
+      .eq("id", destination.folderId)
+      .eq("workspace_id", caller.workspaceId)
+      .maybeSingle();
+    if (error) return { ok: false, unavailable: true };
+    if (!folder || (folder.data_room_id ?? null) !== destination.dataRoomId) {
+      return {
+        ok: false,
+        unavailable: false,
+        response: failure(
+          404,
+          "UPLOAD_DESTINATION_NOT_FOUND",
+          "The destination folder no longer exists in this workspace",
+        ),
+      };
+    }
+  }
+
+  return { ok: true };
+};
+
 const STORED_CHECK_FAILURES: Record<
   "missing" | "empty" | "size_mismatch" | "type_mismatch",
   { status: number; code: string; message: (extension: string) => string }
@@ -262,12 +377,24 @@ const STORED_CHECK_FAILURES: Record<
 /**
  * Finishes one uploaded document. Never throws for an expected failure; an
  * unexpected error is caught by the route.
+ *
+ * `caller` (optional): finish for an explicit caller instead of the session
+ * (see the note at the top of this file). The body's `workspaceId` must be
+ * the caller's, and `purpose` must be `upload`.
  */
 export const finishDocumentUpload = async (
   rawBody: unknown,
   deps: FinishUploadDependencies,
+  caller?: ServiceCaller,
 ): Promise<FinishUploadResponse> => {
-  if (!usesServerUploadFinish()) {
+  let explicitCaller: ServiceCaller | null = null;
+  if (caller !== undefined) {
+    const parsedCaller = parseServiceCaller(caller);
+    if (!parsedCaller.ok) {
+      return failure(400, "INVALID_CALLER", "The caller is not valid.");
+    }
+    explicitCaller = parsedCaller.caller;
+  } else if (!usesServerUploadFinish()) {
     return failure(
       409,
       UPLOAD_FINISH_CLIENT_MODE_CODE,
@@ -280,24 +407,45 @@ export const finishDocumentUpload = async (
     return failure(400, "INVALID_REQUEST", "Invalid request");
   }
   const request = parsed.data;
-  const { workspaceId, storagePath } = request;
+  const { storagePath } = request;
 
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-    error: userError,
-  } = await supabase.auth.getUser();
-  if (userError || !user) {
-    return failure(401, "UNAUTHORIZED", "Unauthorized");
+  let access: FinishAccess;
+  if (explicitCaller) {
+    if (
+      request.workspaceId.toLowerCase() !== explicitCaller.workspaceId ||
+      request.purpose !== "upload"
+    ) {
+      return failure(400, "INVALID_REQUEST", "Invalid request");
+    }
+    // The caller's own (lower-cased) id, as the intent and the path carry it.
+    request.workspaceId = explicitCaller.workspaceId;
+    access = {
+      kind: "caller",
+      caller: explicitCaller,
+      userId: explicitCaller.userId,
+    };
+  } else {
+    const supabase = await createSupabaseServerClient();
+    const {
+      data: { user },
+      error: userError,
+    } = await supabase.auth.getUser();
+    if (userError || !user) {
+      return failure(401, "UNAUTHORIZED", "Unauthorized");
+    }
+    access = { kind: "session", supabase, userId: user.id };
   }
+  const { workspaceId } = request;
+  const userId = access.userId;
 
   // The intent proves the server handed this storage path to this user for
   // this file. Nothing is deleted before it is verified.
   const intentCheck = verifyDocumentUploadIntent({
     intentToken: request.intentToken,
-    userId: user.id,
+    userId,
     workspaceId,
     storagePath,
+    ...(explicitCaller ? { caller: explicitCaller } : {}),
   });
   if (!intentCheck.ok) {
     return failure(intentCheck.status, intentCheck.code, intentCheck.message);
@@ -324,7 +472,7 @@ export const finishDocumentUpload = async (
     claim = await claimUploadCompletion({
       storagePath,
       workspaceId,
-      userId: user.id,
+      userId,
       kind: replacing ? "replace" : "insert",
     });
   } catch (error) {
@@ -339,7 +487,7 @@ export const finishDocumentUpload = async (
     );
   }
   if (claim.kind === "completed") {
-    return repeatResponse(supabase, claim.documentId, replacing);
+    return repeatResponse(access, claim.documentId, replacing);
   }
   if (claim.kind === "busy") {
     return retryable(
@@ -352,8 +500,7 @@ export const finishDocumentUpload = async (
   const claimToken = claim.claimToken;
   try {
     return await finishClaimedUpload({
-      supabase,
-      userId: user.id,
+      access,
       request,
       intent,
       destination,
@@ -376,16 +523,15 @@ export const finishDocumentUpload = async (
 };
 
 const finishClaimedUpload = async (params: {
-  supabase: UserClient;
-  userId: string;
+  access: FinishAccess;
   request: FinishUploadRequest;
   intent: DocumentUploadIntent;
   destination: UploadDestination;
   claimToken: string;
   deps: FinishUploadDependencies;
 }): Promise<FinishUploadResponse> => {
-  const { supabase, userId, request, intent, destination, claimToken, deps } =
-    params;
+  const { access, request, intent, destination, claimToken, deps } = params;
+  const userId = access.userId;
   const { workspaceId, storagePath } = request;
   const replacing = intent.replaceDocumentId !== null;
 
@@ -463,19 +609,22 @@ const finishClaimedUpload = async (params: {
   });
   if (existingId) {
     await complete(existingId);
-    return repeatResponse(supabase, existingId, replacing);
+    return repeatResponse(access, existingId, replacing);
   }
 
   // Edit right on the destination.
-  const access = await checkEditRight(
-    supabase,
-    workspaceId,
-    destination.dataRoomId,
-  );
-  if (access.status === "unavailable") {
+  const editRight =
+    access.kind === "session"
+      ? await checkEditRight(
+          access.supabase,
+          workspaceId,
+          destination.dataRoomId,
+        )
+      : await checkCallerEditRight(access.caller, destination.dataRoomId);
+  if (editRight.status === "unavailable") {
     console.error("[finish-upload] permission check failed", {
       workspaceId,
-      error: access.error,
+      error: editRight.error,
     });
     return giveBack(
       retryable(
@@ -485,28 +634,37 @@ const finishClaimedUpload = async (params: {
       ),
     );
   }
-  if (access.status === "denied") {
+  if (editRight.status === "denied") {
     return refuse(
       failure(403, "FORBIDDEN", "Forbidden: Insufficient permissions"),
     );
   }
 
   // Destination folder or room in this workspace.
-  const destinationCheck = await checkDestination(
-    supabase,
-    workspaceId,
-    destination,
-  );
+  const destinationCheck =
+    access.kind === "session"
+      ? await checkDestination(access.supabase, workspaceId, destination)
+      : await checkCallerDestination(access.caller, destination);
   if (!destinationCheck.ok) {
     return destinationCheck.unavailable
       ? unavailable()
       : refuse(destinationCheck.response);
   }
 
-  // The document being replaced, if any.
+  // The document being replaced, if any. A caller never replaces: the
+  // versioning service runs only for a session.
   let currentDocumentSizeBytes: number | null = null;
-  if (intent.replaceDocumentId) {
-    const { data: target, error } = await supabase
+  if (intent.replaceDocumentId && access.kind === "caller") {
+    return refuse(
+      failure(
+        400,
+        "REPLACEMENT_NOT_SUPPORTED",
+        "Replacing a document is not available here",
+      ),
+    );
+  }
+  if (intent.replaceDocumentId && access.kind === "session") {
+    const { data: target, error } = await access.supabase
       .from("documents")
       .select("id, workspace_id, data_room_id, size_bytes, storage_path")
       .eq("id", intent.replaceDocumentId)
@@ -585,7 +743,50 @@ const finishClaimedUpload = async (params: {
     request.purpose === "redaction" ? (request.numPages ?? null) : null;
 
   let document: FinishedDocument;
-  if (intent.replaceDocumentId) {
+  if (access.kind === "caller") {
+    const recorded = await recordCallerDocument({
+      caller: access.caller,
+      destination,
+      storagePath,
+      title: intent.filename,
+      fileType: extension,
+      sizeBytes: stored.sizeBytes,
+      numPages,
+      conversionStatus,
+    });
+    if (recorded.kind === "refused") return refuse(recorded.response);
+    if (recorded.kind === "unavailable") return giveBack(recorded.response);
+    if (recorded.kind === "ambiguous") {
+      // The insert may have committed.
+      const nowRecorded = await findDocumentByStoragePath({
+        workspaceId,
+        storagePath,
+      }).catch(() => null);
+      if (!nowRecorded) {
+        return giveBack(
+          retryable(500, "UPLOAD_FINISH_FAILED", "Failed to index document"),
+        );
+      }
+      document = {
+        id: nowRecorded,
+        folderId: destination.folderId,
+        dataRoomId: destination.dataRoomId,
+        conversionStatus,
+      };
+    } else {
+      document = recorded.document;
+      if (recorded.replayed) {
+        // Recorded by an earlier finish of the same object.
+        await complete(document.id);
+        return success({
+          document,
+          replaced: false,
+          repeated: true,
+          conversionStarted: false,
+        });
+      }
+    }
+  } else if (intent.replaceDocumentId) {
     const replaced = await recordReplacement({
       workspaceId,
       documentId: intent.replaceDocumentId,
@@ -620,7 +821,7 @@ const finishClaimedUpload = async (params: {
       document = replaced.document;
     }
   } else {
-    const { data: inserted, error: insertError } = await supabase
+    const { data: inserted, error: insertError } = await access.supabase
       .from("documents")
       .insert({
         workspace_id: workspaceId,
@@ -715,7 +916,10 @@ const finishClaimedUpload = async (params: {
       workspaceId,
       documentId: document.id,
       dataRoomId: document.dataRoomId,
-      actor: { type: "member", userId },
+      actor:
+        access.kind === "caller"
+          ? callerAuditActor(access.caller)
+          : { type: "member", userId },
     }),
   );
 
@@ -725,6 +929,234 @@ const finishClaimedUpload = async (params: {
     repeated: false,
     conversionStarted,
   });
+};
+
+// ---------------------------------------------------------------------------
+// Recording a caller's upload
+// ---------------------------------------------------------------------------
+
+/**
+ * `insert_uploaded_document_for_caller` from
+ * 20261222100200_folder_document_services.sql, through a narrow local schema
+ * (the generated database types are regenerated once at integration).
+ */
+type CallerUploadDatabase = {
+  public: {
+    Tables: Record<string, never>;
+    Views: Record<string, never>;
+    Functions: {
+      insert_uploaded_document_for_caller: {
+        Args: {
+          p_user_id: string;
+          p_actor: Json;
+          p_workspace_id: string;
+          p_data_room_id: string | null;
+          p_folder_id: string | null;
+          p_title: string;
+          p_file_type: string;
+          p_storage_path: string;
+          p_size_bytes: number;
+          p_num_pages: number | null;
+          p_conversion_status: string;
+        };
+        Returns: Json;
+      };
+    };
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+};
+
+const callerUploadAnswerSchema = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true),
+    replayed: z.boolean(),
+    document: z.object({
+      id: z.string(),
+      folder_id: z.string().nullable(),
+      data_room_id: z.string().nullable(),
+      conversion_status: z.string(),
+    }),
+  }),
+  z.object({ ok: z.literal(false), code: z.string(), message: z.string() }),
+]);
+
+/** Refusals of the SQL function, as finish-upload answers them. */
+const CALLER_UPLOAD_REFUSALS: Record<
+  string,
+  { status: number; code: string; error: string }
+> = {
+  FORBIDDEN: {
+    status: 403,
+    code: "FORBIDDEN",
+    error: "Forbidden: Insufficient permissions",
+  },
+  NOT_FOUND: {
+    status: 404,
+    code: "UPLOAD_DESTINATION_NOT_FOUND",
+    error: "The destination folder no longer exists in this workspace",
+  },
+  DOCUMENT_NAME_TAKEN: {
+    status: 409,
+    code: "DOCUMENT_NAME_TAKEN",
+    error: "A document with this name already exists in this location.",
+  },
+  DELETION_IN_PROGRESS: {
+    status: 409,
+    code: "UPLOAD_DESTINATION_DELETING",
+    error: "The destination is being deleted.",
+  },
+  INVALID_INPUT: {
+    status: 400,
+    code: "UPLOAD_INTENT_MISMATCH",
+    error: "Upload intent does not match this upload",
+  },
+  INVALID_CALLER: {
+    status: 400,
+    code: "INVALID_CALLER",
+    error: "The caller is not valid.",
+  },
+};
+
+type CallerDocumentRecord =
+  | { kind: "recorded"; document: FinishedDocument; replayed: boolean }
+  | { kind: "refused"; response: FinishUploadResponse }
+  | { kind: "unavailable"; response: FinishUploadResponse }
+  | { kind: "ambiguous" };
+
+const recordCallerDocument = async (params: {
+  caller: ServiceCaller;
+  destination: UploadDestination;
+  storagePath: string;
+  title: string;
+  fileType: string;
+  sizeBytes: number;
+  numPages: number | null;
+  conversionStatus: string;
+}): Promise<CallerDocumentRecord> => {
+  const { caller } = params;
+  try {
+    const client =
+      createSupabaseServiceClient() as unknown as SupabaseClient<CallerUploadDatabase>;
+    const { data, error } = await client.rpc(
+      "insert_uploaded_document_for_caller",
+      {
+        p_user_id: caller.userId,
+        p_actor: callerAuditActorJson(caller),
+        p_workspace_id: caller.workspaceId,
+        p_data_room_id: params.destination.dataRoomId,
+        p_folder_id: params.destination.folderId,
+        p_title: params.title,
+        p_file_type: params.fileType,
+        p_storage_path: params.storagePath,
+        p_size_bytes: params.sizeBytes,
+        p_num_pages: params.numPages,
+        p_conversion_status: params.conversionStatus,
+      },
+    );
+    if (error) {
+      console.error("[finish-upload] caller document insert failed", {
+        workspaceId: caller.workspaceId,
+        code: error.code ?? null,
+      });
+      return { kind: "ambiguous" };
+    }
+    const answer = callerUploadAnswerSchema.safeParse(data);
+    if (!answer.success) {
+      console.error("[finish-upload] caller document insert: bad answer", {
+        workspaceId: caller.workspaceId,
+      });
+      return { kind: "ambiguous" };
+    }
+    if (!answer.data.ok) {
+      const rule = CALLER_UPLOAD_REFUSALS[answer.data.code];
+      if (!rule) {
+        console.error("[finish-upload] caller document insert refused", {
+          workspaceId: caller.workspaceId,
+          code: answer.data.code,
+        });
+        return {
+          kind: "unavailable",
+          response: retryable(
+            500,
+            "UPLOAD_FINISH_FAILED",
+            "Failed to index document",
+          ),
+        };
+      }
+      return {
+        kind: "refused",
+        response: failure(rule.status, rule.code, rule.error),
+      };
+    }
+    return {
+      kind: "recorded",
+      document: toFinishedDocument(answer.data.document),
+      replayed: answer.data.replayed,
+    };
+  } catch (error) {
+    console.error("[finish-upload] caller document insert failed", {
+      workspaceId: caller.workspaceId,
+      error,
+    });
+    return { kind: "ambiguous" };
+  }
+};
+
+export type CallerUploadFinishInput = {
+  storagePath: string;
+  intentToken: string;
+};
+
+export type CallerFinishedUpload = {
+  document: FinishedDocument;
+  /** True when an earlier finish of the same upload recorded the document. */
+  repeated: boolean;
+  /** True when this finish started the document's conversion. */
+  conversionStarted: boolean;
+};
+
+/**
+ * `finishDocumentUpload` for an explicit caller, as a service result. Safe
+ * to repeat: the same upload always finishes into one document.
+ */
+export const finishDocumentUploadForCaller = async (
+  caller: ServiceCaller,
+  input: CallerUploadFinishInput,
+  deps: FinishUploadDependencies,
+): Promise<ServiceResult<CallerFinishedUpload>> => {
+  const parsedCaller = parseServiceCaller(caller);
+  if (!parsedCaller.ok) return parsedCaller;
+  const result = await finishDocumentUpload(
+    {
+      workspaceId: parsedCaller.caller.workspaceId,
+      storagePath: input.storagePath,
+      intentToken: input.intentToken,
+      purpose: "upload",
+    },
+    deps,
+    parsedCaller.caller,
+  );
+  const body = result.body as {
+    ok?: boolean;
+    code?: unknown;
+    error?: unknown;
+    document?: FinishedDocument;
+    repeated?: boolean;
+    conversionStarted?: boolean;
+  };
+  if (result.status === 200 && body.ok === true && body.document) {
+    return serviceOk({
+      document: body.document,
+      repeated: body.repeated === true,
+      conversionStarted: body.conversionStarted === true,
+    });
+  }
+  return serviceFailure(
+    result.status,
+    typeof body.code === "string" ? body.code : "UPLOAD_FINISH_FAILED",
+    typeof body.error === "string" ? body.error : "Upload failed",
+  );
 };
 
 type ReplacementResult =
