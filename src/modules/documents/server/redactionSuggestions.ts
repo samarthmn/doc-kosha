@@ -997,6 +997,10 @@ export const applyRedactionSuggestions = async (
       );
     }
 
+    // The bytes that are saved, copied before the engine reads the output
+    // again (so a provider that transfers its input cannot empty them).
+    const bytes = new Uint8Array(redacted.pdfBytes.slice(0));
+
     // 3. No readable text may remain inside an approved region.
     const textFailure = await checkRedactedText(
       deps.provider ?? documentProcessingProvider,
@@ -1024,7 +1028,6 @@ export const applyRedactionSuggestions = async (
       ),
     });
     const bucket = inRoom ? DATA_ROOM_STORAGE_BUCKET_NAME : STORAGE_BUCKET_NAME;
-    const bytes = new Uint8Array(redacted.pdfBytes);
     const put = await (deps.put ?? putBuffer)({
       logicalBucket: bucket,
       path: storagePath,

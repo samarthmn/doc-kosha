@@ -33,10 +33,10 @@ import { downloadToBufferBounded } from "@/server/storage";
 // processing limit and the deadline, and runs the engine. Nothing is saved
 // here.
 
-export const REDACTION_MAX_AREAS = 800;
+const REDACTION_MAX_AREAS = 800;
 
 /** One region: zero-based page, percent of the page as displayed. */
-export const redactionAreaSchema = z.object({
+const redactionAreaSchema = z.object({
   pageIndex: z.number().int().min(0),
   left: z.number().finite().min(0).max(100),
   top: z.number().finite().min(0).max(100),
