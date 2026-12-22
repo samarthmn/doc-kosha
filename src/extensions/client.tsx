@@ -5,11 +5,13 @@ import type {
   ClientExtensionManifest,
   ClientExtensionScreen,
   ExtensionSlotContexts,
+  ExtensionSlotEntry,
   ExtensionSlotId,
   ExtensionViewerLanguage,
 } from "@dockosha/extension-api";
 import {
   Component,
+  Fragment,
   type ErrorInfo,
   type ReactElement,
   type ReactNode,
@@ -22,7 +24,8 @@ import { readManifestExport, validateClientManifest } from "./validate";
  * The app's browser side of the add-on seam. Without an add-on,
  * `@dockosha/premium/client` is the empty stub in `src/extensions/none/`, so
  * every slot renders nothing and no screen exists. An invalid or incompatible
- * manifest is logged once and treated as no add-on.
+ * manifest is logged once and treated as no add-on; a malformed version-2
+ * slot entry is logged once and left out.
  */
 
 const NO_SCREENS: readonly ClientExtensionScreen[] = [];
@@ -45,6 +48,11 @@ const load = (): ClientExtensionManifest | null => {
       `[extensions] ignoring the linked add-on: ${result.reason}. The app runs without it.`,
     );
     return null;
+  }
+  for (const warning of result.warnings) {
+    console.warn(
+      `[extensions] dropped part of add-on ${result.manifest.id}: ${warning}`,
+    );
   }
   return result.manifest;
 };
@@ -85,39 +93,99 @@ class ExtensionErrorBoundary extends Component<
   }
 }
 
+/** A slot's entries in order: none, one, or (version 2) a list. */
+export const getExtensionSlotEntries = <Id extends ExtensionSlotId>(
+  id: Id,
+): readonly ExtensionSlotEntry<Id>[] => {
+  const value = getClientExtension()?.slots?.[id] as
+    ExtensionSlotEntry<Id> | readonly ExtensionSlotEntry<Id>[] | undefined;
+  if (!value) return [];
+  return Array.isArray(value) ? value : [value as ExtensionSlotEntry<Id>];
+};
+
+/** A slot's entries, for a host screen that lays them out itself (tabs). */
+export const useExtensionSlotEntries = <Id extends ExtensionSlotId>(
+  id: Id,
+): readonly ExtensionSlotEntry<Id>[] => getExtensionSlotEntries(id);
+
+type ExtensionSlotEntryViewProps<Id extends ExtensionSlotId> = {
+  id: Id;
+  entry: ExtensionSlotEntry<Id>;
+  context: ExtensionSlotContexts[Id];
+};
+
+/**
+ * One slot entry inside its own error boundary: a failing entry renders
+ * nothing and leaves the screen and the other entries alone.
+ */
+export function ExtensionSlotEntryView<Id extends ExtensionSlotId>({
+  id,
+  entry,
+  context,
+}: ExtensionSlotEntryViewProps<Id>) {
+  const SlotComponent = entry.component;
+  const label = entry.id ? `slot ${id} (${entry.id})` : `slot ${id}`;
+  return (
+    <ExtensionErrorBoundary label={label} fallback={null}>
+      <SlotComponent context={context} />
+    </ExtensionErrorBoundary>
+  );
+}
+
 type ExtensionSlotElementProps<Id extends ExtensionSlotId> = {
   id: Id;
   context: ExtensionSlotContexts[Id];
   /**
    * Lets the host screen wrap the add-on's control, for example in the paid
-   * feature gate for `feature`. Called only when the add-on fills the slot.
+   * feature gate for `feature`. Called once per entry, only when the add-on
+   * fills the slot.
    */
-  wrap?: (element: ReactElement, entry: { feature?: string }) => ReactNode;
+  wrap?: (
+    element: ReactElement,
+    entry: { feature?: string; id?: string; label?: string },
+  ) => ReactNode;
 };
 
 /**
- * A place in an existing screen where the add-on may put a control. Renders
- * nothing without an add-on, so the screen never shows an empty button.
+ * A place in an existing screen where the add-on may put controls, rendered
+ * in order. Renders nothing without an add-on, so the screen never shows an
+ * empty button.
  */
 export function ExtensionSlot<Id extends ExtensionSlotId>({
   id,
   context,
   wrap,
 }: ExtensionSlotElementProps<Id>) {
-  const entry = getClientExtension()?.slots?.[id];
-  if (!entry) return null;
-  const SlotComponent = entry.component;
-  const element = (
-    <ExtensionErrorBoundary label={`slot ${id}`} fallback={null}>
-      <SlotComponent context={context} />
-    </ExtensionErrorBoundary>
+  const entries = getExtensionSlotEntries(id);
+  if (entries.length === 0) return null;
+  const rendered = entries.map((entry, index) => {
+    const element = (
+      <ExtensionSlotEntryView id={id} entry={entry} context={context} />
+    );
+    return {
+      key: entry.id ?? String(index),
+      node: wrap
+        ? wrap(element, {
+            feature: entry.feature,
+            id: entry.id,
+            label: entry.label,
+          })
+        : element,
+    };
+  });
+  if (rendered.length === 1) return <>{rendered[0].node}</>;
+  return (
+    <>
+      {rendered.map(({ key, node }) => (
+        <Fragment key={key}>{node}</Fragment>
+      ))}
+    </>
   );
-  return wrap ? <>{wrap(element, { feature: entry.feature })}</> : element;
 }
 
 /** Whether the add-on fills a slot. */
 export const useExtensionSlotFilled = (id: ExtensionSlotId): boolean =>
-  Boolean(getClientExtension()?.slots?.[id]);
+  getExtensionSlotEntries(id).length > 0;
 
 /** Screen components from the add-on's client entry. */
 export const useExtensionScreens = (): readonly ClientExtensionScreen[] =>
