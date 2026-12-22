@@ -8,8 +8,8 @@ import { cn } from "@/lib/utils";
 import type { PaidFeature } from "@/modules/billing/features";
 
 // Every word of the upgrade prompt lives here, so a wording change is a text
-// change in this one place. The text is the owner's approved wording (Sprint 3,
-// decision 1); use it exactly.
+// change in this one place. The audit export text is the owner's approved
+// wording (Sprint 3, decision 1); use it exactly.
 
 type UpgradePromptFeatureText = {
   /** Shown to an owner whose plan does not include the feature. */
@@ -28,6 +28,25 @@ export const UPGRADE_PROMPT_TEXT: Readonly<
     body: "Download a copy of your workspace activity for reporting and record keeping. Available on Essential, Plus and Max, including the Essential free trial.",
     nonOwner:
       "Only the workspace owner can export audit logs or manage the subscription.",
+  },
+  // Pre-AI paid-only features: a trial does not include them.
+  rest_api: {
+    title: "Automate your workspace with the REST API",
+    body: "Use API keys to manage rooms, files, links and analytics from your own tools. Available on paid Essential, Plus and Max subscriptions. Not included in the free trial.",
+    nonOwner:
+      "Only the workspace owner can set up API access or manage the subscription.",
+  },
+  mcp_access: {
+    title: "Connect AI assistants with MCP",
+    body: "Let approved assistants work with your workspace through MCP. Available on paid Essential, Plus and Max subscriptions. Not included in the free trial.",
+    nonOwner:
+      "Only the workspace owner can set up MCP access or manage the subscription.",
+  },
+  ai_processing: {
+    title: "Process documents with AI",
+    body: "Run AI document processing in your workspace. Available on paid Essential, Plus and Max subscriptions. Not included in the free trial.",
+    nonOwner:
+      "Only the workspace owner can turn on AI processing or manage the subscription.",
   },
 };
 
