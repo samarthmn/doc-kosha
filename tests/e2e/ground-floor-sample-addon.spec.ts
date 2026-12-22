@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import Stripe from "stripe";
 import type { Database } from "../../src/types/generated/supabase";
 import { getAuthUserIdByEmail, insertDataRoom } from "./helpers/db";
 import { getE2EEnv } from "./helpers/env";
@@ -265,5 +266,70 @@ test.describe("Ground floor: the sample add-on's seven extension points @sample-
     expect(
       (await page.request.get("/api/x/sample/viewer-text/it")).status(),
     ).toBe(400);
+  });
+
+  // Pre-AI (DK-82), item 6 (a): extension API 2 adds a settings tab, a route
+  // under /api/v1 and a billing event handler.
+  test("8 version 2: the settings tab, the /api/v1 route and the billing handler answer", async () => {
+    const api = await page.request.get("/api/v1/sample/ping");
+    expect(api.status()).toBe(200);
+    expect(await api.json()).toMatchObject({
+      ok: true,
+      addon: "sample",
+      revision: "sample-1",
+    });
+    expect(api.headers()["x-dockosha-api-version"]).toBe("1");
+    expect(api.headers()["x-request-id"]).toBeTruthy();
+
+    await page.goto("/settings?tab=addon-sample");
+    const tab = page.getByTestId("sample-addon-settings-tab");
+    await expect(tab).toBeVisible({ timeout: 30_000 });
+    await expect(tab).toContainText("You own this workspace.");
+    await tab.getByRole("button", { name: "Check the API route" }).click();
+    await expect(
+      tab
+        .getByRole("status")
+        .filter({ hasText: "API route answered (sample-1" }),
+    ).toBeVisible();
+
+    // A signed checkout event the sample started reaches its handler after
+    // Core's own work; the handler only logs it (checked in the run's log).
+    const text = readFileSync(".env.local", "utf8");
+    const secret =
+      process.env.STRIPE_WEBHOOK_SECRET ??
+      text.match(/^STRIPE_WEBHOOK_SECRET=["']?([^"'\n]+)/m)?.[1];
+    test.skip(!secret, "no local STRIPE_WEBHOOK_SECRET");
+    const eventId = `evt_sample_${randomUUID().replace(/-/g, "")}`;
+    const payload = JSON.stringify({
+      id: eventId,
+      object: "event",
+      type: "checkout.session.completed",
+      api_version: "2025-11-17.clover",
+      created: Math.floor(Date.now() / 1000),
+      data: {
+        object: {
+          id: `cs_test_sample_${randomUUID().replace(/-/g, "")}`,
+          object: "checkout.session",
+          mode: "payment",
+          payment_status: "paid",
+          status: "complete",
+          livemode: false,
+          metadata: { workspace_id: workspaceId, dockosha_addon_id: "sample" },
+        },
+      },
+    });
+    const signer = new Stripe("sk_test_simulated_signer");
+    const res = await page.request.post("/stripe/webhook/v1", {
+      headers: {
+        "stripe-signature": signer.webhooks.generateTestHeaderString({
+          payload,
+          secret: secret as string,
+        }),
+        "content-type": "application/json",
+      },
+      data: payload,
+    });
+    expect(res.status()).toBe(200);
+    console.log(`[hook-trigger] billing checkout.session.completed ${eventId}`);
   });
 });
