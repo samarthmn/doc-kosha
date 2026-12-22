@@ -96,11 +96,80 @@ const SampleAuditAction = ({ context }) => {
   );
 };
 
+const SampleSettingsTab = ({ context }) => {
+  const [ping, setPing] = useState({ kind: "idle" });
+  const runPing = async () => {
+    setPing({ kind: "loading" });
+    try {
+      const response = await fetch("/api/v1/sample/ping");
+      if (response.status === 404) {
+        setPing({ kind: "not-served" });
+        return;
+      }
+      if (!response.ok) throw new Error(String(response.status));
+      const body = await response.json();
+      setPing({
+        kind: "done",
+        revision: body.revision,
+        requestId: response.headers.get("x-request-id") ?? "none",
+      });
+    } catch {
+      setPing({ kind: "error" });
+    }
+  };
+  return h(
+    "section",
+    {
+      className: "border-border bg-card space-y-4 rounded-lg border p-4 sm:p-6",
+      "aria-labelledby": "sample-addon-settings-title",
+      "data-testid": "sample-addon-settings-tab",
+    },
+    h(
+      "h2",
+      {
+        id: "sample-addon-settings-title",
+        className: "text-foreground text-lg font-semibold",
+      },
+      "Sample add-on",
+    ),
+    h(
+      "p",
+      { className: "text-muted-foreground text-sm" },
+      `This tab comes from the public sample add-on. ${
+        context.isOwner
+          ? "You own this workspace."
+          : "You are a member of this workspace."
+      }`,
+    ),
+    h(
+      "button",
+      {
+        type: "button",
+        className: `${buttonClass} px-3 py-2 disabled:opacity-60`,
+        onClick: runPing,
+        disabled: ping.kind === "loading",
+      },
+      ping.kind === "loading" ? "Checking…" : "Check the API route",
+    ),
+    h(
+      "p",
+      { className: "text-muted-foreground text-sm", role: "status" },
+      ping.kind === "done"
+        ? `API route answered (${ping.revision}, request ${ping.requestId}).`
+        : null,
+      ping.kind === "not-served"
+        ? "The API is not served (REST_API is off)."
+        : null,
+      ping.kind === "error" ? "The API route did not answer." : null,
+    ),
+  );
+};
+
 export const manifest = {
   id: "sample",
-  apiVersion: 1,
+  apiVersion: 2,
   revision: "sample-1",
-  features: ["sample_feature"],
+  features: ["sample_feature", "rest_api"],
   viewerMessages,
   screens: [
     { id: "sample-home", component: SampleHomeScreen },
@@ -108,5 +177,8 @@ export const manifest = {
   ],
   slots: {
     "audit-log.actions": { component: SampleAuditAction },
+    "settings.tabs": [
+      { id: "sample", label: "Sample add-on", component: SampleSettingsTab },
+    ],
   },
 };

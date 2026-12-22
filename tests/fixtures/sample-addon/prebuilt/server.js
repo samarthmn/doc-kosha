@@ -1,4 +1,4 @@
-/* global Response */
+/* global Response, crypto */
 // Compiled by hand from ../src/server.ts. Keep the two in step.
 import { viewerMessages } from "./messages.js";
 
@@ -6,11 +6,39 @@ const ADDON_ID = "sample";
 const REVISION = "sample-1";
 const LANGUAGES = ["en", "fr", "es", "de"];
 
+const isRecord = (value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const apiV1Headers = () => ({
+  "X-Request-Id": crypto.randomUUID(),
+  "X-DocKosha-Api-Version": "1",
+});
+
+const ownsBillingEvent = (object) => {
+  const metadata = object.metadata;
+  return isRecord(metadata) && metadata.dockosha_addon_id === ADDON_ID;
+};
+
+const onCheckoutCompleted = (event, { host }) => {
+  if (!ownsBillingEvent(event.object)) {
+    host.log.info("billing event ignored", {
+      eventId: event.id,
+      type: event.type,
+    });
+    return;
+  }
+  host.log.info("billing event received", {
+    eventId: event.id,
+    type: event.type,
+    workspaceId: event.workspaceId,
+  });
+};
+
 export const manifest = {
   id: ADDON_ID,
-  apiVersion: 1,
+  apiVersion: 2,
   revision: REVISION,
-  features: ["sample_feature"],
+  features: ["sample_feature", "rest_api"],
   viewerMessages,
 
   routes: [
@@ -62,6 +90,16 @@ export const manifest = {
         return Response.json({ sent: true });
       },
     },
+    {
+      method: "GET",
+      prefix: "v1",
+      path: "sample/ping",
+      handler: () =>
+        Response.json(
+          { ok: true, addon: ADDON_ID, revision: REVISION, api_version: 1 },
+          { headers: apiV1Headers() },
+        ),
+    },
   ],
 
   screens: [
@@ -104,5 +142,9 @@ export const manifest = {
         text: "This message comes from the DocKosha sample add-on.",
       }),
     },
+  },
+
+  billingEventHandlers: {
+    "checkout.session.completed": onCheckoutCompleted,
   },
 };
