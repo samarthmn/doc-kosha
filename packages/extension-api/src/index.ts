@@ -369,10 +369,18 @@ export type ExtensionDocumentVersion = {
   title: string;
   fileType: string;
   sizeBytes: number;
+  /** When this version became the document's current file. */
   createdAt: string;
   /** When this version was replaced; null for the current version. */
   replacedAt: string | null;
+  /**
+   * `current`; `available` for a previous version whose file is kept;
+   * `pruned` for one whose file was removed by the workspace's version limit.
+   */
+  state: ExtensionDocumentVersionState;
 };
+
+export type ExtensionDocumentVersionState = "current" | "available" | "pruned";
 
 /** Where documents live: the workspace's own documents, or one room. */
 export type ExtensionDocumentLocation =
@@ -438,6 +446,10 @@ export type ExtensionDocumentsService = {
     { documentId: string; folderId: string | null },
     { document: ExtensionDocument }
   >;
+  /**
+   * The current version first, then previous versions newest first (by
+   * `replacedAt`, as the app's version history lists them).
+   */
   versions: ServiceOperation<
     { documentId: string } & ServicePageRequest,
     { page: ServicePage<ExtensionDocumentVersion> }
