@@ -316,8 +316,8 @@
         }
       ]
     },
-    "e2e": {
-      "name": "E2E",
+    "e2e-1": {
+      "name": "E2E 1 of 2",
       "if": "github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main'))",
       "runs-on": "ubuntu-latest",
       "timeout-minutes": 45,
@@ -390,8 +390,95 @@
           "run": "pnpm exec playwright install --with-deps chromium webkit"
         },
         {
-          "name": "Run unit tests and the default Playwright suite",
-          "run": "pnpm e2e"
+          "name": "Install pdftotext",
+          "run": "sudo apt-get install --yes --no-install-recommends poppler-utils"
+        },
+        {
+          "name": "Run this part of the default Playwright suite",
+          "run": "pnpm exec playwright test --grep-invert @engine --shard=1/2"
+        }
+      ]
+    },
+    "e2e-2": {
+      "name": "E2E 2 of 2",
+      "if": "github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main'))",
+      "runs-on": "ubuntu-latest",
+      "timeout-minutes": 45,
+      "env": {
+        "NEXT_PUBLIC_APP_URL": "http://localhost:3000",
+        "NEXT_PUBLIC_ENABLE_PRODUCT_GUIDES": "false",
+        "NEXT_PUBLIC_APP_ENV": "local",
+        "NEXT_PUBLIC_SUPABASE_URL": "http://localhost:54321",
+        "NEXT_PUBLIC_SUPABASE_ANON_KEY": "ci-public-placeholder",
+        "SUPABASE_SERVICE_ROLE_KEY": "ci-public-placeholder",
+        "NEXT_PUBLIC_GOOGLE_CLIENT_ID": "ci-public-placeholder",
+        "R2_ENDPOINT": "http://localhost:9000",
+        "R2_REGION": "us-east-1",
+        "R2_ACCESS_KEY_ID": "minioadmin",
+        "R2_SECRET_ACCESS_KEY": "minioadmin",
+        "R2_BUCKET": "dockosha",
+        "SMTP_HOST": "127.0.0.1",
+        "SMTP_PORT": "54325",
+        "SENDER_EMAIL": "ci@example.com",
+        "NOTIFICATION_SENDER_EMAIL": "ci@example.com",
+        "FOUNDER_SENDER_EMAIL": "ci@example.com",
+        "COOKIE_SECRET": "ci-cookie-secret-placeholder-32-characters",
+        "COMMENTS_AUTHOR_SECRET": "ci-comments-secret-placeholder-32-chars",
+        "PLAYWRIGHT_BASE_URL": "http://localhost:3000"
+      },
+      "steps": [
+        {
+          "name": "Check out source",
+          "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Set up pnpm",
+          "uses": "pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093",
+          "with": {
+            "version": "11.25.0"
+          }
+        },
+        {
+          "name": "Set up Node.js",
+          "uses": "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020",
+          "with": {
+            "node-version": 24,
+            "package-manager-cache": false
+          }
+        },
+        {
+          "name": "Install locked dependencies",
+          "run": "pnpm install --frozen-lockfile --ignore-scripts"
+        },
+        {
+          "name": "Install pinned Supabase CLI",
+          "uses": "supabase/setup-cli@3c2f5e2ae34c34e428e8e206e2c4d21fa2d20fbf",
+          "with": {
+            "version": "2.39.2"
+          }
+        },
+        {
+          "name": "Start E2E backing services",
+          "run": "supabase start\ndocker compose -f docker-compose.r2.yml up -d\nsupabase status -o env > \"$RUNNER_TEMP/supabase.env\"\nAPI_URL=\"$(sed -n 's/^API_URL=//p' \"$RUNNER_TEMP/supabase.env\" | tr -d '\\\"')\"\nANON_KEY=\"$(sed -n 's/^ANON_KEY=//p' \"$RUNNER_TEMP/supabase.env\" | tr -d '\\\"')\"\nSERVICE_ROLE_KEY=\"$(sed -n 's/^SERVICE_ROLE_KEY=//p' \"$RUNNER_TEMP/supabase.env\" | tr -d '\\\"')\"\nMAILPIT_URL=\"$(sed -n 's/^MAILPIT_URL=//p' \"$RUNNER_TEMP/supabase.env\" | tr -d '\\\"')\"\nif test -z \"$MAILPIT_URL\"; then MAILPIT_URL=\"$(sed -n 's/^INBUCKET_URL=//p' \"$RUNNER_TEMP/supabase.env\" | tr -d '\\\"')\"; fi\ntest -n \"$API_URL\" && test -n \"$ANON_KEY\" && test -n \"$SERVICE_ROLE_KEY\" && test -n \"$MAILPIT_URL\"\n{\n  echo \"NEXT_PUBLIC_SUPABASE_URL=$API_URL\"\n  echo \"NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY\"\n  echo \"SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY\"\n  echo \"MAILPIT_BASE_URL=$MAILPIT_URL\"\n} >> \"$GITHUB_ENV\"\ncurl --fail-with-body --retry 10 --retry-delay 2 -H \"apikey: $ANON_KEY\" \"$API_URL/rest/v1/\"\ncurl --fail-with-body --retry 10 --retry-delay 2 http://127.0.0.1:9000/minio/health/live\ndocker compose -f docker-compose.r2.yml ps --status running\n"
+        },
+        {
+          "name": "Check Mailpit UI health",
+          "run": "curl --fail-with-body --retry 10 --retry-delay 2 \"$MAILPIT_BASE_URL/api/v1/messages\""
+        },
+        {
+          "name": "Install Playwright Chromium and WebKit with system packages",
+          "run": "pnpm exec playwright install --with-deps chromium webkit"
+        },
+        {
+          "name": "Install pdftotext",
+          "run": "sudo apt-get install --yes --no-install-recommends poppler-utils"
+        },
+        {
+          "name": "Run this part of the default Playwright suite",
+          "run": "pnpm exec playwright test --grep-invert @engine --shard=2/2"
         }
       ]
     },

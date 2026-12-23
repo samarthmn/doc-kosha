@@ -94,8 +94,8 @@ pnpm build
 The full application checks require the DocYantra packages and the local
 services. For the full local browser suite, start the local services and run
 `pnpm e2e`. Every pull request runs `pnpm lint`, `pnpm typecheck`,
-`pnpm test:unit`, `pnpm build` and `pnpm e2e` as the checks `Lint`,
-`Typecheck`, `Unit tests`, `Build` and `E2E` (see
+`pnpm test:unit`, `pnpm build` and the default Playwright suite as the checks
+`Lint`, `Typecheck`, `Unit tests`, `Build`, `E2E 1 of 2` and `E2E 2 of 2` (see
 [Pull request checks](./testing-docs/TESTING.md#pull-request-checks)).
 Database tests use `supabase test db --local`. To run the app on an
 unreleased DocYantra build, use `pnpm engine:local` and `pnpm engine:release`
