@@ -63,6 +63,7 @@ import {
   type DocumentRedactionDeps,
   type RedactionArea,
 } from "@/modules/documents/server/redaction";
+import { isStoragePathReferenced } from "@/modules/documents/server/uploadCompletions";
 import {
   computeVersionRef,
   isVersionRef,
@@ -355,6 +356,7 @@ export type RedactionSuggestionsDeps = DocumentRedactionDeps & {
   provider?: TextCheckProvider;
   put?: typeof putBuffer;
   remove?: typeof deleteMany;
+  isReferenced?: typeof isStoragePathReferenced;
   replace?: typeof replaceWithVersioning;
   /** Runs hooks and cleanup after the response (Next's `after`). */
   runAfterResponse?: RunAfterResponse;
@@ -918,11 +920,18 @@ export const applyRedactionSuggestions = async (
   };
 
   let uploaded: { bucket: string; path: string } | null = null;
+  /** Deletes the new file, unless a document or a version uses it (DK-82 L3). */
   const discardUpload = async () => {
     if (!uploaded) return;
     const target = uploaded;
     uploaded = null;
     try {
+      // When this check fails, the file is kept: an unused file is harmless.
+      const referenced = await (deps.isReferenced ?? isStoragePathReferenced)({
+        workspaceId,
+        storagePath: target.path,
+      });
+      if (referenced) return;
       await (deps.remove ?? deleteMany)({
         keys: [
           {
@@ -1106,7 +1115,12 @@ export const applyRedactionSuggestions = async (
       ).catch(() => ({ ok: false as const }));
       if (!after.ok || after.row?.storage_path !== storagePath) {
         console.error("[redaction.suggestions] replacement failed", { error });
-        if (after.ok) await discardUpload();
+        // With a third file current, ours may have been saved and replaced
+        // before its archive row was written, so it is kept (DK-82 L3).
+        const notSaved =
+          after.ok &&
+          (!after.row || after.row.storage_path === claim.storagePath);
+        if (notSaved) await discardUpload();
         await release(false, null);
         return serviceServerError("Failed to save the redacted document.");
       }
