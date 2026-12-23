@@ -35,6 +35,7 @@ import { processLogger } from "@/server/processLogger";
 import { computeWindowStart } from "@/server/rateLimit";
 import {
   callerAuditActor,
+  callerAuditActorDisplay,
   callerHasPermission,
   parseServiceCaller,
   serviceFailure,
@@ -1011,6 +1012,7 @@ export const createExtensionAuditHost = (
       const written = await recordServerAuditEvent({
         workspaceId: who.workspaceId,
         actor: callerAuditActor(who),
+        actorDisplay: callerAuditActorDisplay(who),
         eventType: entry.eventType,
         resourceType: entry.resourceType,
         resourceId: entry.resourceId,

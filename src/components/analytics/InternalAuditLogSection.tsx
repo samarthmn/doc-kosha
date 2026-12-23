@@ -61,10 +61,7 @@ import {
   normalizeAuditActorType,
 } from "@/lib/auditActors";
 import { cn } from "@/lib/utils";
-import {
-  actorFilterFor,
-  type AuditLogEntry,
-} from "@/modules/audit-log/auditLogQueries";
+import type { AuditLogEntry } from "@/modules/audit-log/auditLogQueries";
 import {
   useAuditLog,
   useAuditLogActors,
@@ -74,9 +71,11 @@ import {
   AUDIT_TIME_PRESETS,
   actorFilterValue,
   auditActionsForScope,
+  auditActorOptions,
   hasActiveFilters,
   resolveTimeRange,
   timeFilterForPreset,
+  type AuditActorOption,
   type AuditTimeFilter,
   type AuditTimePreset,
 } from "./auditLogFilters";
@@ -395,11 +394,7 @@ type FilterBarProps = {
   onActionsChange: (actions: string[]) => void;
   actor: AuditLogActorFilter | null;
   onActorChange: (actor: AuditLogActorFilter | null) => void;
-  actorOptions: ReadonlyArray<{
-    value: string;
-    filter: AuditLogActorFilter;
-    label: string;
-  }>;
+  actorOptions: readonly AuditActorOption[];
   actorsLoading: boolean;
   actorsError: string | null;
   filtersActive: boolean;
@@ -769,26 +764,7 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
     reload: reloadActors,
   } = useAuditLogActors({ workspaceId, scope });
 
-  const actorOptions = useMemo(
-    () =>
-      actors.map((item) => {
-        const filter = actorFilterFor(item);
-        const name = auditActorLabel({
-          type: item.actor_type,
-          name: item.actor_name,
-          email: item.actor_email,
-          ref: item.actor_ref,
-        });
-        const typeLabel = auditActorTypeLabel(item.actor_type);
-        return {
-          value: actorFilterValue(filter),
-          filter,
-          label:
-            item.actor_type === "unknown" ? name : `${name} (${typeLabel})`,
-        };
-      }),
-    [actors],
-  );
+  const actorOptions = useMemo(() => auditActorOptions(actors), [actors]);
 
   const slotContext = useMemo(
     () => ({ workspaceId, scope, filters }),

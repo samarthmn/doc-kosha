@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
-import { auditActorJson, type AuditActor } from "@/server/audit";
+import {
+  auditActorJson,
+  type AuditActor,
+  type AuditActorDisplay,
+} from "@/server/audit";
 import type { Json } from "@/types/generated/supabase";
 
 // Who is calling a Core service (Pre-AI, item 1).
@@ -36,7 +40,11 @@ const KEY_ACTOR_REF_PATTERN = /^key:[A-Za-z0-9][A-Za-z0-9._-]{0,195}$/;
 const GRANT_ACTOR_REF_PATTERN = /^grant:[A-Za-z0-9][A-Za-z0-9._-]{0,193}$/;
 
 export type ServiceCallerMemberActor = { type: "member"; userId: string };
-export type ServiceCallerKeyActor = { type: "key"; ref: string };
+/**
+ * `name` is the key's display name, saved with each audit entry so the entry
+ * keeps it after the key is gone. Never the key's secret or hash.
+ */
+export type ServiceCallerKeyActor = { type: "key"; ref: string; name?: string };
 export type ServiceCallerAgentActor = { type: "agent"; ref: string };
 
 export type ServiceCallerActor =
@@ -69,6 +77,13 @@ const serviceCallerActorSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("key"),
       ref: z.string().regex(KEY_ACTOR_REF_PATTERN, "Expected key:<keyId>"),
+      // At most what set_audit_actor accepts. A blank name counts as none.
+      name: z
+        .string()
+        .trim()
+        .max(200)
+        .transform((name) => name || undefined)
+        .optional(),
     })
     .strict(),
   z
@@ -239,14 +254,25 @@ export const callerAuditActor = (caller: ServiceCaller): AuditActor => {
 };
 
 /**
+ * The name an audit entry shows for the caller: a key's own name. Kept apart
+ * from `callerAuditActor`, which also names the actor of jobs and hooks. A
+ * member's name comes from the database, and a grant has none yet.
+ */
+export const callerAuditActorDisplay = (
+  caller: ServiceCaller,
+): AuditActorDisplay =>
+  caller.actor.type === "key" ? { name: caller.actor.name ?? null } : {};
+
+/**
  * The jsonb `set_audit_actor(actor jsonb)` accepts for the caller:
- * `{ type: "member", userId }`, `{ type: "key", ref: "key:<id>" }` or
+ * `{ type: "member", userId }`, `{ type: "key", ref: "key:<id>", name? }` or
  * `{ type: "agent", ref: "grant:<id>" }`. Throws on an invalid caller, as
  * `auditActorJson` does; parse untrusted callers first.
  */
 export const callerAuditActorJson = (
   caller: ServiceCaller,
-): { [key: string]: Json } => auditActorJson(callerAuditActor(caller));
+): { [key: string]: Json } =>
+  auditActorJson(callerAuditActor(caller), callerAuditActorDisplay(caller));
 
 // ---------------------------------------------------------------------------
 // Rights checks

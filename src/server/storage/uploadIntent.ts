@@ -70,6 +70,12 @@ type SingleUploadIntent = {
 // presigned URL itself still expires after one hour.
 const INTENT_TTL_MS = 24 * 60 * 60 * 1000;
 
+/** What the intent names: who, never the key's display name. */
+const intentCallerActor = (
+  actor: UploadIntentCallerActor,
+): UploadIntentCallerActor =>
+  actor.type === "key" ? { type: "key", ref: actor.ref } : actor;
+
 /** Same actor: same type and the same user id or reference. */
 const sameCallerActor = (
   left: UploadIntentCallerActor,
@@ -103,7 +109,7 @@ export const signSingleUploadIntent = (
   }
   const payload: CookiePayload = {
     ...intent,
-    ...(caller ? { callerActor: caller.actor } : {}),
+    ...(caller ? { callerActor: intentCallerActor(caller.actor) } : {}),
     kind: "single-upload-intent",
     version: 1,
     exp: Date.now() + INTENT_TTL_MS,

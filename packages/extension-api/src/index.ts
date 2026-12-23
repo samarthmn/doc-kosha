@@ -98,11 +98,13 @@ export type ExtensionTextHelpers = {
 
 /**
  * The audit actor of a service call. `ref` is a short reference such as
- * `key:<keyId>` or `grant:<grantId>`, never a credential.
+ * `key:<keyId>` or `grant:<grantId>`, never a credential. A key's `name` is
+ * its display name (1 to 200 characters), saved with every audit entry the
+ * call writes; without it the entry shows only the reference.
  */
 export type ServiceCallerActor =
   | { type: "member"; userId: string }
-  | { type: "key"; ref: string }
+  | { type: "key"; ref: string; name?: string }
   | { type: "agent"; ref: string };
 
 /** Extra rights the add-on grants the call. Each one defaults to false. */
