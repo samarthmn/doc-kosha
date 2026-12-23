@@ -328,22 +328,6 @@ export const updateDocumentCurrentFromUpload = async (params: {
   return data as DocumentWithScope;
 };
 
-/** Removes a version row this request archived but did not use (its file stays). */
-export const deleteArchivedVersion = async (params: {
-  workspaceId: string;
-  versionId: string;
-}): Promise<void> => {
-  const admin = createSupabaseServiceClient();
-  const { error } = await admin
-    .from("document_versions")
-    .delete()
-    .eq("id", params.versionId)
-    .eq("workspace_id", params.workspaceId);
-  if (error) {
-    throwVersioningRepositoryError(error, "Failed to remove unused version");
-  }
-};
-
 export const updateVersionStates = async (
   updates: Array<{
     id: string;

@@ -12,7 +12,6 @@ import {
   getVersionById,
   getWorkspacePlanId,
   getWorkspaceStorageUsedBytes,
-  deleteArchivedVersion,
   insertArchivedVersion,
   listAvailableVersionsForDocument,
   listHistoryForDocument,
@@ -348,15 +347,8 @@ export const replaceWithVersioning = async (params: {
     };
   }
 
-  const createdVersion = await runVersioningPreMutation(() =>
-    insertArchivedVersion(document),
-  );
-
-  let updatedDocument: Awaited<
-    ReturnType<typeof updateDocumentCurrentFromUpload>
-  >;
-  try {
-    updatedDocument = await runVersioningPreMutation(() =>
+  const replaceCurrent = () =>
+    runVersioningPreMutation(() =>
       updateDocumentCurrentFromUpload({
         documentId: document.id,
         workspaceId: document.workspace_id,
@@ -372,24 +364,39 @@ export const replaceWithVersioning = async (params: {
         expectedStoragePath,
       }),
     );
-  } catch (error) {
-    // Another change replaced the file first: the version archived above
-    // is not this replacement's, so it goes again.
-    if (
-      error instanceof DocumentVersioningError &&
-      error.code === "version_changed"
-    ) {
-      await deleteArchivedVersion({
-        workspaceId: document.workspace_id,
-        versionId: createdVersion.id,
-      }).catch((cleanupError: unknown) => {
-        console.error("[versioning] unused archived version not removed", {
-          versionId: createdVersion.id,
-          error: cleanupError,
-        });
+
+  let createdVersion: Awaited<ReturnType<typeof insertArchivedVersion>> | null;
+  let updatedDocument: Awaited<
+    ReturnType<typeof updateDocumentCurrentFromUpload>
+  >;
+  if (expectedStoragePath !== undefined) {
+    // Guarded replace (DK-82 F5): the conditional update decides first which
+    // of two replacements of the same file wins, and only the winner
+    // archives the previous file. The loser throws `version_changed` before
+    // it archives anything, so it can neither remove an archive nor make the
+    // winner's retention prune the previous version in favour of a copy
+    // that is then removed. The archive is made from the file the update
+    // replaced: the conditional update proved it was still current.
+    updatedDocument = await replaceCurrent();
+    try {
+      createdVersion = await runVersioningPreMutation(() =>
+        insertArchivedVersion(document),
+      );
+    } catch (archiveError) {
+      // The new file is saved and current; the previous one is not in the
+      // history. Its stored file is kept (nothing deletes it).
+      console.error("[versioning] previous version not archived", {
+        documentId: document.id,
+        storagePath: document.storage_path,
+        error: archiveError,
       });
+      createdVersion = null;
     }
-    throw error;
+  } else {
+    createdVersion = await runVersioningPreMutation(() =>
+      insertArchivedVersion(document),
+    );
+    updatedDocument = await replaceCurrent();
   }
 
   const currentVersions = await listAvailableVersionsForDocument(document.id);
@@ -410,7 +417,7 @@ export const replaceWithVersioning = async (params: {
     document: updatedDocument,
     /** The current file before the replacement (item 18's hooks). */
     previousStoragePath: document.storage_path,
-    createdVersionId: createdVersion.id,
+    createdVersionId: createdVersion?.id ?? null,
     pruned: {
       count: retentionPlan.pruned.length,
       ids: retentionPlan.pruned.map((item) => item.id),
