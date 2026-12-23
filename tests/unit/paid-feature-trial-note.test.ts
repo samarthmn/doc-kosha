@@ -27,9 +27,11 @@ test("a plan with a trial lists its installed paid features with the approved tr
   }
 });
 
-// Pre-AI (DK-82), D2: trials do not include REST, MCP or AI processing, so
-// the trial words never show under them, even on the plan with a trial.
-test("paid-only features carry no trial words on the plan with a trial (Pre-AI D2)", () => {
+// Pre-AI (DK-82), round 7 C, D2: trials do not include REST, MCP or AI
+// processing, so on the plan with a trial those features say "Not included in
+// the free trial" (they no longer show the positive trial words, and they are
+// not left blank).
+test("paid-only features say 'not included in the free trial' on the plan with a trial (Pre-AI D2, round 7 C)", () => {
   const listed = listedPaidFeatures("essential", [...PAID_FEATURE_KEYS]);
   const paidOnly = listed.filter((feature) =>
     featureRequiresPaidSubscription(feature.key),
@@ -40,7 +42,11 @@ test("paid-only features carry no trial words on the plan with a trial (Pre-AI D
     "rest_api",
   ]);
   for (const feature of paidOnly) {
-    assert.equal(feature.trialNote, null, feature.key);
+    assert.equal(
+      feature.trialNote,
+      "Not included in the free trial",
+      feature.key,
+    );
   }
 });
 
