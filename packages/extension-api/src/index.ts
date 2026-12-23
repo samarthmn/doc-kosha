@@ -358,7 +358,7 @@ export type ExtensionVersionRef = string;
 export type ExtensionRendition = "original" | "converted";
 
 export type ExtensionConversionStatus =
-  "pending" | "processing" | "completed" | "failed" | (string & {});
+  "pending" | "in_progress" | "completed" | "failed" | (string & {});
 
 export type ExtensionDocument = {
   id: string;
