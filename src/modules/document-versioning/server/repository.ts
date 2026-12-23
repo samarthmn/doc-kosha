@@ -350,10 +350,15 @@ export const updateVersionStates = async (
       pruned_reason: update.prunedReason,
     };
 
+    // Every plan is made from the available rows it read. A row another
+    // replacement pruned meanwhile (its file may be deleted already) stays
+    // pruned: a plan made before that never makes it available again
+    // (DK-82 F11).
     const { error } = await admin
       .from("document_versions")
       .update(payload)
-      .eq("id", update.id);
+      .eq("id", update.id)
+      .eq("state", "available");
 
     if (error) {
       throwVersioningRepositoryError(error, "Failed to update version state");
