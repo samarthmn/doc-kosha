@@ -28,6 +28,23 @@ export const validatePathBelongsToWorkspace = (
   return { ok: true, normalizedPath };
 };
 
+/**
+ * Whether a stored document path lies inside a workspace. Besides the current
+ * `workspaces/{id}/` prefix this accepts the older `{id}/` one, which rows
+ * already in the database may use.
+ */
+export const isStoredPathInWorkspace = (
+  path: string,
+  workspaceId: string,
+): boolean => {
+  const validation = validatePathBelongsToWorkspace(path, workspaceId);
+  if (validation.ok) return true;
+  return (
+    validation.reason === "wrong_workspace" &&
+    normalizeStoragePath(path).startsWith(`${workspaceId}/`)
+  );
+};
+
 const truncateUtf8 = (value: string, maxBytes: number): string => {
   if (maxBytes <= 0) return "";
   if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
