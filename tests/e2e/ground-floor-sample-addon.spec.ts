@@ -46,7 +46,9 @@ const processorSecrets = (): string[] => {
     process.env.COOKIE_SECRET,
   ].filter((value): value is string => Boolean(value));
   try {
-    const text = readFileSync(".env.local", "utf8");
+    const text = existsSync(".env.local")
+      ? readFileSync(".env.local", "utf8")
+      : "";
     for (const key of ["LIFECYCLE_PROCESSOR_SECRET", "COOKIE_SECRET"]) {
       const match = text.match(new RegExp(`^${key}=["']?([^"'\\n]+)`, "m"));
       if (match) secrets.push(match[1]);
@@ -294,7 +296,9 @@ test.describe("Ground floor: the sample add-on's seven extension points @sample-
 
     // A signed checkout event the sample started reaches its handler after
     // Core's own work; the handler only logs it (checked in the run's log).
-    const text = readFileSync(".env.local", "utf8");
+    const text = existsSync(".env.local")
+      ? readFileSync(".env.local", "utf8")
+      : "";
     const secret =
       process.env.STRIPE_WEBHOOK_SECRET ??
       text.match(/^STRIPE_WEBHOOK_SECRET=["']?([^"'\n]+)/m)?.[1];
