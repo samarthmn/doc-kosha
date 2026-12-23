@@ -335,7 +335,9 @@ policies: only the service role reads or writes it, through the functions in
   development the cron job makes no call (the local vault holds no
   `project_url` or `lifecycle_processor_secret`), and the dev server ticks
   every 10 seconds itself (not under Playwright, where tests call the route
-  with `"wait": true`).
+  with `"wait": true`). `src/instrumentation.ts` starts that timer, and the
+  local lifecycle email timer, when the server starts. Never start one while
+  a page renders: it would keep that render's memory of database reads.
 
 - **Cancel.** A waiting job is cancelled at once; a running one stops when
   its current step returns, and a cancelled job saves no result (its view
