@@ -116,8 +116,8 @@ const SettingsClient: React.FC = () => {
   const searchParams = useSearchParams();
   const pathname = usePathname();
   // Tabs an add-on adds (`settings.tabs`); none without an add-on.
-  const addonTabs = useExtensionSettingsTabs();
   const workspaceId = useGlobalStore((store) => store.currentWorkspaceId);
+  const addonTabs = useExtensionSettingsTabs(workspaceId);
   // Read only when an add-on tab exists; it shapes the tab, never access.
   const { role: workspaceRole, isLoading: roleLoading } = useWorkspaceRole(
     addonTabs.length > 0 ? workspaceId : null,

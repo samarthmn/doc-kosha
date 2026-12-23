@@ -1537,6 +1537,12 @@ export type ExtensionSlotEntry<Id extends ExtensionSlotId> = {
   id?: string;
   /** Version 2. A tab's or button's text. Needed for `settings.tabs`. */
   label?: string;
+  /**
+   * Version 2, `settings.tabs` only. A paid feature's key: the app leaves the
+   * tab out while that feature's server switch is off. It does not look at
+   * the workspace's plan.
+   */
+  hiddenUntilEnabled?: string;
 };
 
 /**

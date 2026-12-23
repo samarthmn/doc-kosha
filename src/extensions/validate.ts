@@ -360,6 +360,13 @@ const slotEntryProblem = (
   ) {
     return `label must be 1 to ${SLOT_LABEL_MAX_LENGTH} characters`;
   }
+  if (
+    entry.hiddenUntilEnabled !== undefined &&
+    (typeof entry.hiddenUntilEnabled !== "string" ||
+      entry.hiddenUntilEnabled === "")
+  ) {
+    return "hiddenUntilEnabled must be a feature key";
+  }
   if (LABELLED_SLOTS.has(id) && (entry.id === undefined || !entry.label)) {
     return "needs an id and a label";
   }

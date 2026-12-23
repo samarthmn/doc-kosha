@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
     if (restored?.storage_path) {
       await recordDocumentFileChange(
         {
-          kind: "replaced",
+          kind: "restored",
           workspaceId: document.workspace_id,
           documentId: parsed.data.documentId,
           dataRoomId: restored.data_room_id ?? document.data_room_id ?? null,

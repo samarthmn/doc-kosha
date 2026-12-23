@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   ExtensionActor,
   ExtensionHookPayloads,
@@ -11,6 +12,9 @@ import {
   requestDerivedContentCleanup,
 } from "@/modules/documents/server/derivedContent";
 import { computeVersionRef } from "@/modules/documents/server/versionRef";
+import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import { auditActorJson, type AuditActorDisplay } from "@/server/audit";
+import type { Json } from "@/types/generated/supabase";
 
 // What Core does after a document's content or access changes (Pre-AI item
 // 18): stale derived content stops being served, its rows and blobs are
@@ -46,9 +50,38 @@ const runLater = (
   void guarded();
 };
 
+// `record_document_file_audit` (20261223100000_audit_file_and_room_changes.sql)
+// through a narrow local schema, like the other service functions.
+type FileAuditDatabase = {
+  public: {
+    Tables: Record<string, never>;
+    Views: Record<string, never>;
+    Functions: {
+      record_document_file_audit: {
+        Args: {
+          p_workspace_id: string;
+          p_document_id: string;
+          p_change: string;
+          p_actor: Json;
+        };
+        Returns: boolean;
+      };
+    };
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+};
+
+const fileAuditClient = (): SupabaseClient<FileAuditDatabase> =>
+  createSupabaseServiceClient() as unknown as SupabaseClient<FileAuditDatabase>;
+
 export type DocumentFileChange = {
-  /** `redacted` when a redacted file replaced the current one. */
-  kind: "replaced" | "redacted";
+  /**
+   * `redacted` when a redacted file replaced the current one, `restored` when
+   * an earlier version became current again. The add-on hears a restore as
+   * `document.replaced`; the audit log names each.
+   */
+  kind: "replaced" | "redacted" | "restored";
   workspaceId: string;
   documentId: string;
   dataRoomId: string | null;
@@ -57,11 +90,43 @@ export type DocumentFileChange = {
   /** The document's current file now. */
   storagePath: string;
   actor: ExtensionActor;
+  /** The name an audit entry shows for an API key. */
+  actorDisplay?: AuditActorDisplay;
+};
+
+/** The owner's audit log entry for a new file. Never throws. */
+const recordFileChangeAudit = async (
+  change: DocumentFileChange,
+): Promise<void> => {
+  try {
+    const { data, error } = await fileAuditClient().rpc(
+      "record_document_file_audit",
+      {
+        p_workspace_id: change.workspaceId,
+        p_document_id: change.documentId,
+        p_change: change.kind,
+        p_actor: auditActorJson(change.actor, change.actorDisplay),
+      },
+    );
+    if (error || data !== true) {
+      console.error("[documents.lifecycle] audit entry not recorded", {
+        documentId: change.documentId,
+        kind: change.kind,
+        error,
+      });
+    }
+  } catch (error) {
+    console.error("[documents.lifecycle] audit entry not recorded", {
+      documentId: change.documentId,
+      kind: change.kind,
+      error,
+    });
+  }
 };
 
 /**
- * After a replacement, redaction-replace or restore: invalidates the
- * document's derived content, schedules the workspace's cleanup, and fires
+ * After a replacement, redaction-replace or restore: records the audit entry,
+ * invalidates the document's derived content, schedules the workspace's cleanup, and fires
  * `document.replaced` or `document.redacted` with the previous and new
  * version references.
  */
@@ -83,6 +148,8 @@ export const recordDocumentFileChange = async (
         })
       : null;
     if (previousVersionRef === versionRef) return;
+
+    await recordFileChangeAudit(change);
 
     // The trigger already invalidated other versions' rows; this also drops
     // anything stored for the new reference before (a restored version).

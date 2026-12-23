@@ -125,6 +125,9 @@ export const hasActiveFilters = (
 const DOCUMENT_ACTIONS: readonly AuditActionKey[] = [
   "document.uploaded",
   "document.renamed",
+  "document.replaced",
+  "document.redacted",
+  "document.restored",
   "document.deleted",
   "link.created",
   "link.updated",
@@ -137,8 +140,12 @@ const DOCUMENT_ACTIONS: readonly AuditActionKey[] = [
 
 const DATA_ROOM_ACTIONS: readonly AuditActionKey[] = [
   "data_room.created",
+  "data_room.updated",
   "document.uploaded",
   "document.renamed",
+  "document.replaced",
+  "document.redacted",
+  "document.restored",
   "document.deleted",
   "folder.created",
   "folder.renamed",

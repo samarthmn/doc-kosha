@@ -19,6 +19,7 @@ import { admitDocumentProcessingJob } from "@/server/documentProcessingQueue";
 import { resolveMultipartAccessWithRetry } from "@/server/storage/multipartAccess";
 import {
   callerAuditActor,
+  callerAuditActorDisplay,
   callerAuditActorJson,
   callerHasPermission,
   parseServiceCaller,
@@ -940,6 +941,9 @@ const finishClaimedUpload = async (params: {
         previousStoragePath: replacedFile.previousStoragePath,
         storagePath,
         actor: hookActor,
+        ...(access.kind === "caller"
+          ? { actorDisplay: callerAuditActorDisplay(access.caller) }
+          : {}),
       },
       { runAfterResponse: deps.runAfterResponse },
     );

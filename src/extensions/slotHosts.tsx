@@ -7,6 +7,7 @@ import type {
 import { useEffect, useMemo, useState } from "react";
 import { paidFeatureSlotWrap } from "@/components/billing/PaidFeatureGate";
 import { EmptyState } from "@/components/ui/empty-state";
+import { useInstalledPaidFeatures } from "@/hooks/useInstalledPaidFeatures";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
 import {
   ExtensionSlot,
@@ -14,6 +15,10 @@ import {
   useExtensionSlotEntries,
   useExtensionSlotFilled,
 } from "./client";
+import {
+  hasSwitchedSettingsTab,
+  visibleSettingsTabEntries,
+} from "./settingsTabs";
 
 /**
  * Hosts for the version-2 slots in existing screens (Pre-AI, item 6):
@@ -39,13 +44,20 @@ export type ExtensionSettingsTab = {
 
 /**
  * The add-on's settings tabs, in order. The registry keeps only entries
- * with a valid, unique id and a label, so every value here is unique.
+ * with a valid, unique id and a label, so every value here is unique. A tab
+ * that waits for a feature's server switch (`hiddenUntilEnabled`) is left out
+ * until the server says the switch is on; only such a tab asks the server.
  */
-export const useExtensionSettingsTabs = (): readonly ExtensionSettingsTab[] => {
+export const useExtensionSettingsTabs = (
+  workspaceId: string | null,
+): readonly ExtensionSettingsTab[] => {
   const entries = useExtensionSlotEntries("settings.tabs");
+  const { installed: enabledFeatures } = useInstalledPaidFeatures(
+    hasSwitchedSettingsTab(entries) ? workspaceId : null,
+  );
   return useMemo(
     () =>
-      entries.flatMap((entry) =>
+      visibleSettingsTabEntries(entries, enabledFeatures).flatMap((entry) =>
         entry.id && entry.label
           ? [
               {
@@ -56,7 +68,7 @@ export const useExtensionSettingsTabs = (): readonly ExtensionSettingsTab[] => {
             ]
           : [],
       ),
-    [entries],
+    [entries, enabledFeatures],
   );
 };
 

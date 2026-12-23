@@ -32,6 +32,7 @@ import {
 import type { RedactionWarningCode } from "@/server/redactionService";
 import {
   callerAuditActor,
+  callerAuditActorDisplay,
   callerAuditActorJson,
   callerHasPermission,
   parseServiceCaller,
@@ -1144,6 +1145,7 @@ export const applyRedactionSuggestions = async (
         previousStoragePath,
         storagePath,
         actor: callerAuditActor(who),
+        actorDisplay: callerAuditActorDisplay(who),
       },
       { runAfterResponse: deps.runAfterResponse },
     );
