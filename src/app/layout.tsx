@@ -1,10 +1,6 @@
 import MainLayout from "@/components/layouts/MainLayout";
 import type { Metadata, Viewport } from "next";
 import { clientEnv } from "@/lib/env";
-import { startLocalLifecycleEmailProcessor } from "@/modules/lifecycle-email/server";
-import { lifecycleModuleHandlers } from "@/app/api/internal/lifecycle/handlers";
-import { installJobExtensionBridge } from "@/extensions/jobBridge";
-import { startLocalJobTicker } from "@/server/jobs/localTicker";
 
 const appUrl = clientEnv.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
 
@@ -70,10 +66,6 @@ export const metadata: Metadata = {
 };
 
 const RootLayout = ({ children }: { children: React.ReactNode }) => {
-  startLocalLifecycleEmailProcessor(lifecycleModuleHandlers);
-  installJobExtensionBridge();
-  startLocalJobTicker();
-
   return <MainLayout>{children}</MainLayout>;
 };
 

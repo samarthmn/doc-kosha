@@ -13,6 +13,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { showError, showSuccess } from "@/lib/toast";
 import { useInternalDocumentViewer } from "@/components/documents/internal/InternalDocumentViewerContext";
 import Viewer from "@/components/documents/Viewer";
@@ -54,6 +64,7 @@ const DocumentVersionHistory: React.FC = () => {
   const [loadingMore, setLoadingMore] = useState(false);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [previewItem, setPreviewItem] = useState<HistoryItem | null>(null);
+  const [restoreItem, setRestoreItem] = useState<HistoryItem | null>(null);
   const [restoreUpgradeRequired, setRestoreUpgradeRequired] = useState(false);
 
   const fetchHistory = useCallback(
@@ -202,6 +213,7 @@ const DocumentVersionHistory: React.FC = () => {
       showError(error instanceof Error ? error.message : "Restore failed");
     } finally {
       setRestoringId(null);
+      setRestoreItem(null);
     }
   };
 
@@ -336,11 +348,11 @@ const DocumentVersionHistory: React.FC = () => {
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => void handleRestore(item)}
+                  onClick={() => setRestoreItem(item)}
                   disabled={
                     restoreUpgradeRequired ||
                     item.state === "pruned" ||
-                    restoringId === item.id
+                    restoringId !== null
                   }
                 >
                   {restoringId === item.id ? "Restoring…" : "Restore"}
@@ -397,6 +409,48 @@ const DocumentVersionHistory: React.FC = () => {
           </div>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={restoreItem !== null}
+        onOpenChange={(open) => {
+          if (!open && restoringId === null) setRestoreItem(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Restore this version?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  <strong>{restoreItem?.title}</strong>, replaced on{" "}
+                  {restoreItem ? formatTimestamp(restoreItem.replacedAt) : ""},
+                  becomes the current file. Anyone who can open this document,
+                  through a link or a data room, sees it right away.
+                </p>
+                <p>
+                  If the document was redacted after this version, the hidden
+                  content becomes visible again.
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={restoringId !== null}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                // Stay open until the restore has finished.
+                event.preventDefault();
+                if (restoreItem) void handleRestore(restoreItem);
+              }}
+              disabled={restoringId !== null}
+            >
+              {restoringId !== null ? "Restoring…" : "Restore version"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

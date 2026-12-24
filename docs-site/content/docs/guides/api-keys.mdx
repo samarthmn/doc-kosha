@@ -1,0 +1,96 @@
+---
+title: "API keys"
+description: "Create an API key so your own apps and scripts can reach your workspace through the DocKosha REST API: who can create one, what a key may do, rate limits, and how to revoke it."
+---
+
+An API key lets your own tools — a script, an internal app, a sync job — read and manage your workspace through the DocKosha REST API, without anyone signing in. A key belongs to one workspace. It works with the rights of the owner who created it, limited further to the permissions and data rooms you choose for it.
+
+The REST API and API keys are a paid add-on capability. When the add-on is not installed, as in a build of the public source on its own, there is no **API keys** tab and the API answers _not found_ to every request.
+
+## Who can create a key
+
+| Who                                                                         | What happens                                                                                                                                                                                                            |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace owner on Essential, Plus or Max with an active, paid subscription | **Settings → API keys** lists your keys and lets you create new ones.                                                                                                                                                   |
+| Workspace owner on Free or on a trial                                       | The tab says _Upgrade to use the REST API_: "The REST API is included in Essential, Plus and Max with an active paid subscription. Trials do not include it." Trials, including the Essential trial, do not include it. |
+| Anyone else                                                                 | The tab says "Only the workspace owner can create and manage API keys, and read the API activity." There is no way to create a key, and the server refuses a direct request too.                                        |
+
+The server checks the plan on every request a key makes, not only when the key is created. If the subscription stops being active and paid — a downgrade to Free, a lapsed payment, the end of the paid period — existing keys stop working at once. They stay listed and can still be revoked, and they work again when the plan is paid again.
+
+## Create a key
+
+1. Open **Settings → API keys** and select **Create key**.
+2. Give the key a name, for example the app or script that uses it.
+3. Choose its **Permissions**. A new key can only read: the read permissions are ticked and nothing else. Tick more only if the tool needs them.
+4. Choose **Where the key works**: **Workspace documents** (documents and folders outside data rooms; off until you tick it), and **All data rooms** (every data room you can open, including new ones), **Only some data rooms** (the ones you pick, up to 100) or **No data rooms**.
+5. Select **Create key**.
+6. Copy the key. **It is shown once**: DocKosha keeps only a hash of it, so it cannot show it again. Store it where your tool keeps secrets, then select **I have saved the key**.
+
+If you lose a key, revoke it and create a new one.
+
+A workspace can have 50 active keys. At that number, revoke one you no longer use before you create another.
+
+## What a key may do
+
+A key never has more rights than the owner who created it, and those rights are checked again on every request. Permissions and rooms only narrow them. If the person who created a key stops being the workspace owner, the key stops working; the current owner creates a new one.
+
+| Permission                                 | Lets the tool                                                                                                                                                        |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Read data rooms** (`rooms:read`)         | List data rooms, read their settings and folder trees.                                                                                                               |
+| **Change data rooms** (`rooms:write`)      | Rename data rooms and change their descriptions.                                                                                                                     |
+| **Create data rooms** (`rooms:create`)     | Create new data rooms with their folders. Only for keys that reach all data rooms.                                                                                   |
+| **Read documents** (`documents:read`)      | List documents and folders, read version details and download the current file.                                                                                      |
+| **Change documents** (`documents:write`)   | Upload files, create folders, rename and move them.                                                                                                                  |
+| **Read sharing links** (`links:read`)      | List sharing links and read their settings.                                                                                                                          |
+| **Change sharing links** (`links:write`)   | Create sharing links, tighten their settings and disable them.                                                                                                       |
+| **Loosen link protection** (`links:gates`) | Make a link easier to open: remove or replace a password, remove an NDA, email check or access list entry, extend the expiry, allow downloads or remove a watermark. |
+| **Read access lists** (`access:read`)      | Read who is allowed or blocked on a sharing link.                                                                                                                    |
+| **Change access lists** (`access:write`)   | Allow or block email addresses and groups on a sharing link.                                                                                                         |
+| **Read analytics** (`analytics:read`)      | Read views, visitors, pages and downloads, as the analytics screens show them.                                                                                       |
+
+New keys get the five read permissions only. Changing a link so that it is easier to open always needs **Loosen link protection**, on top of **Change sharing links** or **Change access lists**; without it, the change is refused and nothing is written.
+
+A key limited to some data rooms sees only those rooms. Anything outside them, or outside the workspace documents when the key does not reach them, is answered as if it did not exist.
+
+## What the API does not do
+
+- **Members' access to rooms stays in the app.** Which team members can open which data rooms, and at which level, is managed by the workspace owner in DocKosha (see [invites and member levels](/docs/guides/invites-and-member-levels)). The API cannot change it. The access lists the API can read and change are the viewer rules on sharing links, as described in [room, folder, and document access lists](/docs/guides/access-lists).
+- **Nothing is permanently deleted through the API.** No data room, folder, document or link can be deleted with a key. A link can be disabled, which closes it for good. Revoked keys are not deleted either: they stay in the list under **Revoked keys**.
+- **Ordinary API requests use no AI credits.**
+- Keys cannot be created or revoked through the API itself, only in the app.
+
+## Rate limits
+
+Requests are counted per workspace, all keys together, per minute:
+
+| Plan      | Requests per minute |
+| --------- | ------------------- |
+| Essential | 60                  |
+| Plus      | 120                 |
+| Max       | 300                 |
+
+Uploads, requests for a document's file, analytics reads and creating data rooms also have their own, smaller limits within that. Over a limit, a request is refused with "Too many requests for this workspace. Retry after the time in Retry-After." and the answer says how many seconds to wait. Nothing is changed by a refused request. Your tool should wait that long and try again.
+
+## Revoke a key
+
+1. Open **Settings → API keys**.
+2. Find the key by its name or its prefix (`dkk_` and its public id) and select **Revoke**.
+3. Confirm with **Revoke key**.
+
+Every request with that key stops working at once; the tool gets an _API key required_ answer. Revoking cannot be undone. To connect the tool again, create a new key.
+
+## API activity
+
+Below the keys, **API activity** lists every request made with the workspace's keys and every key created or revoked: when, which key, what it asked for and whether it was allowed. Every answer the API sends carries a request ID; enter it to find that request. Request bodies, secrets and document content are never recorded.
+
+## For developers
+
+Send the key on every request as `Authorization: Bearer <key>` to `/api/v1` on your DocKosha address. The full description of the API, with every request, answer and error, is served at `/api/v1/openapi.json`; reading it needs a valid key.
+
+## Related
+
+- [Plans and limits](/docs/how-it-works/plans-and-limits)
+- [Room, folder, and document access lists](/docs/guides/access-lists)
+- [Create and share links](/docs/guides/create-and-share-links)
+- [Invites and member levels](/docs/guides/invites-and-member-levels)
+- [Audit log](/docs/guides/audit-log)

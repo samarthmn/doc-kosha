@@ -1,0 +1,485 @@
+import "server-only";
+
+import { z } from "zod";
+
+import {
+  CONVERTED_STORAGE_BUCKET_NAME,
+  DATA_ROOM_CONVERTED_BUCKET_NAME,
+  DATA_ROOM_STORAGE_BUCKET_NAME,
+  PDF_PROCESSING_MAX_INPUT_BYTES,
+  STORAGE_BUCKET_NAME,
+} from "@/lib/constants";
+import {
+  isCompletedConversionEligibleExtension,
+  isPdfExtension,
+} from "@/lib/fileTypes";
+import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import {
+  runWithinOperationDeadline,
+  type OperationDeadline,
+} from "@/server/operationDeadline";
+import {
+  callerHasPermission,
+  parseServiceCaller,
+  serviceFailure,
+  serviceOk,
+  serviceServerError,
+  type ServiceCaller,
+  type ServiceFailure,
+  type ServiceResult,
+} from "@/server/serviceCaller";
+import { downloadToBufferBounded } from "@/server/storage";
+import { reportEngineOperationFailure } from "@/lib/engineTelemetry";
+import {
+  createEngineFailure,
+  engineErrorHttpStatus,
+  engineFailureSchema,
+  toPublicEngineFailure,
+  type EngineFailure,
+  type EngineOperation,
+} from "@/server/engineErrors";
+import {
+  computeVersionRef,
+  type VersionRef,
+} from "@/modules/documents/server/versionRef";
+
+// The one file of a document that derived reads (page text, page images) may
+// open for a caller (Pre-AI items 16 and 17):
+//
+// - a PDF: its own current file (`storage_path`), rendition `original`;
+// - an Office, CSV or Markdown file: its converted PDF
+//   (`converted_storage_path`), rendition `converted`, and only once the
+//   conversion has completed. The original is never read, even when the
+//   conversion failed (the viewer's fallback to the original does not apply
+//   here);
+// - anything else (images, audio, video, archives): no rendition.
+//
+// The caller's user must be able to read the document's scope now (item 1's
+// `callerHasPermission`), and the document must not be part of an active
+// deletion. A missing document, a document of another workspace and a
+// document the caller cannot read all answer `not_accessible`, so an id from
+// elsewhere reveals nothing. Results never carry the storage path or bucket.
+
+export type DocumentRendition = "original" | "converted";
+
+export type RenditionUnavailableStatus =
+  "unsupported_format" | "not_converted" | "not_accessible";
+
+type RenditionBucket =
+  | typeof STORAGE_BUCKET_NAME
+  | typeof DATA_ROOM_STORAGE_BUCKET_NAME
+  | typeof CONVERTED_STORAGE_BUCKET_NAME
+  | typeof DATA_ROOM_CONVERTED_BUCKET_NAME;
+
+/** Server-side only: never return `location` to a caller. */
+export type PermittedRendition = {
+  workspaceId: string;
+  documentId: string;
+  dataRoomId: string | null;
+  fileType: string;
+  rendition: DocumentRendition;
+  versionRef: VersionRef;
+  location: {
+    logicalBucket: RenditionBucket;
+    path: string;
+    /** The document row's paths when it was read, to detect a replacement. */
+    storagePath: string;
+    convertedStoragePath: string | null;
+  };
+};
+
+export type RenditionLookup =
+  | { kind: "readable"; rendition: PermittedRendition }
+  | { kind: "unavailable"; status: RenditionUnavailableStatus };
+
+const DOCUMENT_COLUMNS =
+  "id,workspace_id,data_room_id,file_type,storage_path,converted_storage_path,conversion_status" as const;
+
+const documentRowSchema = z.object({
+  id: z.string(),
+  workspace_id: z.string(),
+  data_room_id: z.string().nullable(),
+  file_type: z.string(),
+  storage_path: z.string(),
+  converted_storage_path: z.string().nullable(),
+  conversion_status: z.string(),
+});
+
+type DocumentRow = z.infer<typeof documentRowSchema>;
+
+type ServiceClient = ReturnType<typeof createSupabaseServiceClient>;
+
+export type PermittedRenditionDeps = {
+  createServiceClient?: () => ServiceClient;
+  hasPermission?: typeof callerHasPermission;
+  downloadBounded?: typeof downloadToBufferBounded;
+};
+
+const documentIdSchema = z.string().uuid();
+
+const unavailable = (
+  status: RenditionUnavailableStatus,
+): ServiceResult<{ lookup: RenditionLookup }> =>
+  serviceOk({ lookup: { kind: "unavailable", status } });
+
+const loadDocumentRow = async (
+  supabase: ServiceClient,
+  workspaceId: string,
+  documentId: string,
+): Promise<{ ok: true; row: DocumentRow | null } | { ok: false }> => {
+  const { data, error } = await supabase
+    .from("documents")
+    .select(DOCUMENT_COLUMNS)
+    .eq("id", documentId)
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  if (error) {
+    console.error("[documents.rendition] failed to load document", error);
+    return { ok: false };
+  }
+  if (!data) return { ok: true, row: null };
+  const parsed = documentRowSchema.safeParse(data);
+  if (!parsed.success) {
+    console.error("[documents.rendition] unexpected document row shape");
+    return { ok: false };
+  }
+  return { ok: true, row: parsed.data };
+};
+
+const callerCanRead = (
+  caller: ServiceCaller,
+  row: DocumentRow,
+  hasPermission: typeof callerHasPermission,
+): Promise<boolean> =>
+  row.data_room_id
+    ? hasPermission(caller, {
+        kind: "data_room.read",
+        roomId: row.data_room_id,
+      })
+    : hasPermission(caller, { kind: "workspace_documents.read" });
+
+/** True while a deletion that covers the document is in progress. */
+const isBeingDeleted = async (
+  supabase: ServiceClient,
+  workspaceId: string,
+  documentId: string,
+): Promise<{ ok: true; deleting: boolean } | { ok: false }> => {
+  const { data, error } = await supabase
+    .from("document_deletion_claims")
+    .select("claim_token")
+    .eq("workspace_id", workspaceId)
+    .eq("status", "active")
+    .contains("document_ids", [documentId])
+    .limit(1);
+  if (error) {
+    console.error("[documents.rendition] failed to read deletion claims", {
+      error,
+    });
+    return { ok: false };
+  }
+  return { ok: true, deleting: (data ?? []).length > 0 };
+};
+
+const renditionOf = (
+  row: DocumentRow,
+):
+  | { ok: true; rendition: PermittedRendition }
+  | { ok: false; status: RenditionUnavailableStatus } => {
+  const fileType = row.file_type.trim().toLowerCase();
+  const inRoom = row.data_room_id !== null;
+  const storagePath = row.storage_path.trim();
+  if (!storagePath) return { ok: false, status: "not_accessible" };
+  const base = {
+    workspaceId: row.workspace_id,
+    documentId: row.id,
+    dataRoomId: row.data_room_id,
+    fileType,
+    versionRef: computeVersionRef({
+      workspaceId: row.workspace_id,
+      documentId: row.id,
+      storagePath: row.storage_path,
+    }),
+  };
+  const convertedStoragePath = row.converted_storage_path?.trim() || null;
+
+  if (isPdfExtension(fileType)) {
+    return {
+      ok: true,
+      rendition: {
+        ...base,
+        rendition: "original",
+        location: {
+          logicalBucket: inRoom
+            ? DATA_ROOM_STORAGE_BUCKET_NAME
+            : STORAGE_BUCKET_NAME,
+          path: row.storage_path,
+          storagePath: row.storage_path,
+          convertedStoragePath: row.converted_storage_path,
+        },
+      },
+    };
+  }
+
+  if (isCompletedConversionEligibleExtension(fileType)) {
+    if (row.conversion_status !== "completed" || !convertedStoragePath) {
+      return { ok: false, status: "not_converted" };
+    }
+    return {
+      ok: true,
+      rendition: {
+        ...base,
+        rendition: "converted",
+        location: {
+          logicalBucket: inRoom
+            ? DATA_ROOM_CONVERTED_BUCKET_NAME
+            : CONVERTED_STORAGE_BUCKET_NAME,
+          path: convertedStoragePath,
+          storagePath: row.storage_path,
+          convertedStoragePath: row.converted_storage_path,
+        },
+      },
+    };
+  }
+
+  return { ok: false, status: "unsupported_format" };
+};
+
+/**
+ * Finds the rendition the caller may read. `ok: false` only for an invalid
+ * caller (400 `INVALID_CALLER`) or a server error; every refusal about the
+ * document itself is an `unavailable` lookup with its status.
+ */
+export const resolvePermittedRendition = async (
+  caller: ServiceCaller,
+  documentId: string,
+  deps: PermittedRenditionDeps = {},
+): Promise<ServiceResult<{ lookup: RenditionLookup }>> => {
+  const parsedCaller = parseServiceCaller(caller);
+  if (!parsedCaller.ok) return parsedCaller;
+  const checkedCaller = parsedCaller.caller;
+
+  const parsedId = documentIdSchema.safeParse(documentId);
+  if (!parsedId.success) return unavailable("not_accessible");
+  const id = parsedId.data.toLowerCase();
+
+  try {
+    const supabase = (
+      deps.createServiceClient ?? createSupabaseServiceClient
+    )();
+    const loaded = await loadDocumentRow(
+      supabase,
+      checkedCaller.workspaceId,
+      id,
+    );
+    if (!loaded.ok) return serviceServerError("Failed to load the document.");
+    if (!loaded.row) return unavailable("not_accessible");
+
+    const allowed = await callerCanRead(
+      checkedCaller,
+      loaded.row,
+      deps.hasPermission ?? callerHasPermission,
+    );
+    if (!allowed) return unavailable("not_accessible");
+
+    const deletion = await isBeingDeleted(
+      supabase,
+      checkedCaller.workspaceId,
+      id,
+    );
+    if (!deletion.ok) return serviceServerError("Failed to load the document.");
+    if (deletion.deleting) return unavailable("not_accessible");
+
+    const rendition = renditionOf(loaded.row);
+    if (!rendition.ok) return unavailable(rendition.status);
+    return serviceOk({
+      lookup: { kind: "readable", rendition: rendition.rendition },
+    });
+  } catch (error) {
+    console.error("[documents.rendition] lookup failed", { error });
+    return serviceServerError("Failed to load the document.");
+  }
+};
+
+/**
+ * Reads the rendition's bytes, bounded by the PDF processing limit and the
+ * operation deadline. Failures carry no path, bucket or bytes.
+ */
+export const downloadPermittedRendition = async (
+  rendition: PermittedRendition,
+  options: {
+    deadline: OperationDeadline;
+    operation: EngineOperation;
+    maxBytes?: number;
+  },
+  deps: PermittedRenditionDeps = {},
+): Promise<
+  ServiceResult<
+    { bytes: Uint8Array },
+    "DOCUMENT_TOO_LARGE" | "RENDITION_UNAVAILABLE" | "TIMEOUT"
+  >
+> => {
+  const download = deps.downloadBounded ?? downloadToBufferBounded;
+  try {
+    const source = await runWithinOperationDeadline(options.deadline, {
+      operation: options.operation,
+      format: "pdf",
+      run: async () =>
+        download({
+          logicalBucket: rendition.location.logicalBucket,
+          path: rendition.location.path,
+          maxBytes: options.maxBytes ?? PDF_PROCESSING_MAX_INPUT_BYTES,
+        }),
+    });
+    if (source.ok) return serviceOk({ bytes: source.buffer });
+    if (source.status === 413) {
+      return serviceFailure(
+        413,
+        "DOCUMENT_TOO_LARGE",
+        "This document exceeds processing limits.",
+      );
+    }
+    console.error("[documents.rendition] download failed", {
+      status: source.status,
+    });
+    return serviceFailure(
+      503,
+      "RENDITION_UNAVAILABLE",
+      "The document's file is not available right now. Please try again.",
+    );
+  } catch (error) {
+    const timedOut =
+      typeof error === "object" &&
+      error !== null &&
+      (error as { code?: unknown }).code === "deadline_exceeded";
+    if (timedOut) {
+      return serviceFailure(
+        504,
+        "TIMEOUT",
+        "Reading the document took too long. Please try again.",
+      );
+    }
+    console.error("[documents.rendition] download failed", { error });
+    return serviceFailure(
+      503,
+      "RENDITION_UNAVAILABLE",
+      "The document's file is not available right now. Please try again.",
+    );
+  }
+};
+
+export type RenditionRecheck =
+  | { kind: "current" }
+  | { kind: "changed" }
+  | { kind: "unavailable"; status: RenditionUnavailableStatus };
+
+/**
+ * Checks again, after the work and before answering, that the caller still
+ * may read the document and that the rendition read is still its current
+ * one (no replacement, redaction-replace, reconversion or deletion since).
+ */
+export const recheckPermittedRendition = async (
+  caller: ServiceCaller,
+  rendition: PermittedRendition,
+  deps: PermittedRenditionDeps = {},
+): Promise<ServiceResult<{ recheck: RenditionRecheck }>> => {
+  const again = await resolvePermittedRendition(
+    caller,
+    rendition.documentId,
+    deps,
+  );
+  if (!again.ok) return again;
+  const lookup = again.lookup;
+  if (lookup.kind === "unavailable") {
+    // A document that became unconvertible or unsupported was replaced.
+    return serviceOk({
+      recheck:
+        lookup.status === "not_accessible"
+          ? { kind: "unavailable", status: lookup.status }
+          : { kind: "changed" },
+    });
+  }
+  const now = lookup.rendition;
+  const same =
+    now.versionRef === rendition.versionRef &&
+    now.rendition === rendition.rendition &&
+    now.location.logicalBucket === rendition.location.logicalBucket &&
+    now.location.path === rendition.location.path &&
+    now.location.storagePath === rendition.location.storagePath &&
+    now.location.convertedStoragePath ===
+      rendition.location.convertedStoragePath;
+  return serviceOk({
+    recheck: same ? { kind: "current" } : { kind: "changed" },
+  });
+};
+
+// ---------------------------------------------------------------------------
+// Engine failures of page operations
+// ---------------------------------------------------------------------------
+
+export type PageEngineOutcome =
+  | { kind: "status"; status: "engine_unsupported" | "unsupported_format" }
+  | { kind: "failure"; failure: ServiceFailure; engineFailure: EngineFailure };
+
+const UNREADABLE_DOCUMENT_CODES: ReadonlySet<EngineFailure["code"]> = new Set([
+  "unsupported_format",
+  "password_protected",
+  "malformed_container",
+]);
+
+/**
+ * Classifies a failed page text or page images call:
+ *
+ * - `unsupported_feature` (an engine without the operation, such as the
+ *   pinned 0.0.29 release): status `engine_unsupported`;
+ * - a PDF the engine cannot open (unsupported, password-protected or
+ *   malformed): status `unsupported_format`;
+ * - limits, deadlines and engine faults: a service failure with the engine's
+ *   public message, never its detail.
+ */
+export const classifyPageEngineFailure = (
+  result: unknown,
+  operation: "page_text" | "page_images",
+): PageEngineOutcome => {
+  const parsed = engineFailureSchema.safeParse(result);
+  const failure = parsed.success
+    ? parsed.data
+    : createEngineFailure({
+        code: "internal_error",
+        message: "The PDF engine returned an unexpected failure.",
+        operation,
+        format: "pdf",
+      });
+
+  if (failure.code === "unsupported_feature") {
+    return { kind: "status", status: "engine_unsupported" };
+  }
+  if (UNREADABLE_DOCUMENT_CODES.has(failure.code)) {
+    return { kind: "status", status: "unsupported_format" };
+  }
+
+  const publicFailure = toPublicEngineFailure(failure);
+  if (failure.code === "resource_limit") {
+    return {
+      kind: "failure",
+      engineFailure: failure,
+      failure: serviceFailure(413, "DOCUMENT_TOO_LARGE", publicFailure.message),
+    };
+  }
+  if (failure.code === "deadline_exceeded") {
+    return {
+      kind: "failure",
+      engineFailure: failure,
+      failure: serviceFailure(504, "TIMEOUT", publicFailure.message),
+    };
+  }
+  reportEngineOperationFailure(failure);
+  return {
+    kind: "failure",
+    engineFailure: failure,
+    failure: serviceFailure(
+      engineErrorHttpStatus(failure.code),
+      "ENGINE_FAILED",
+      publicFailure.message,
+    ),
+  };
+};

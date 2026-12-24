@@ -1,6 +1,7 @@
 // Display text for the action and resource that the database returns for each
 // audit entry (audit_event_action / audit_event_resource in
-// supabase/migrations/20261218100100_audit_actor.sql). The audit screen and
+// supabase/migrations/20261218100100_audit_actor.sql, extended in
+// 20261223100000_audit_file_and_room_changes.sql). The audit screen and
 // the export both use these, so their cells carry the same text. The labels
 // are the ones the screen showed before Sprint 3.
 
@@ -20,10 +21,14 @@ export type AuditResourceKind = (typeof AUDIT_RESOURCE_KINDS)[number];
 export const AUDIT_ACTION_LABELS = {
   "document.uploaded": "Uploaded document",
   "document.renamed": "Renamed document",
+  "document.replaced": "Replaced document file",
+  "document.redacted": "Redacted document",
+  "document.restored": "Restored document version",
   "document.deleted": "Deleted document",
   "document.viewed": "Viewed document",
   "document.downloaded": "Downloaded document",
   "data_room.created": "Created data room",
+  "data_room.updated": "Updated data room",
   "data_room.opened": "Opened data room",
   "data_room.zip_downloaded": "Downloaded data room ZIP",
   "folder.created": "Created folder",

@@ -76,29 +76,35 @@ skips.
 
 ## Pull request checks
 
-Every pull request, from this repository or from a fork, runs five checks in
+Every pull request, from this repository or from a fork, runs six checks in
 the `CI` workflow (`.github/workflows/ci.yml`). They also run on every push to
 `staging` and `main`, and on no other event; on a push to any other branch
 they are listed as skipped, and the pull request's own run is the one that
 passes or fails. Each check is a separate job, so one failure never hides
 another.
 
-| Check        | What it runs                                                                            | Time limit |
-| ------------ | --------------------------------------------------------------------------------------- | ---------- |
-| `Lint`       | `pnpm lint`                                                                             | 20 minutes |
-| `Typecheck`  | `pnpm typecheck`                                                                        | 20 minutes |
-| `Unit tests` | `pnpm test:unit`                                                                        | 20 minutes |
-| `Build`      | `pnpm build`                                                                            | 20 minutes |
-| `E2E`        | starts local Supabase, MinIO and Mailpit, installs Chromium and WebKit, then `pnpm e2e` | 45 minutes |
+| Check                      | What it runs                                                                                                                        | Time limit      |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `Lint`                     | `pnpm lint`                                                                                                                         | 20 minutes      |
+| `Typecheck`                | `pnpm typecheck`                                                                                                                    | 20 minutes      |
+| `Unit tests`               | `pnpm test:unit`                                                                                                                    | 20 minutes      |
+| `Build`                    | `pnpm build`                                                                                                                        | 20 minutes      |
+| `E2E 1 of 2`, `E2E 2 of 2` | starts local Supabase, MinIO and Mailpit, installs Chromium, WebKit and `pdftotext`, then runs half of the default Playwright suite | 45 minutes each |
 
-Mark exactly these five check names as required on `staging` and `main`:
-`Lint`, `Typecheck`, `Unit tests`, `Build` and `E2E`.
+Mark exactly these six check names as required on `staging` and `main`:
+`Lint`, `Typecheck`, `Unit tests`, `Build`, `E2E 1 of 2` and `E2E 2 of 2`.
+
+The two `E2E` jobs run at the same time and are the same job, each with half of
+the test files (`playwright test --shard`), so the suite stays well inside the
+time limit. One part failing does not stop the other. The unit suite runs in
+its own check only.
 
 To run them locally, run the same commands from this checkout: `pnpm lint`,
 `pnpm typecheck`, `pnpm test:unit` and `pnpm build`. For `E2E`, start the
 local services with `pnpm dev:backend:up`, install the browsers once with
 `pnpm exec playwright install --with-deps chromium webkit` (the system
-packages need `sudo`), stop any server on port 3000, and run `pnpm e2e`.
+packages need `sudo`), install `pdftotext` (`poppler-utils` on Debian and
+Ubuntu), stop any server on port 3000, and run `pnpm e2e`.
 Playwright then builds and starts the app itself. CI runs each check in a
 fresh checkout with no `.env.local`, using the placeholder settings written in
 the workflow; `E2E` replaces the Supabase URL and keys with the ones that
@@ -120,12 +126,12 @@ take:
   scripts.
 
 `E2E` uses the Supabase CLI 2.39.2, like the maintainer job, so a new migration
-must apply cleanly on that version. It runs `pnpm e2e`, which skips tests
+must apply cleanly on that version. Like `pnpm e2e`, it skips tests
 tagged `@engine`. Those are the engine browser suite, which the maintainer job
 runs with `pnpm e2e:engine`. A test that needs a DocYantra build newer than the
 locked release must carry the tag too, so that it runs only with
 `pnpm e2e:engine` on a local engine build (see
-[Local engine builds](#local-engine-builds)) and never in the five checks.
+[Local engine builds](#local-engine-builds)) and never in the six checks.
 
 The format check, the engine unit gate and the licence audit are not among the
 five; they stay in the maintainer jobs. The audit-tool tests run in the public

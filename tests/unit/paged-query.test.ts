@@ -732,6 +732,38 @@ test("src/app/api/data-rooms/download-zip/route.ts answers an incomplete list wi
   assert.ok(failure < source.indexOf("createStreamingZip("));
 });
 
+// The database judges its row rules on every row it skips and sorts, so a
+// signed-in member's list of a 20,000-file room passed the 8-second statement
+// limit. The route checks the member's room right once, then reads the lists
+// as the server, as the background ZIP does.
+test("src/app/api/data-rooms/download-zip/route.ts checks the member's room right once, before it reads the lists as the server", async () => {
+  const source = await readSource(
+    "src/app/api/data-rooms/download-zip/route.ts",
+  );
+  const signedIn = source.indexOf("await supabase.auth.getUser()");
+  const check = source.indexOf("await memberRoomAccess({");
+  const refused = source.indexOf('if (access !== "allowed")');
+  const lists = source.indexOf("await loadWholeLists(");
+  assert.ok(signedIn > 0, "the member is signed in");
+  assert.ok(check > signedIn, "the member's own right to the room is checked");
+  assert.ok(refused > check, "anything but allowed is refused");
+  assert.ok(lists > refused, "no list is read before the check");
+  assert.match(
+    source.slice(check, refused),
+    /userId: user\.id,\s*workspaceId: room\.workspace_id,\s*dataRoomId: room\.id,/,
+  );
+  const queries = findListQueries("route.ts", source);
+  assert.equal(queries.length, 2);
+  for (const query of queries) {
+    assert.match(
+      query.text,
+      /^\(from, to\) =>\s*service\b|\bservice\s*\.from\(/,
+    );
+    assert.match(query.text, /\.eq\("workspace_id", room\.workspace_id\)/);
+    assert.match(query.text, /\.eq\("data_room_id", room\.id\)/);
+  }
+});
+
 for (const [name, releases] of [
   ["download", ["await resolvePublicDirectAsset(", "await presignGetObject("]],
   [

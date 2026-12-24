@@ -1,29 +1,50 @@
 # Sample add-on
 
-A public example of a DocKosha add-on. It uses all seven extension points with
-harmless content and holds nothing paid or private. It is a fixture for
-checking the add-on seam by hand or in tests; it is not a test itself.
+A public example of a DocKosha add-on, built for extension API version 2. It
+uses every kind of extension point with harmless content and holds nothing
+paid or private. It is a fixture for checking the add-on seam by hand or in
+tests; it is not a test itself.
 
 - `src/` is the source, typed against `@dockosha/extension-api`.
 - `prebuilt/` is the same code as plain JavaScript, written by hand, with the
-  `dockosha-addon.json` an add-on build writes. Change both together.
+  `dockosha-addon.json` an add-on build writes. Change both together, and
+  keep `apiVersion` equal to the app's `EXTENSION_API_VERSION`.
 
 Link it, restart `pnpm dev`, then unlink it:
 
 ```bash
 pnpm premium:link --path tests/fixtures/sample-addon/prebuilt
-pnpm premium:status   # premium: sample revision sample-1, extension API 1
+pnpm premium:status   # premium: sample revision sample-1, extension API 2
+                      # premium: features sample_feature, rest_api
 pnpm premium:unlink
 ```
 
 What each point does while it is linked:
 
-| Point        | Where                                                     | What you see                                                                 |
-| ------------ | --------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Routes       | `GET /api/x/sample/ping`, `GET /api/x/sample/me`          | JSON; `me` answers 401 when signed out                                       |
-| Screens      | `/x/sample`, `/x/sample/items/<id>`                       | A page for signed-in members; any other `/x/` path is not found              |
-| Slots        | `audit-log.actions` on the audit log screen               | A "Sample action" button                                                     |
-| Server hooks | `dataRoom.created`, `document.uploadFinished`, `job.dead` | A server log line starting `[extension:sample]`                              |
-| Job handlers | job type `sample.echo`                                    | Finishes after two steps                                                     |
-| Emails       | `POST /api/x/sample/email` (JSON body)                    | Email `sample.hello` to the signed-in member's own address (Mailpit locally) |
-| Viewer text  | `GET /api/x/sample/viewer-text/<en, fr, es or de>`        | `sample.greeting` in that language                                           |
+| Point                  | Where                                                     | What you see                                                                 |
+| ---------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Routes                 | `GET /api/x/sample/ping`, `GET /api/x/sample/me`          | JSON; `me` answers 401 when signed out                                       |
+| Routes under `/api/v1` | `GET /api/v1/sample/ping` (`prefix: "v1"`)                | JSON with `X-Request-Id` and `X-DocKosha-Api-Version: 1` headers             |
+| Screens                | `/x/sample`, `/x/sample/items/<id>`                       | A page for signed-in members; any other `/x/` path is not found              |
+| Slots                  | `audit-log.actions` on the audit log screen               | A "Sample action" button                                                     |
+| Settings tab           | `settings.tabs`, at `/settings?tab=addon-sample`          | A "Sample add-on" tab with a button that calls `GET /api/v1/sample/ping`     |
+| Server hooks           | `dataRoom.created`, `document.uploadFinished`, `job.dead` | A server log line starting `[extension:sample]`                              |
+| Job handlers           | job type `sample.echo`                                    | Finishes after two steps                                                     |
+| Emails                 | `POST /api/x/sample/email` (JSON body)                    | Email `sample.hello` to the signed-in member's own address (Mailpit locally) |
+| Viewer text            | `GET /api/x/sample/viewer-text/<en, fr, es or de>`        | `sample.greeting` in that language                                           |
+| Billing events         | `checkout.session.completed`                              | A log line: `billing event received` or `billing event ignored`              |
+
+Notes on the version-2 points:
+
+- The manifest lists `rest_api` next to `sample_feature`. The app serves
+  `/api/v1` only for an add-on that lists `rest_api`, and only while the
+  `REST_API` switch is on; otherwise every `/api/v1` path answers 404 (the
+  settings tab then says the API is not served).
+- `GET /api/v1/sample/ping` answers anyone, so the seam can be checked
+  without an API key. A real API route checks the caller's key and
+  `host.features.access(workspaceId, "rest_api")` on every request.
+- The billing handler runs after Core's own work for a verified event. It
+  handles only checkouts whose metadata names this add-on
+  (`dockosha_addon_id: "sample"`); it logs any other event as ignored. It
+  only logs, so it is safe to repeat, and it never throws (a throw makes the
+  app answer 500 so the provider sends the event again).

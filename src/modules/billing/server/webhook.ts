@@ -1,3 +1,4 @@
+import type { ExtensionBillingEvent } from "@dockosha/extension-api";
 import Stripe from "stripe";
 
 import { getStripeConfig } from "./stripeClient";
@@ -263,6 +264,15 @@ const handleSubscriptionLike = async (
   }
 };
 
+/**
+ * Core's own work for a verified Stripe event: subscriptions, plan emails
+ * and payment-failure emails. Only subscription events change a workspace's
+ * plan; a `payment`-mode checkout (a one-time purchase), its
+ * `checkout.session.async_payment_*` follow-ups and `payment_intent.*`
+ * events have no subscription and are ignored here, exactly as before. The
+ * webhook route then hands every verified event to the add-on with
+ * `toExtensionBillingEvent` (see src/app/stripe/webhook/v1/route.ts).
+ */
 export const processStripeWebhookEvent = async (event: Stripe.Event) => {
   const { stripe, mode } = getStripeConfig();
 
@@ -309,4 +319,46 @@ export const processStripeWebhookEvent = async (event: Stripe.Event) => {
       // ignore other events
       break;
   }
+};
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The workspace named by the event object's `metadata.workspace_id`, when
+ * it is a uuid. Core's checkouts (subscriptions and one-time payments) set
+ * it. It is a hint for the add-on, which must still check it against its
+ * own records.
+ */
+const metadataWorkspaceId = (
+  object: Record<string, unknown>,
+): string | null => {
+  const metadata = object.metadata;
+  if (!isRecord(metadata)) return null;
+  const value = metadata.workspace_id;
+  return typeof value === "string" && UUID_PATTERN.test(value)
+    ? value.toLowerCase()
+    : null;
+};
+
+/**
+ * A verified Stripe event in the shape the add-on's billing handlers take.
+ * The object is a deep copy, so a handler cannot change what Core saw.
+ */
+export const toExtensionBillingEvent = (
+  event: Stripe.Event,
+): ExtensionBillingEvent => {
+  const raw: unknown = JSON.parse(JSON.stringify(event.data.object ?? {}));
+  const object = isRecord(raw) ? raw : {};
+  return {
+    id: event.id,
+    type: event.type,
+    created: event.created,
+    livemode: event.livemode,
+    workspaceId: metadataWorkspaceId(object),
+    object,
+  };
 };

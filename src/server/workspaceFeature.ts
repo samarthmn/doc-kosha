@@ -14,9 +14,15 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * True only when the workspace's effective plan includes the paid feature
- * (public.workspace_has_feature). Fails closed: an unknown feature, a missing
- * or malformed workspace id, a database error or any thrown error gives false.
+ * Eligibility only: true when the workspace's subscription includes the paid
+ * feature (public.workspace_has_feature). For a paid-only feature
+ * (plan_features.requires_paid_subscription) only an active subscription
+ * inside its current period counts, never a trial; every other feature counts
+ * the effective plan, an unexpired trial included. Whether the feature is
+ * installed and switched on is not checked here: getFeatureAccess in
+ * src/modules/billing/server/featureAccess.ts gives the whole answer.
+ * Fails closed: an unknown feature, a missing or malformed workspace id, a
+ * database error or any thrown error gives false.
  */
 export const hasWorkspaceFeature = async (
   workspaceId: string | null | undefined,

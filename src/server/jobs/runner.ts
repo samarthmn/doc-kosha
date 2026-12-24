@@ -8,15 +8,19 @@ import { backgroundJobsEnabled } from "@/lib/featureSwitches";
 import { jobsNow } from "@/server/jobs/clock";
 import { registerCoreJobHandlers } from "@/server/jobs/coreHandlers";
 import {
+  cancelClaimedJobRow,
+  claimJobCleanupRow,
   claimJobRow,
   failJobRow,
-  finishJobRow,
+  finishJobCleanupRow,
   retryJobRow,
-  saveJobProgressRow,
+  settleJobStepRow,
   type ClaimedJobRow,
+  type CleanupJobRow,
 } from "@/server/jobs/db";
 import {
   getJobExtensionBridge,
+  type JobCancelledEvent,
   type JobDeadEvent,
 } from "@/server/jobs/extensionBridge";
 import {
@@ -46,8 +50,14 @@ const LEASE_MARGIN_MS = 30_000;
 const MAX_CLAIMS_PER_TICK = 50;
 
 const ERROR_CODE_PATTERN = /^[a-z0-9][a-z0-9_.]{0,63}$/;
+/**
+ * A cancelled job's cleanup is claimed at most this often; after that the
+ * handler's cleanup is skipped (and logged) so a cleanup that keeps stopping
+ * its worker cannot hold the job forever.
+ */
+const MAX_CLEANUP_ATTEMPTS = 3;
 
-export type { JobDeadEvent };
+export type { JobCancelledEvent, JobDeadEvent };
 
 /**
  * The handler for a job type: a core handler, else the add-on's through the
@@ -208,6 +218,14 @@ const runClaimedJob = async (
     }
   };
 
+  // A cancel asked for while the job ran (or waited after a step): it stops
+  // here, before another step. Its cleanup runs in the cleanup pass.
+  if (row.cancel_requested_at !== null) {
+    if (await cancelClaimedJobRow(lease)) tally.cancelled += 1;
+    else tally.stale += 1;
+    return;
+  }
+
   // A running job whose lease expired is claimed again with one more
   // attempt; past max_attempts its worker kept stopping, so it is dead.
   if (row.attempts > row.max_attempts) {
@@ -264,23 +282,25 @@ const runClaimedJob = async (
   const result = await runStep(handler, row, job, payload, now + stepMs);
 
   switch (result.kind) {
-    case "continue": {
-      if (await saveJobProgressRow(lease, result.progress)) {
-        tally.continued += 1;
-      } else {
-        tally.stale += 1;
-      }
-      return;
-    }
+    case "continue":
     case "done": {
-      if (await finishJobRow(lease, result.progress)) {
-        tally.succeeded += 1;
-      } else {
-        tally.stale += 1;
-      }
+      // A cancel asked for during the step wins here, in the same write.
+      const status = await settleJobStepRow(lease, {
+        done: result.kind === "done",
+        progress: result.progress,
+      });
+      if (status === "queued") tally.continued += 1;
+      else if (status === "succeeded") tally.succeeded += 1;
+      else if (status === "cancelled") tally.cancelled += 1;
+      else tally.stale += 1;
       return;
     }
     case "retry": {
+      // A cancelled job is not retried.
+      if (await cancelClaimedJobRow(lease)) {
+        tally.cancelled += 1;
+        return;
+      }
       const status = await retryJobRow(lease, {
         code: result.code,
         baseMs: BACKGROUND_JOB_RETRY_BASE_MS,
@@ -297,16 +317,119 @@ const runClaimedJob = async (
       return;
     }
     case "fail": {
+      if (await cancelClaimedJobRow(lease)) {
+        tally.cancelled += 1;
+        return;
+      }
       await settleDead(result.code, payload);
       return;
     }
   }
 };
 
+const toCleanupJobInfo = (row: CleanupJobRow): ClaimedJobInfo => ({
+  id: row.id,
+  type: row.type,
+  workspaceId: row.workspace_id,
+  actor: row.actor,
+  attempts: row.attempts,
+  maxAttempts: row.max_attempts,
+  steps: row.steps,
+  createdAt: row.created_at,
+});
+
+const CLEANUP_TIMED_OUT = Symbol("cleanup-timed-out");
+
+/**
+ * Runs the cleanup of a cancelled job once: the handler's `onCancelled`
+ * (within one step's time), then the add-on's `job.cancelled` hook, then
+ * the flag is cleared and the saved progress removed. A worker that stops
+ * before the end leaves the lease to run out, and the cleanup is claimed
+ * again, at most MAX_CLEANUP_ATTEMPTS times. Never throws for a handler
+ * error; database errors reach the caller.
+ */
+const runCancelledCleanup = async (
+  row: CleanupJobRow,
+  leaseMs: number,
+  hardDeadlineAt: number,
+  tally: Tally,
+): Promise<void> => {
+  const job = toCleanupJobInfo(row);
+  const lease = { jobId: row.id, leaseToken: row.lease_token };
+  const handler = resolveHandler(row.type);
+
+  if (row.cleanup_attempts > MAX_CLEANUP_ATTEMPTS) {
+    console.error("[jobs] cleanup of a cancelled job gave up", {
+      jobId: job.id,
+      type: job.type,
+      cleanupAttempts: row.cleanup_attempts,
+    });
+  } else if (handler?.onCancelled) {
+    const parsed = handler.payloadSchema.safeParse(row.payload);
+    const now = Date.now();
+    const cleanupMs = Math.max(
+      1_000,
+      Math.min(
+        handler.stepTimeoutMs ?? BACKGROUND_JOB_STEP_TIME_BUDGET_MS,
+        leaseMs - STEP_OVERRUN_GRACE_MS - LEASE_MARGIN_MS,
+        hardDeadlineAt - now - STEP_OVERRUN_GRACE_MS,
+      ),
+    );
+    const controller = new AbortController();
+    const overrun = Promise.withResolvers<typeof CLEANUP_TIMED_OUT>();
+    const timer = setTimeout(
+      () => overrun.resolve(CLEANUP_TIMED_OUT),
+      cleanupMs + STEP_OVERRUN_GRACE_MS,
+    );
+    try {
+      const outcome = await Promise.race([
+        handler.onCancelled({
+          job,
+          payload: parsed.success ? parsed.data : null,
+          progress: row.progress,
+          deadlineAt: now + cleanupMs,
+          signal: controller.signal,
+        }),
+        overrun.promise,
+      ]);
+      if (outcome === CLEANUP_TIMED_OUT) {
+        controller.abort();
+        console.error("[jobs] onCancelled ran past its deadline", {
+          jobId: job.id,
+          type: job.type,
+        });
+      }
+    } catch (error) {
+      console.error("[jobs] onCancelled failed", { jobId: job.id, error });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const event: JobCancelledEvent = {
+    jobId: job.id,
+    type: job.type,
+    workspaceId: job.workspaceId,
+    attempts: job.attempts,
+  };
+  console.info("[jobs] job is cancelled", event);
+  try {
+    await getJobExtensionBridge()?.onCancelled?.(event);
+  } catch (error) {
+    console.error("[jobs] job.cancelled hook failed", { jobId: job.id, error });
+  }
+
+  if (await finishJobCleanupRow(lease)) {
+    tally.cleanedUp += 1;
+  } else {
+    tally.stale += 1;
+  }
+};
+
 /**
  * Claims and runs due jobs one at a time until `budgetMs` (capped at
  * `JOB_PROCESS_MAX_BUDGET_MS`) has passed or nothing is due. Each claimed job
- * runs one step. `jobId` limits the tick to that job (operator "run now").
+ * runs one step; a cancelled job's cleanup counts as one claim. `jobId` limits the tick to that job (operator "run now").
  * Does nothing while `BACKGROUND_JOBS=off`.
  */
 export const processDueJobs = async (options: {
@@ -319,6 +442,8 @@ export const processDueJobs = async (options: {
     continued: 0,
     retried: 0,
     dead: 0,
+    cancelled: 0,
+    cleanedUp: 0,
     stale: 0,
   };
   if (!backgroundJobsEnabled()) return { disabled: true, ...tally };
@@ -335,6 +460,31 @@ export const processDueJobs = async (options: {
     Date.now() - startedAt < budgetMs &&
     tally.claimed < MAX_CLAIMS_PER_TICK
   ) {
+    // Cleanups of cancelled jobs first: they are short and release what
+    // the job held.
+    let cleanup: CleanupJobRow | null;
+    try {
+      cleanup = await claimJobCleanupRow({ leaseMs, jobId: options.jobId });
+    } catch (error) {
+      console.error("[jobs] cleanup claim failed", { error });
+      break;
+    }
+    if (cleanup) {
+      tally.claimed += 1;
+      try {
+        await runCancelledCleanup(cleanup, leaseMs, hardDeadlineAt, tally);
+      } catch (error) {
+        // The lease runs out and the cleanup is claimed again later.
+        console.error("[jobs] cleaning up a cancelled job failed", {
+          jobId: cleanup.id,
+          type: cleanup.type,
+          error,
+        });
+        break;
+      }
+      continue;
+    }
+
     let row: ClaimedJobRow | null;
     try {
       row = await claimJobRow({ leaseMs, jobId: options.jobId });

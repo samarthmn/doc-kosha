@@ -20,7 +20,9 @@ import {
 } from "../../src/lib/constants";
 import type { Database } from "../../src/types/generated/supabase";
 import { addFolderRule, verifyPublicDataRoomEmail } from "./helpers/bigRoom";
+import { signInWithEmailOtp } from "./helpers/auth";
 import {
+  addRestrictedMember,
   getAuthUserIdByEmail,
   insertDataRoom,
   insertFolder,
@@ -1231,6 +1233,68 @@ test.describe("Ground floor: room ZIP sizes and ceilings @ground-floor", () => {
           .delete()
           .in("id", jobs);
       }
+    }
+  });
+
+  test("the team's direct ZIP answers only members who may open the room", async ({
+    browser,
+  }) => {
+    const room = await insertDataRoom({
+      workspaceId,
+      userId: ownerId,
+      name: uniqueName("team ZIP access"),
+    });
+    await insertDocumentRows({
+      workspaceId,
+      ownerId,
+      dataRoomId: room.id,
+      storagePath: pdfPath,
+      count: 2,
+      sizeBytes: () => pdfBytes.byteLength,
+    });
+    const directZip = async (request: APIRequestContext) => {
+      const answer = await request.post("/api/data-rooms/download-zip", {
+        data: { dataRoomId: room.id, scope: "room" },
+      });
+      return [answer.status(), answer.headers()["content-type"] ?? ""] as const;
+    };
+    const guest = await browser.newContext();
+    const outsider = await browser.newContext();
+    const member = await browser.newContext();
+    try {
+      expect((await directZip(guest.request))[0]).toBe(401);
+
+      // The owner of another workspace.
+      await provisionCoreWorkspace(await outsider.newPage());
+      expect((await directZip(outsider.request))[0]).toBe(404);
+
+      // A member of this workspace with no data room access.
+      const email = uniqueEmail("zip-member");
+      const { userId } = await addRestrictedMember({ workspaceId, email });
+      await signInWithEmailOtp(await member.newPage(), { email });
+      expect((await directZip(member.request))[0]).toBe(404);
+
+      // The same member once this room is shared with them.
+      const { error: granted } = await db().from("data_room_members").insert({
+        workspace_id: workspaceId,
+        data_room_id: room.id,
+        user_id: userId,
+        access_level: "viewer",
+      });
+      expect(granted).toBeNull();
+      const [status, type] = await directZip(member.request);
+      expect([status, type]).toEqual([200, "application/zip"]);
+
+      // And after it is taken away again.
+      const { error: removed } = await db()
+        .from("data_room_members")
+        .delete()
+        .eq("data_room_id", room.id)
+        .eq("user_id", userId);
+      expect(removed).toBeNull();
+      expect((await directZip(member.request))[0]).toBe(404);
+    } finally {
+      await Promise.all([guest.close(), outsider.close(), member.close()]);
     }
   });
 

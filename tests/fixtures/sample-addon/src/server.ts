@@ -1,14 +1,15 @@
 import {
   EXTENSION_API_VERSION,
+  type ExtensionBillingEventHandler,
   type ExtensionViewerLanguage,
   type ServerExtensionManifest,
 } from "@dockosha/extension-api";
 import { viewerMessages } from "./messages";
 
-// The sample add-on's server entry. Every extension point does something
-// harmless and visible: a JSON answer, a log line or a short email to the
-// signed-in member's own address. prebuilt/server.js is this file compiled
-// by hand.
+// The sample add-on's server entry (extension API version 2). Every
+// extension point does something harmless and visible: a JSON answer, a log
+// line or a short email to the signed-in member's own address.
+// prebuilt/server.js is this file compiled by hand.
 
 const ADDON_ID = "sample";
 const REVISION = "sample-1";
@@ -17,11 +18,46 @@ const LANGUAGES: readonly ExtensionViewerLanguage[] = ["en", "fr", "es", "de"];
 const isLanguage = (value: string): value is ExtensionViewerLanguage =>
   (LANGUAGES as readonly string[]).includes(value);
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+// Every /api/v1 answer carries a request id and the REST API version.
+const apiV1Headers = (): Record<string, string> => ({
+  "X-Request-Id": crypto.randomUUID(),
+  "X-DocKosha-Api-Version": "1",
+});
+
+// The sample owns only the checkouts it started itself: Core writes the
+// add-on's id into the checkout's metadata as `dockosha_addon_id`.
+const ownsBillingEvent = (object: Readonly<Record<string, unknown>>) => {
+  const metadata = object.metadata;
+  return isRecord(metadata) && metadata.dockosha_addon_id === ADDON_ID;
+};
+
+// Logs the event and does nothing else, so it is safe to repeat. Events
+// another add-on (or Core) started are logged as ignored. It never throws:
+// a throw would make Core answer 500 and the provider send the event again.
+const onCheckoutCompleted: ExtensionBillingEventHandler = (event, { host }) => {
+  if (!ownsBillingEvent(event.object)) {
+    host.log.info("billing event ignored", {
+      eventId: event.id,
+      type: event.type,
+    });
+    return;
+  }
+  host.log.info("billing event received", {
+    eventId: event.id,
+    type: event.type,
+    workspaceId: event.workspaceId,
+  });
+};
+
 export const manifest = {
   id: ADDON_ID,
   apiVersion: EXTENSION_API_VERSION,
   revision: REVISION,
-  features: ["sample_feature"],
+  // `rest_api` makes the app serve /api/v1 (while REST_API is on).
+  features: ["sample_feature", "rest_api"],
   viewerMessages,
 
   // 1. Routes under /api/x/
@@ -74,6 +110,19 @@ export const manifest = {
         return Response.json({ sent: true });
       },
     },
+    // Version 2: a route under /api/v1 (the public REST API). It answers
+    // anyone: a real API route checks the caller's key and
+    // `host.features.access(workspaceId, "rest_api")` on every request.
+    {
+      method: "GET",
+      prefix: "v1",
+      path: "sample/ping",
+      handler: () =>
+        Response.json(
+          { ok: true, addon: ADDON_ID, revision: REVISION, api_version: 1 },
+          { headers: apiV1Headers() },
+        ),
+    },
   ],
 
   // 2. Screens under /x/ (components in the client entry)
@@ -121,5 +170,10 @@ export const manifest = {
         text: "This message comes from the DocKosha sample add-on.",
       }),
     },
+  },
+
+  // 8. Billing event handlers (version 2), run after Core's own work
+  billingEventHandlers: {
+    "checkout.session.completed": onCheckoutCompleted,
   },
 } satisfies ServerExtensionManifest;

@@ -49,6 +49,8 @@ Comment records identify the actor either as a workspace member (with a user id)
 
 Entries written before actor types existed were given one when the column was added: `member` where a user id exists, `viewer` where the comment record says so, and `unknown` otherwise. An entry is never attributed to a member it cannot be tied to.
 
+An entry made through an API key holds the key's name in `actor_name` and `key:<id>` in `actor_ref`. Both are saved with the entry, so it reads the same after the key is revoked. The entry holds no part of the key's secret.
+
 ## Who can read it
 
 Row Level Security restricts `SELECT` on `audit_events` to the **workspace owner** (policy `audit_events_select_owners`). Other members, including editors, cannot read it.

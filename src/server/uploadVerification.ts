@@ -5,6 +5,8 @@ import {
   STORAGE_BUCKET_NAME,
   isSupportedUploadExtension,
 } from "@/lib/constants";
+import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import type { ServiceCaller } from "@/server/serviceCaller";
 import {
   deleteObject,
   downloadToBuffer,
@@ -16,12 +18,19 @@ import {
   isDocumentMultipartIntent,
   verifyMultipartUploadIntent,
 } from "@/server/storage/multipartIntent";
+import { resolveMultipartAccessWithRetry } from "@/server/storage/multipartAccess";
 import { verifySingleUploadIntent } from "@/server/storage/uploadIntent";
 
 // Server-side checks for a finished document upload (Sprint 3, task 12):
 // the signed upload intent, where the storage path says the file goes, the
 // stored object (it exists, its size), and the real file type read from the
 // first bytes. Nothing here writes to the database.
+//
+// Pre-AI, item 2: `verifyDocumentUploadIntent` takes an optional caller (an
+// API key or a delegated grant acting for a member). With it, only an intent
+// signed for that same caller is accepted; without it, the session path is
+// unchanged. `checkCallerEditRight` is the caller's edit right on an upload
+// destination, judged for the caller's user through the service role.
 
 // ---------------------------------------------------------------------------
 // Upload intent
@@ -50,12 +59,16 @@ type UploadIntentCheck =
  * single-upload intent (from `/api/storage/upload-url`) and checks that it
  * belongs to this user, this workspace and this storage path, and that it is
  * a document upload.
+ *
+ * With `caller`, only a single-upload intent signed for that caller
+ * (`startDocumentUpload`) is accepted, and `userId` must be the caller's.
  */
 export const verifyDocumentUploadIntent = (params: {
   intentToken: string;
   userId: string;
   workspaceId: string;
   storagePath: string;
+  caller?: ServiceCaller;
 }): UploadIntentCheck => {
   const invalid: UploadIntentCheck = {
     ok: false,
@@ -63,6 +76,27 @@ export const verifyDocumentUploadIntent = (params: {
     code: "UPLOAD_INTENT_INVALID",
     message: "Invalid or expired upload intent",
   };
+
+  if (params.caller) {
+    const caller = params.caller;
+    if (caller.userId.toLowerCase() !== params.userId.toLowerCase()) {
+      return invalid;
+    }
+    const signed = verifySingleUploadIntent(params.intentToken, caller);
+    if (!signed) return invalid;
+    if (
+      signed.workspaceId.toLowerCase() !== params.workspaceId.toLowerCase() ||
+      signed.storagePath !== params.storagePath
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        code: "UPLOAD_INTENT_MISMATCH",
+        message: "Upload intent does not match this upload",
+      };
+    }
+    return { ok: true, intent: { source: "single", ...signed } };
+  }
 
   const multipart = verifyMultipartUploadIntent(params.intentToken);
   if (multipart) {
@@ -125,6 +159,68 @@ export const verifyDocumentUploadIntent = (params: {
   }
   return { ok: true, intent: { source: "single", ...single } };
 };
+
+// ---------------------------------------------------------------------------
+// The caller's edit right on a destination
+// ---------------------------------------------------------------------------
+
+export type CallerEditRight =
+  | { status: "allowed" }
+  | { status: "denied" }
+  | { status: "unavailable"; error: unknown };
+
+// The helpers from 20261222100000_service_callers.sql are newer than the
+// generated database types, so they are called through this narrow shape.
+type CallerRightsClient = {
+  rpc: (
+    fn: "user_can_edit_data_room" | "user_can_edit_workspace_documents",
+    args:
+      | { p_user_id: string; p_room_id: string }
+      | { p_user_id: string; p_workspace_id: string },
+  ) => PromiseLike<{ data: unknown; error: unknown }>;
+};
+
+/**
+ * Whether the caller's user may add documents to a room of the caller's
+ * workspace (`dataRoomId`) or to its documents outside rooms (null). Same
+ * rules as `can_edit_data_room` / `can_edit_workspace_documents`, for the
+ * named user. A room of another workspace is `denied`. A database error is
+ * retried, then `unavailable`, so a caller can tell it from a refusal.
+ */
+export const checkCallerEditRight = async (
+  caller: ServiceCaller,
+  dataRoomId: string | null,
+): Promise<CallerEditRight> =>
+  resolveMultipartAccessWithRetry(async () => {
+    const supabase = createSupabaseServiceClient();
+    const rights = supabase as unknown as CallerRightsClient;
+    if (dataRoomId) {
+      const room = await supabase
+        .from("data_rooms")
+        .select("id")
+        .eq("id", dataRoomId)
+        .eq("workspace_id", caller.workspaceId)
+        .maybeSingle();
+      if (room.error) return { data: null, error: room.error };
+      if (!room.data) return { data: false, error: null };
+      const answer = await rights.rpc("user_can_edit_data_room", {
+        p_user_id: caller.userId,
+        p_room_id: dataRoomId,
+      });
+      return {
+        data: answer.error ? null : answer.data === true,
+        error: answer.error ?? null,
+      };
+    }
+    const answer = await rights.rpc("user_can_edit_workspace_documents", {
+      p_user_id: caller.userId,
+      p_workspace_id: caller.workspaceId,
+    });
+    return {
+      data: answer.error ? null : answer.data === true,
+      error: answer.error ?? null,
+    };
+  });
 
 // ---------------------------------------------------------------------------
 // Destination from the storage path

@@ -3,6 +3,7 @@ import {
   type ClientExtensionManifest,
   type ExtensionHookPoint,
   type ExtensionHttpMethod,
+  type ExtensionRoutePrefix,
   type ExtensionSlotId,
   type ExtensionViewerLanguage,
   type ServerExtensionManifest,
@@ -11,13 +12,21 @@ import type { PublicLanguage } from "@/modules/public-links/types";
 import { compileExtensionPath } from "./paths";
 
 /**
- * Checks an add-on manifest before the app uses any of it. An invalid
- * manifest makes the app behave as if no add-on were linked, so a broken or
- * incompatible add-on can never half-load.
+ * Checks an add-on manifest before the app uses any of it. A manifest for
+ * another API version, or a malformed version-1 point, makes the app behave
+ * as if no add-on were linked, so a broken or incompatible add-on can never
+ * half-load.
+ *
+ * The points version 2 added (routes under `v1`, the new slots and hooks,
+ * the lists of slot entries, `onCancelled` and `canAccess` on job handlers,
+ * and `billingEventHandlers`) are checked entry by entry: a malformed entry
+ * is dropped and named in `warnings`, and the rest of the add-on loads.
+ * Dropping an entry only ever removes something; it never grants anything.
  */
 
 type ValidationResult<Manifest> =
-  { ok: true; manifest: Manifest } | { ok: false; reason: string };
+  | { ok: true; manifest: Manifest; warnings: readonly string[] }
+  | { ok: false; reason: string };
 
 // The add-on's viewer languages must be exactly the viewer's languages.
 type SameKeys<A extends string, B extends string> = [A] extends [B]
@@ -35,14 +44,34 @@ const VIEWER_LANGUAGES: Record<ExtensionViewerLanguage, true> = {
   es: true,
   de: true,
 };
-const EXTENSION_HOOK_POINTS: Record<ExtensionHookPoint, true> = {
-  "dataRoom.created": true,
-  "document.uploadFinished": true,
-  "job.dead": true,
+// `1` marks a version-1 point (malformed: the manifest is refused) and `2`
+// a version-2 point (malformed: the entry is dropped).
+const EXTENSION_HOOK_POINTS: Record<ExtensionHookPoint, 1 | 2> = {
+  "dataRoom.created": 1,
+  "document.uploadFinished": 1,
+  "job.dead": 1,
+  "document.replaced": 2,
+  "document.deleted": 2,
+  "document.redacted": 2,
+  "access.changed": 2,
+  "link.disabled": 2,
+  "job.cancelled": 2,
+  "subscription.changed": 2,
 };
-const EXTENSION_SLOT_IDS: Record<ExtensionSlotId, true> = {
-  "audit-log.actions": true,
+const EXTENSION_SLOT_IDS: Record<ExtensionSlotId, 1 | 2> = {
+  "audit-log.actions": 1,
+  "settings.tabs": 2,
+  "data-room.actions": 2,
+  "document.actions": 2,
 };
+const EXTENSION_ROUTE_PREFIXES: Record<ExtensionRoutePrefix, true> = {
+  x: true,
+  v1: true,
+};
+// Slots whose every entry needs an id and a label.
+const LABELLED_SLOTS: ReadonlySet<ExtensionSlotId> = new Set<ExtensionSlotId>([
+  "settings.tabs",
+]);
 const EXTENSION_HTTP_METHODS: Record<ExtensionHttpMethod, true> = {
   GET: true,
   POST: true,
@@ -53,6 +82,9 @@ const EXTENSION_HTTP_METHODS: Record<ExtensionHttpMethod, true> = {
 
 const ADDON_ID = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 const ENTRY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+// A payment provider event type, for example `checkout.session.completed`.
+const BILLING_EVENT_TYPE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,5}$/u;
+const SLOT_LABEL_MAX_LENGTH = 80;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -64,9 +96,12 @@ const isComponent = (value: unknown): boolean =>
   typeof value === "function" || (isRecord(value) && "$$typeof" in value);
 
 const hasKey = <T extends string>(
-  record: Record<T, true>,
+  record: Record<T, unknown>,
   key: string,
 ): key is T => Object.prototype.hasOwnProperty.call(record, key);
+
+/** A version-2 point after its malformed entries were dropped. */
+type Sanitized<T> = { value: T; warnings: string[] };
 
 const checkBase = (value: Record<string, unknown>): string | null => {
   if (typeof value.id !== "string" || !ADDON_ID.test(value.id)) {
@@ -134,28 +169,61 @@ const checkScreenDeclarations = (screens: unknown): string | null => {
   return null;
 };
 
+const routeProblem = (route: Record<string, unknown>): string | null => {
+  if (
+    typeof route.method !== "string" ||
+    !hasKey(EXTENSION_HTTP_METHODS, route.method)
+  ) {
+    return "method is not supported";
+  }
+  if (
+    typeof route.path !== "string" ||
+    compileExtensionPath(route.path) === null
+  ) {
+    return "path is not a valid path";
+  }
+  if (!isFunction(route.handler)) return "handler must be a function";
+  return null;
+};
+
+const isVersion2Route = (route: unknown): boolean =>
+  isRecord(route) && route.prefix !== undefined && route.prefix !== "x";
+
+/** Version-1 routes (/api/x): one malformed route refuses the manifest. */
 const checkRoutes = (routes: unknown): string | null => {
   if (routes === undefined) return null;
   if (!Array.isArray(routes)) return "routes must be a list";
   for (const [index, route] of routes.entries()) {
+    if (isVersion2Route(route)) continue;
     if (!isRecord(route)) return `routes[${index}] must be an object`;
-    if (
-      typeof route.method !== "string" ||
-      !hasKey(EXTENSION_HTTP_METHODS, route.method)
-    ) {
-      return `routes[${index}].method is not supported`;
-    }
-    if (
-      typeof route.path !== "string" ||
-      compileExtensionPath(route.path) === null
-    ) {
-      return `routes[${index}].path is not a valid path`;
-    }
-    if (!isFunction(route.handler)) {
-      return `routes[${index}].handler must be a function`;
-    }
+    const problem = routeProblem(route);
+    if (problem) return `routes[${index}].${problem}`;
   }
   return null;
+};
+
+/** Version-2 routes (a prefix other than `x`): malformed ones are dropped. */
+const sanitizeRoutes = (routes: unknown): Sanitized<unknown> => {
+  if (!Array.isArray(routes)) return { value: routes, warnings: [] };
+  const warnings: string[] = [];
+  const kept = routes.filter((route, index) => {
+    if (!isVersion2Route(route)) return true;
+    const record = route as Record<string, unknown>;
+    if (
+      typeof record.prefix !== "string" ||
+      !hasKey(EXTENSION_ROUTE_PREFIXES, record.prefix)
+    ) {
+      warnings.push(`routes[${index}].prefix is not a route prefix`);
+      return false;
+    }
+    const problem = routeProblem(record);
+    if (problem) {
+      warnings.push(`routes[${index}].${problem}`);
+      return false;
+    }
+    return true;
+  });
+  return { value: kept, warnings };
 };
 
 const checkNamedEntries = (
@@ -174,6 +242,7 @@ const checkNamedEntries = (
   return null;
 };
 
+/** Unknown points and malformed version-1 hooks refuse the manifest. */
 const checkServerHooks = (hooks: unknown): string | null => {
   if (hooks === undefined) return null;
   if (!isRecord(hooks)) return "serverHooks must be an object";
@@ -181,11 +250,72 @@ const checkServerHooks = (hooks: unknown): string | null => {
     if (!hasKey(EXTENSION_HOOK_POINTS, point)) {
       return `serverHooks.${point} is not a hook point`;
     }
-    if (!isFunction(handler)) {
+    if (EXTENSION_HOOK_POINTS[point] === 1 && !isFunction(handler)) {
       return `serverHooks.${point} must be a function`;
     }
   }
   return null;
+};
+
+/** Malformed version-2 hooks are dropped. */
+const sanitizeServerHooks = (hooks: unknown): Sanitized<unknown> => {
+  if (!isRecord(hooks)) return { value: hooks, warnings: [] };
+  const warnings: string[] = [];
+  const kept: Record<string, unknown> = {};
+  for (const [point, handler] of Object.entries(hooks)) {
+    if (!isFunction(handler)) {
+      warnings.push(`serverHooks.${point} must be a function`);
+      continue;
+    }
+    kept[point] = handler;
+  }
+  return { value: kept, warnings };
+};
+
+/** A job handler whose version-2 members are malformed is dropped. */
+const sanitizeJobHandlers = (handlers: unknown): Sanitized<unknown> => {
+  if (!isRecord(handlers)) return { value: handlers, warnings: [] };
+  const warnings: string[] = [];
+  const kept: Record<string, unknown> = {};
+  for (const [name, handler] of Object.entries(handlers)) {
+    const record = handler as Record<string, unknown>;
+    const bad = (["onCancelled", "canAccess"] as const).find(
+      (member) => record[member] !== undefined && !isFunction(record[member]),
+    );
+    if (bad) {
+      warnings.push(`jobHandlers.${name}.${bad} must be a function`);
+      continue;
+    }
+    kept[name] = handler;
+  }
+  return { value: kept, warnings };
+};
+
+/** Malformed billing event handlers are dropped. */
+const sanitizeBillingEventHandlers = (
+  handlers: unknown,
+): Sanitized<unknown> => {
+  if (handlers === undefined) return { value: undefined, warnings: [] };
+  if (!isRecord(handlers)) {
+    return {
+      value: undefined,
+      warnings: ["billingEventHandlers must be an object"],
+    };
+  }
+  const warnings: string[] = [];
+  const kept: Record<string, unknown> = {};
+  for (const [eventType, handler] of Object.entries(handlers)) {
+    if (!BILLING_EVENT_TYPE.test(eventType)) {
+      warnings.push(`billingEventHandlers.${eventType} is not an event type`);
+      continue;
+    }
+    if (!isFunction(handler)) {
+      warnings.push(`billingEventHandlers.${eventType} must be a function`);
+      continue;
+    }
+    kept[eventType] = handler;
+  }
+  return { value: kept, warnings };
 };
 
 const checkClientScreens = (screens: unknown): string | null => {
@@ -203,22 +333,115 @@ const checkClientScreens = (screens: unknown): string | null => {
   return null;
 };
 
+const slotEntryProblem = (
+  id: ExtensionSlotId,
+  entry: unknown,
+): string | null => {
+  if (!isRecord(entry) || !isComponent(entry.component)) {
+    return "component must be a component";
+  }
+  if (
+    entry.feature !== undefined &&
+    (typeof entry.feature !== "string" || entry.feature === "")
+  ) {
+    return "feature must be a feature key";
+  }
+  if (
+    entry.id !== undefined &&
+    (typeof entry.id !== "string" || !ENTRY_ID.test(entry.id))
+  ) {
+    return "id is not valid";
+  }
+  if (
+    entry.label !== undefined &&
+    (typeof entry.label !== "string" ||
+      entry.label.trim() === "" ||
+      entry.label.length > SLOT_LABEL_MAX_LENGTH)
+  ) {
+    return `label must be 1 to ${SLOT_LABEL_MAX_LENGTH} characters`;
+  }
+  if (
+    entry.hiddenUntilEnabled !== undefined &&
+    (typeof entry.hiddenUntilEnabled !== "string" ||
+      entry.hiddenUntilEnabled === "")
+  ) {
+    return "hiddenUntilEnabled must be a feature key";
+  }
+  if (LABELLED_SLOTS.has(id) && (entry.id === undefined || !entry.label)) {
+    return "needs an id and a label";
+  }
+  return null;
+};
+
+// The version-1 form: one entry in a version-1 slot.
+const isVersion1SlotEntry = (id: ExtensionSlotId, entry: unknown): boolean =>
+  EXTENSION_SLOT_IDS[id] === 1 && !Array.isArray(entry);
+
+/**
+ * Unknown slot ids and a malformed single entry in a version-1 slot refuse
+ * the manifest.
+ */
 const checkSlots = (slots: unknown): string | null => {
   if (slots === undefined) return null;
   if (!isRecord(slots)) return "slots must be an object";
   for (const [id, entry] of Object.entries(slots)) {
     if (!hasKey(EXTENSION_SLOT_IDS, id)) return `slots.${id} is not a slot`;
-    if (!isRecord(entry) || !isComponent(entry.component)) {
-      return `slots.${id}.component must be a component`;
-    }
-    if (
-      entry.feature !== undefined &&
-      (typeof entry.feature !== "string" || entry.feature === "")
-    ) {
-      return `slots.${id}.feature must be a feature key`;
-    }
+    if (!isVersion1SlotEntry(id, entry)) continue;
+    const problem = slotEntryProblem(id, entry);
+    if (problem) return `slots.${id}.${problem}`;
   }
   return null;
+};
+
+/**
+ * Version-2 slots and lists: malformed entries, and entries whose id
+ * repeats an earlier one, are dropped.
+ */
+const sanitizeSlots = (slots: unknown): Sanitized<unknown> => {
+  if (!isRecord(slots)) return { value: slots, warnings: [] };
+  const warnings: string[] = [];
+  const kept: Record<string, unknown> = {};
+  for (const [id, value] of Object.entries(slots)) {
+    if (!hasKey(EXTENSION_SLOT_IDS, id) || isVersion1SlotEntry(id, value)) {
+      kept[id] = value;
+      continue;
+    }
+    if (!Array.isArray(value)) {
+      const problem = slotEntryProblem(id, value);
+      if (problem) warnings.push(`slots.${id}.${problem}`);
+      else kept[id] = value;
+      continue;
+    }
+    const ids = new Set<string>();
+    const entries = value.filter((entry, index) => {
+      const problem =
+        slotEntryProblem(id, entry) ??
+        (isRecord(entry) && typeof entry.id === "string" && ids.has(entry.id)
+          ? "id is repeated"
+          : null);
+      if (problem) {
+        warnings.push(`slots.${id}[${index}].${problem}`);
+        return false;
+      }
+      if (isRecord(entry) && typeof entry.id === "string") ids.add(entry.id);
+      return true;
+    });
+    if (entries.length > 0) kept[id] = entries;
+  }
+  return { value: kept, warnings };
+};
+
+/** A copy of the manifest with these fields replaced; undefined ones left out. */
+const withFields = (
+  value: Record<string, unknown>,
+  fields: Record<string, unknown>,
+): Record<string, unknown> => {
+  const copy: Record<string, unknown> = { ...value };
+  for (const [key, field] of Object.entries(fields)) {
+    if (field === undefined) delete copy[key];
+    else copy[key] = field;
+  }
+  return copy;
 };
 
 const firstProblem = (checks: Array<() => string | null>): string | null => {
@@ -243,7 +466,28 @@ export const validateServerManifest = (
     () => checkNamedEntries("emails", value.emails, "render"),
   ]);
   if (problem) return { ok: false, reason: problem };
-  return { ok: true, manifest: value as ServerExtensionManifest };
+  const routes = sanitizeRoutes(value.routes);
+  const serverHooks = sanitizeServerHooks(value.serverHooks);
+  const jobHandlers = sanitizeJobHandlers(value.jobHandlers);
+  const billingEventHandlers = sanitizeBillingEventHandlers(
+    value.billingEventHandlers,
+  );
+  const manifest = withFields(value, {
+    routes: routes.value,
+    serverHooks: serverHooks.value,
+    jobHandlers: jobHandlers.value,
+    billingEventHandlers: billingEventHandlers.value,
+  }) as ServerExtensionManifest;
+  return {
+    ok: true,
+    manifest,
+    warnings: [
+      ...routes.warnings,
+      ...serverHooks.warnings,
+      ...jobHandlers.warnings,
+      ...billingEventHandlers.warnings,
+    ],
+  };
 };
 
 export const validateClientManifest = (
@@ -257,7 +501,11 @@ export const validateClientManifest = (
     () => checkSlots(value.slots),
   ]);
   if (problem) return { ok: false, reason: problem };
-  return { ok: true, manifest: value as ClientExtensionManifest };
+  const slots = sanitizeSlots(value.slots);
+  const manifest = withFields(value, {
+    slots: slots.value,
+  }) as ClientExtensionManifest;
+  return { ok: true, manifest, warnings: slots.warnings };
 };
 
 /** Reads `manifest` from an entry module, whatever the module's type. */

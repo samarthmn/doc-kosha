@@ -71,7 +71,9 @@ test("replacement wraps only operations before the uploaded pointer commits", ()
   assert.notEqual(end, -1);
   const replacementSource = serviceSource.slice(start, end);
 
-  assert.equal(replacementSource.match(/runVersioningPreMutation/g)?.length, 4);
+  // Cleanup, the zero-retention update, the shared replace, and the archive in
+  // each ordering (guarded and unguarded, DK-82 F5).
+  assert.equal(replacementSource.match(/runVersioningPreMutation/g)?.length, 5);
   assert.match(
     replacementSource,
     /runVersioningPreMutation\(\(\) =>\s*cleanupExpiredPrunedMetadata/,
@@ -79,6 +81,37 @@ test("replacement wraps only operations before the uploaded pointer commits", ()
   assert.match(
     replacementSource,
     /runVersioningPreMutation\(\(\) =>\s*insertArchivedVersion/,
+  );
+
+  // Guarded replace (F5): the pointer commits first. The archive made after it
+  // must never surface the pre-mutation conflict: it runs inside a try whose
+  // catch records no archive and does not rethrow.
+  const guardedStart = replacementSource.indexOf(
+    "updatedDocument = await replaceCurrent();",
+  );
+  const guardedEnd = replacementSource.indexOf("} else {", guardedStart);
+  assert.notEqual(guardedStart, -1);
+  assert.notEqual(guardedEnd, -1);
+  const afterGuardedCommit = replacementSource.slice(guardedStart, guardedEnd);
+  assert.match(
+    afterGuardedCommit,
+    /try \{\s*createdVersion = await runVersioningPreMutation\(\(\) =>\s*insertArchivedVersion\(document\),?\s*\);\s*\} catch \(\w+\) \{/,
+  );
+  const guardedCatch = afterGuardedCommit.slice(
+    afterGuardedCommit.indexOf("} catch ("),
+  );
+  assert.match(guardedCatch, /createdVersion = null;/);
+  assert.doesNotMatch(guardedCatch, /\bthrow\b/);
+  assert.equal(
+    afterGuardedCommit.match(/runVersioningPreMutation/g)?.length,
+    1,
+  );
+
+  // Unguarded replace: the archive still comes before the pointer commits.
+  const unguarded = replacementSource.slice(guardedEnd);
+  assert.ok(
+    unguarded.indexOf("insertArchivedVersion(document)") <
+      unguarded.indexOf("updatedDocument = await replaceCurrent();"),
   );
 
   const postPointerStart = replacementSource.indexOf(

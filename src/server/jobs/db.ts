@@ -15,7 +15,8 @@ import {
 } from "@/server/jobs/types";
 
 /**
- * The job functions from `20261218100300_background_jobs.sql`. The generated
+ * The job functions from `20261218100300_background_jobs.sql` and
+ * `20261222100500_background_job_cancel.sql`. The generated
  * database types are regenerated once at integration, so this module calls
  * the functions through this narrow local schema and validates every answer.
  */
@@ -77,6 +78,39 @@ type JobsDatabase = {
         Returns: boolean;
       };
       get_background_job: { Args: { p_job_id: string }; Returns: Json };
+      get_background_job_in_workspace: {
+        Args: { p_job_id: string; p_workspace_id: string };
+        Returns: Json;
+      };
+      request_background_job_cancel: {
+        Args: { p_job_id: string; p_workspace_id: string };
+        Returns: Json;
+      };
+      settle_background_job_step: {
+        Args: {
+          p_job_id: string;
+          p_lease_token: string;
+          p_done: boolean;
+          p_progress: Json | null;
+        };
+        Returns: string | null;
+      };
+      cancel_claimed_background_job: {
+        Args: { p_job_id: string; p_lease_token: string };
+        Returns: boolean;
+      };
+      claim_background_job_cleanup: {
+        Args: { p_lease_ms: number; p_job_id: string | null };
+        Returns: Json;
+      };
+      finish_background_job_cleanup: {
+        Args: { p_job_id: string; p_lease_token: string };
+        Returns: boolean;
+      };
+      clear_background_job_progress: {
+        Args: { p_job_id: string };
+        Returns: boolean;
+      };
       list_dead_background_jobs: {
         Args: { p_limit: number; p_type: string | null };
         Returns: Json;
@@ -128,10 +162,30 @@ const claimedRowSchema = z.object({
   max_attempts: z.number().int(),
   steps: z.number().int(),
   lease_token: idSchema,
+  cancel_requested_at: nullableTimestamp,
   created_at: timestamp,
 });
 
 export type ClaimedJobRow = z.infer<typeof claimedRowSchema>;
+
+/** A cancelled job claimed for its cleanup. */
+const cleanupRowSchema = z.object({
+  id: idSchema,
+  type: z.string().min(1),
+  workspace_id: idSchema.nullable(),
+  status: z.literal("cancelled"),
+  payload: jsonSchema,
+  progress: jsonSchema.nullable().optional().default(null),
+  actor: actorSchema,
+  attempts: z.number().int(),
+  max_attempts: z.number().int(),
+  steps: z.number().int(),
+  lease_token: idSchema,
+  cleanup_attempts: z.number().int(),
+  created_at: timestamp,
+});
+
+export type CleanupJobRow = z.infer<typeof cleanupRowSchema>;
 
 const statusRowSchema = z.object({
   id: idSchema,
@@ -145,10 +199,17 @@ const statusRowSchema = z.object({
   steps: z.number().int(),
   run_after: timestamp,
   last_error_code: z.string().nullable().optional().default(null),
+  cancel_requested_at: nullableTimestamp,
   created_at: timestamp,
   updated_at: timestamp,
   last_run_at: nullableTimestamp,
   finished_at: nullableTimestamp,
+});
+
+type StatusRow = z.infer<typeof statusRowSchema>;
+
+const statusRowWithPayloadSchema = statusRowSchema.extend({
+  payload: jsonSchema,
 });
 
 const deadRowSchema = z.object({
@@ -286,24 +347,137 @@ export const getJobRow = async (
     .rpc("get_background_job", { p_job_id: jobId })
     .throwOnError();
   if (data == null) return null;
-  const row = statusRowSchema.parse(data);
-  return {
-    id: row.id,
-    type: row.type,
-    workspaceId: row.workspace_id,
-    status: row.status,
-    progress: row.progress,
-    actor: row.actor,
-    attempts: row.attempts,
-    maxAttempts: row.max_attempts,
-    steps: row.steps,
-    runAfter: row.run_after,
-    lastErrorCode: row.last_error_code,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    lastRunAt: row.last_run_at,
-    finishedAt: row.finished_at,
-  };
+  return toStatusView(statusRowSchema.parse(data));
+};
+
+const toStatusView = (row: StatusRow): JobStatusView => ({
+  id: row.id,
+  type: row.type,
+  workspaceId: row.workspace_id,
+  status: row.status,
+  progress: row.progress,
+  actor: row.actor,
+  attempts: row.attempts,
+  maxAttempts: row.max_attempts,
+  steps: row.steps,
+  runAfter: row.run_after,
+  lastErrorCode: row.last_error_code,
+  cancelRequestedAt: row.cancel_requested_at,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+  lastRunAt: row.last_run_at,
+  finishedAt: row.finished_at,
+});
+
+/**
+ * A job of one workspace with its payload, for a caller's access checks.
+ * Null for a job of another workspace or one that does not exist.
+ */
+export const getJobInWorkspaceRow = async (
+  jobId: string,
+  workspaceId: string,
+): Promise<{ view: JobStatusView; payload: JobJson } | null> => {
+  const { data } = await jobsClient()
+    .rpc("get_background_job_in_workspace", {
+      p_job_id: jobId,
+      p_workspace_id: workspaceId,
+    })
+    .throwOnError();
+  if (data == null) return null;
+  const row = statusRowWithPayloadSchema.parse(data);
+  return { view: toStatusView(row), payload: row.payload };
+};
+
+/**
+ * Cancels a waiting job at once, or marks a running one to stop when its
+ * step returns. Null when the job is not in the workspace.
+ */
+export const requestJobCancelRow = async (
+  jobId: string,
+  workspaceId: string,
+): Promise<JobStatusView | null> => {
+  const { data } = await jobsClient()
+    .rpc("request_background_job_cancel", {
+      p_job_id: jobId,
+      p_workspace_id: workspaceId,
+    })
+    .throwOnError();
+  if (data == null) return null;
+  return toStatusView(statusRowSchema.parse(data));
+};
+
+/**
+ * Settles a step that continued or finished. A cancel asked for meanwhile
+ * wins: the job is cancelled and a final result is not saved. Null for a
+ * stale lease.
+ */
+export const settleJobStepRow = async (
+  lease: LeaseRef,
+  step: { done: boolean; progress: JobJson | undefined },
+): Promise<"queued" | "succeeded" | "cancelled" | null> => {
+  const { data } = await jobsClient()
+    .rpc("settle_background_job_step", {
+      p_job_id: lease.jobId,
+      p_lease_token: lease.leaseToken,
+      p_done: step.done,
+      p_progress: step.progress === undefined ? null : (step.progress as Json),
+    })
+    .throwOnError();
+  return data === "queued" || data === "succeeded" || data === "cancelled"
+    ? data
+    : null;
+};
+
+/** Cancels a claimed job when a cancel was asked for. False otherwise. */
+export const cancelClaimedJobRow = async (
+  lease: LeaseRef,
+): Promise<boolean> => {
+  const { data } = await jobsClient()
+    .rpc("cancel_claimed_background_job", {
+      p_job_id: lease.jobId,
+      p_lease_token: lease.leaseToken,
+    })
+    .throwOnError();
+  return data === true;
+};
+
+/** Claims one cancelled job whose cleanup has not run yet. */
+export const claimJobCleanupRow = async (args: {
+  leaseMs: number;
+  jobId?: string;
+}): Promise<CleanupJobRow | null> => {
+  const { data } = await jobsClient()
+    .rpc("claim_background_job_cleanup", {
+      p_lease_ms: Math.max(1_000, Math.round(args.leaseMs)),
+      p_job_id: args.jobId ?? null,
+    })
+    .throwOnError();
+  if (data == null) return null;
+  return cleanupRowSchema.parse(data);
+};
+
+/** Marks a cancelled job's cleanup done and removes its saved progress. */
+export const finishJobCleanupRow = async (
+  lease: LeaseRef,
+): Promise<boolean> => {
+  const { data } = await jobsClient()
+    .rpc("finish_background_job_cleanup", {
+      p_job_id: lease.jobId,
+      p_lease_token: lease.leaseToken,
+    })
+    .throwOnError();
+  return data === true;
+};
+
+/**
+ * Removes the saved progress of a dead job (or a cancelled one whose cleanup
+ * ran). For handlers whose progress must not outlive the job.
+ */
+export const clearJobProgressRow = async (jobId: string): Promise<boolean> => {
+  const { data } = await jobsClient()
+    .rpc("clear_background_job_progress", { p_job_id: jobId })
+    .throwOnError();
+  return data === true;
 };
 
 export const listDeadJobRows = async (args: {

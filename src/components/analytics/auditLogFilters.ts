@@ -4,6 +4,11 @@ import type {
   AuditLogScope,
 } from "@dockosha/extension-api";
 import type { AuditActionKey } from "@/lib/auditActions";
+import { auditActorLabel, auditActorTypeLabel } from "@/lib/auditActors";
+import {
+  actorFilterFor,
+  type AuditLogActor,
+} from "@/modules/audit-log/auditLogQueries";
 
 // Filter state of the audit screen and how it turns into AuditLogFilters
 // (the parameters of list_audit_events and the audit-log.actions slot).
@@ -120,6 +125,9 @@ export const hasActiveFilters = (
 const DOCUMENT_ACTIONS: readonly AuditActionKey[] = [
   "document.uploaded",
   "document.renamed",
+  "document.replaced",
+  "document.redacted",
+  "document.restored",
   "document.deleted",
   "link.created",
   "link.updated",
@@ -132,8 +140,12 @@ const DOCUMENT_ACTIONS: readonly AuditActionKey[] = [
 
 const DATA_ROOM_ACTIONS: readonly AuditActionKey[] = [
   "data_room.created",
+  "data_room.updated",
   "document.uploaded",
   "document.renamed",
+  "document.replaced",
+  "document.redacted",
+  "document.restored",
   "document.deleted",
   "folder.created",
   "folder.renamed",
@@ -157,3 +169,52 @@ export const auditActionsForScope = (
 /** A Select value for an actor filter (Radix needs a string). */
 export const actorFilterValue = (actor: AuditLogActorFilter): string =>
   JSON.stringify([actor.type, actor.userId, actor.ref, actor.email]);
+
+export type AuditActorOption = {
+  value: string;
+  filter: AuditLogActorFilter;
+  label: string;
+};
+
+/** The id part of a reference: `key:<id>` gives `<id>`. */
+const referenceId = (ref: string): string => ref.slice(ref.indexOf(":") + 1);
+
+const SHORT_REFERENCE_LENGTH = 8;
+
+/**
+ * The actor filter's options, for example "Contract sync (API key)". Keys that
+ * share a name also show the start of their reference, which the details of
+ * each entry show in full: "Contract sync (API key, 3f2a9c1e)".
+ */
+export const auditActorOptions = (
+  actors: readonly AuditLogActor[],
+): AuditActorOption[] => {
+  const named = actors.map((actor) => ({
+    actor,
+    name: auditActorLabel({
+      type: actor.actor_type,
+      name: actor.actor_name,
+      email: actor.actor_email,
+      ref: actor.actor_ref,
+    }),
+    id: referenceId(actor.actor_ref?.trim() ?? ""),
+  }));
+  return named.map(({ actor, name, id }) => {
+    const filter = actorFilterFor(actor);
+    const typeLabel = auditActorTypeLabel(actor.actor_type);
+    let label =
+      actor.actor_type === "unknown" ? name : `${name} (${typeLabel})`;
+    if (actor.actor_type === "key" && id) {
+      const sameName = named.filter(
+        (other) => other.actor.actor_type === "key" && other.name === name,
+      );
+      if (sameName.length > 1) {
+        const short = id.slice(0, SHORT_REFERENCE_LENGTH);
+        const shortIsUnique =
+          sameName.filter((other) => other.id.startsWith(short)).length === 1;
+        label = `${name} (${typeLabel}, ${shortIsUnique ? short : id})`;
+      }
+    }
+    return { value: actorFilterValue(filter), filter, label };
+  });
+};

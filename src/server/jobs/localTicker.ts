@@ -7,6 +7,12 @@ import { backgroundJobsEnabled } from "@/lib/featureSwitches";
  * email processor. Only when NEXT_PUBLIC_APP_ENV=local and background jobs
  * are on. Under Playwright (PLAYWRIGHT=true) it stays off so tests drive each
  * tick through POST /api/internal/jobs/process.
+ *
+ * Start it from `src/instrumentation.ts` only, never while a page renders:
+ * React remembers the GET requests of a render, and a timer started inside one
+ * keeps that memory for as long as the server runs. A job that reads its own
+ * record again then gets the first copy, saves over an old version and
+ * retries for ever.
  */
 
 const LOCAL_TICK_INTERVAL_MS = 10_000;
@@ -18,7 +24,13 @@ type GlobalWithJobTicker = typeof globalThis & {
   __dockoshaLocalJobTicker?: LocalJobTicker;
 };
 
-export const startLocalJobTicker = (): void => {
+/**
+ * `installBridge` runs before every tick, so add-on jobs find their handlers
+ * (`src/server` may not import `src/extensions` itself).
+ */
+export const startLocalJobTicker = (
+  installBridge: () => Promise<void>,
+): void => {
   if (clientEnv.NEXT_PUBLIC_APP_ENV !== "local") return;
   if (process.env.PLAYWRIGHT === "true") return;
   if (!backgroundJobsEnabled()) return;
@@ -31,6 +43,7 @@ export const startLocalJobTicker = (): void => {
     if (state.inFlight) return;
     state.inFlight = true;
     try {
+      await installBridge();
       const { processDueJobs } = await import("@/server/jobs");
       const result = await processDueJobs({ budgetMs: LOCAL_TICK_BUDGET_MS });
       if (result.claimed > 0) console.info("[jobs] local tick", result);

@@ -157,6 +157,12 @@ const serverEnvSchema = z
     BACKGROUND_JOBS: optionalSwitchFromEnv,
     OTP_LINK_AVAILABILITY: optionalSwitchFromEnv,
     NDA_PASSWORD_ORDER: optionalSwitchFromEnv,
+    // Paid feature switches (read through featureSwitches.ts). Unknown values
+    // fall back to each switch's default: REST_API on, MCP_ACCESS and
+    // AI_PROCESSING off.
+    REST_API: optionalSwitchFromEnv,
+    MCP_ACCESS: optionalSwitchFromEnv,
+    AI_PROCESSING: optionalSwitchFromEnv,
     // Staging only: comma-separated emails or user ids allowed to use the
     // background job time controls.
     STAGING_JOB_OPERATORS: optionalNonEmptyStringFromEnv,
@@ -253,6 +259,9 @@ export const serverEnv = (() => {
     BACKGROUND_JOBS: process.env.BACKGROUND_JOBS,
     OTP_LINK_AVAILABILITY: process.env.OTP_LINK_AVAILABILITY,
     NDA_PASSWORD_ORDER: process.env.NDA_PASSWORD_ORDER,
+    REST_API: process.env.REST_API,
+    MCP_ACCESS: process.env.MCP_ACCESS,
+    AI_PROCESSING: process.env.AI_PROCESSING,
     STAGING_JOB_OPERATORS: process.env.STAGING_JOB_OPERATORS,
     STRIPE_API_BASE_URL: process.env.STRIPE_API_BASE_URL,
   });

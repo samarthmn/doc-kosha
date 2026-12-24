@@ -8,7 +8,9 @@ type DocumentVersioningErrorCode =
   | "document_not_found"
   | "document_scope_mismatch"
   | "version_not_found"
-  | "version_pruned";
+  | "version_pruned"
+  /** The current file is no longer the one the caller expected. */
+  | "version_changed";
 
 export class DocumentVersioningError extends Error {
   readonly code: DocumentVersioningErrorCode;

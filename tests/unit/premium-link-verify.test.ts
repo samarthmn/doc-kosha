@@ -21,6 +21,7 @@ import {
   unlinkPremium,
   verifyPremium,
 } from "../../scripts/premium.mjs";
+import { EXTENSION_API_VERSION } from "../../packages/extension-api/src/index";
 
 // Sprint 3 (DK-70), tasks 1 and 2: pnpm premium:link / status / unlink and
 // premium:verify, run against a scratch app folder so the real checkout is
@@ -45,7 +46,7 @@ const makeScratch = (t: TestContext) => {
   mkdirSync(apiDir, { recursive: true });
   writeFileSync(
     path.join(apiDir, "index.ts"),
-    "export const EXTENSION_API_VERSION = 1;\n",
+    `export const EXTENSION_API_VERSION = ${EXTENSION_API_VERSION};\n`,
   );
   return { directory, appRoot };
 };
@@ -109,7 +110,7 @@ test("a build for another extension API is refused and leaves the current link",
     log: () => {},
   });
   const wrong = builtCopy(directory, "wrong", {
-    apiVersion: 2,
+    apiVersion: EXTENSION_API_VERSION + 1,
     revision: "other",
   });
   assert.throws(
@@ -121,7 +122,8 @@ test("a build for another extension API is refused and leaves the current link",
         log: () => {},
       }),
     (error: unknown) =>
-      error instanceof PremiumError && /extension API 2/.test(error.message),
+      error instanceof PremiumError &&
+      error.message.includes(`extension API ${EXTENSION_API_VERSION + 1}`),
   );
   assert.match(premiumStatus({ appRoot }).lines[0], /revision sample-1/);
 });
@@ -259,11 +261,16 @@ test("verify with the add-on required: missing, no ref, wrong version, wrong rev
   // The app moves to a new extension API: the old build is refused.
   writeFileSync(
     path.join(appRoot, "packages", "extension-api", "src", "index.ts"),
-    "export const EXTENSION_API_VERSION = 2;\n",
+    `export const EXTENSION_API_VERSION = ${EXTENSION_API_VERSION + 1};\n`,
   );
   const wrongVersion = verifyPremium({ appRoot, env: required(COMMIT) });
   assert.equal(wrongVersion.ok, false);
-  assert.match(wrongVersion.lines.join("\n"), /extension API 1 .*API 2/);
+  assert.match(
+    wrongVersion.lines.join("\n"),
+    new RegExp(
+      `extension API ${EXTENSION_API_VERSION} .*API ${EXTENSION_API_VERSION + 1}`,
+    ),
+  );
 });
 
 test("revision matching: a full commit, its prefix, or the ref a fetch resolved", () => {

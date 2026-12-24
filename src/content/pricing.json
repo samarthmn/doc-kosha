@@ -21,7 +21,8 @@
     ]
   },
   "paidFeatures": {
-    "trialNote": "Included during the Essential free trial"
+    "trialNote": "Included during the Essential free trial",
+    "trialExcludedNote": "Not included in the free trial"
   },
   "engineKeys": {
     "title": "Open-source application. Managed Cloud.",

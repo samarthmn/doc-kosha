@@ -373,21 +373,40 @@ test("the redaction route bounds source reads and maps oversized PDFs to 413", (
     ),
     "utf8",
   );
+  // Pre-AI (DK-82) item 21 moved the route's logic into a module shared with
+  // the suggestions apply; the route must use it, and the module keeps the
+  // bounded read, the region schema and the 413 answer.
+  const sharedSource = readFileSync(
+    path.join(
+      process.cwd(),
+      "src",
+      "modules",
+      "documents",
+      "server",
+      "redaction.ts",
+    ),
+    "utf8",
+  );
 
-  assert.doesNotMatch(routeSource, /\bdownloadToBuffer\(/);
-  assert.match(routeSource, /downloadToBufferBounded/);
-  assert.match(routeSource, /PDF_PROCESSING_MAX_INPUT_BYTES/);
-  assert.match(routeSource, /maxBytes:\s*PDF_PROCESSING_MAX_INPUT_BYTES/);
+  assert.match(routeSource, /runDocumentRedaction/);
+  assert.match(routeSource, /redactionAreasSchema/);
+  for (const source of [routeSource, sharedSource]) {
+    assert.doesNotMatch(source, /\bdownloadToBuffer\(/);
+  }
+  assert.match(sharedSource, /downloadToBufferBounded/);
+  assert.match(sharedSource, /PDF_PROCESSING_MAX_INPUT_BYTES/);
+  assert.match(sharedSource, /maxBytes:\s*PDF_PROCESSING_MAX_INPUT_BYTES/);
   for (const field of ["left", "top", "width", "height"]) {
     assert.match(
-      routeSource,
+      sharedSource,
       new RegExp(`${field}: z\\.number\\(\\)\\.finite\\(\\)`),
     );
   }
   assert.match(
-    routeSource,
-    /source\.status\s*===\s*413[\s\S]*This PDF is too large to redact\.[\s\S]*status:\s*413/,
+    sharedSource,
+    /source\.status\s*===\s*413[\s\S]*This PDF is too large to redact\./,
   );
+  assert.match(sharedSource, /refused\(413,/);
 });
 
 test("redaction defaults route through the provider facade", () => {

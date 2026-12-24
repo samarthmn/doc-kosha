@@ -52,7 +52,14 @@ type ParsedWorkflow = {
 };
 // The checks every pull request runs (DK-10). They run code from forks, so
 // they are held to the same pins as every other job.
-const PULL_REQUEST_CHECKS = ["Lint", "Typecheck", "Unit tests", "Build", "E2E"];
+const PULL_REQUEST_CHECKS = [
+  "Lint",
+  "Typecheck",
+  "Unit tests",
+  "Build",
+  "E2E 1 of 2",
+  "E2E 2 of 2",
+];
 
 const readPackage = (name: string) => {
   const manifestPath = requireCjs.resolve(`${name}/package.json`);

@@ -79,29 +79,92 @@ and Turbopack (`pnpm dev`): `.premium/` when it holds `dockosha-addon.json`,
 `server.js` and `client.js`, otherwise the stub. `tsconfig.json` maps the
 same names to `.premium/` first and the stub second.
 
-The registry checks the manifest before using any of it. When `apiVersion`
-differs from `EXTENSION_API_VERSION`, or anything else is malformed, it logs
-the reason once and the app behaves as if no add-on were linked.
+The extension API is at version 2. The registry checks the manifest before
+using any of it. When `apiVersion` differs from `EXTENSION_API_VERSION` (an
+add-on built for version 1, for example), or a version-1 point is malformed,
+it logs the reason once and the app behaves as if no add-on were linked. A
+malformed entry of a point that version 2 added is dropped and logged once,
+and the rest of the add-on loads; dropping an entry can only remove a
+control or a handler, never grant access.
 
-### The seven extension points
+### The extension points
 
-| Point        | Where in the app                                                                       | Without an add-on |
-| ------------ | -------------------------------------------------------------------------------------- | ----------------- |
-| Routes       | `src/app/api/x/[...path]/route.ts` serves `/api/x/<path>`                              | 404               |
-| Screens      | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members | not found         |
-| Slots        | `<ExtensionSlot id="audit-log.actions" />` inside existing screens                     | renders nothing   |
-| Server hooks | `runExtensionHook("dataRoom.created" \| "document.uploadFinished" \| "job.dead", …)`   | does nothing      |
-| Job handlers | `getExtensionJobHandler(type)`; the app's own job types come first                     | none              |
-| Emails       | `getExtensionEmail(id)`, or the host's `sendEmail`                                     | none              |
-| Viewer text  | `viewerMessages` in English, French, Spanish and German                                | empty             |
+| Point          | Where in the app                                                                                                                                                                | Without an add-on |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| Routes         | `/api/x/<path>`, and `/api/v1/<path>` (the REST API) for routes with `prefix: "v1"`                                                                                             | 404               |
+| Screens        | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members                                                                                          | not found         |
+| Slots          | `<ExtensionSlot id="…" />` for `audit-log.actions`, `settings.tabs`, `data-room.actions` and `document.actions`                                                                 | renders nothing   |
+| Server hooks   | `runExtensionHook(point, …)`: room created, upload finished, document replaced, deleted or redacted, access changed, link disabled, job dead or cancelled, subscription changed | does nothing      |
+| Job handlers   | `getExtensionJobHandler(type)`; the app's own job types come first                                                                                                              | none              |
+| Emails         | `getExtensionEmail(id)`, or the host's `sendEmail`                                                                                                                              | none              |
+| Viewer text    | `viewerMessages` in English, French, Spanish and German                                                                                                                         | empty             |
+| Billing events | `runExtensionBillingEventHandler(event)`, after the app's own webhook work                                                                                                      | none              |
 
 `src/extensions/server.ts` holds the server side and
 `src/extensions/client.tsx` the browser side. A hook that throws or takes
 longer than five seconds is logged and Core carries on; a route that throws
 answers 500; a slot or screen that fails to render is replaced by nothing or by
-an error message. Add-on routes and screens get a host object from the app
+an error message. A billing event handler that throws or takes longer than
+15 seconds makes the webhook answer 500, so the payment provider sends the
+event again. Add-on routes and screens get a host object from the app
 (signed-in user, database clients, paid-feature check, email), so an add-on
 never imports app code. The host's paid-feature check fails closed.
+
+Version 2 adds Core services to the host: data rooms, folders, documents and
+uploads, sharing links and their access lists, analytics, page text, page
+images, room inventories and redaction suggestions, plus background jobs,
+rate limits, audit rows and billing. Each service call names a caller: the
+workspace, the member whose rights apply, and the actor the audit log
+records (the member, an API key or a delegated agent). The app checks that
+member's current rights on every call, so an add-on can narrow what a member
+may do but never widen it. Services answer a result, never an exception, for
+an expected refusal.
+
+`src/extensions/hostServices.ts` lends each member straight from the Core
+module that owns it, loaded on first use, and adds no rules of its own
+beyond adapting argument shapes:
+
+| Host member                                           | Core                                                                                                           |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `features.access`                                     | `getFeatureAccess` (eligible, installed, enabled, allowed)                                                     |
+| `services.rooms`                                      | `src/modules/data-rooms/server/roomService.ts`                                                                 |
+| `services.folders`                                    | `src/modules/documents/server/organize.ts`                                                                     |
+| `services.documents`                                  | `documentService.ts`, `organize.ts`, `startUpload.ts` and `finishUpload.ts` in `src/modules/documents/server/` |
+| `services.links`, `services.linkAccess`               | `linkService.ts` and `linkAccessService.ts` in `src/modules/public-links/server/`                              |
+| `services.analytics`                                  | `analyticsReadService` in `src/modules/advanced-analytics/server/analyticsRead.ts`                             |
+| `services.text`, `services.pageImages`                | `pageText.ts` and `pageImages.ts` in `src/modules/documents/server/`                                           |
+| `services.inventory`                                  | `startRoomInventory` and `readRoomInventory` (the `room.inventory` job)                                        |
+| `jobs`                                                | `enqueueExtensionJobForCaller`, `getJobForCaller` and `cancelJobForCaller` in `src/server/jobs/access.ts`      |
+| `rateLimit.consume`                                   | `record_rate_limit_attempt`, the add-on's buckets stored as `ext:<add-on id>:<bucket>`                         |
+| `audit.record`                                        | `recordServerAuditEvent`, under the caller's actor, for the add-on's own actions                               |
+| `billing.workspaceBilling`                            | `readWorkspaceBillingStatus` in `src/modules/billing/server/workspaceBillingStatus.ts`                         |
+| `services.redaction`, `billing.createOneTimeCheckout` | not wired yet: `503 SERVICE_UNAVAILABLE`                                                                       |
+
+Where a service returns a hook event (room created, link disabled, a link's
+viewer rules changed), the host runs the hook after the answer. A document's
+rename, move or upload finish is read back through the document service, so
+the add-on gets the full document with its version reference. An upload's
+conversion runs after the answer, outside the job runner, so
+`conversionJobId` is always null. The host's own checks are few: the audit
+writer and the billing status need the caller's user to be a member of the
+workspace; an audit row may not use Core's own event or resource types (so it
+never passes for a Core action) and gets `addon: <id>` in its metadata; and
+the rate limiter validates its input. A member that throws answers
+`500 SERVER_ERROR`, feature access answers "not allowed", and the rate limiter
+refuses: everything fails closed.
+
+`/api/v1/<path>` (`src/app/api/v1/[...path]/route.ts`) is served only when the
+linked add-on lists `rest_api` among its features and `REST_API` is not `off`;
+otherwise every path and method answers 404 in the API's error shape. `OPTIONS`
+answers 204 with an `Allow` header for a path some route serves, and 404
+otherwise. Each workspace's access is the add-on's to check on every request,
+through `features.access`.
+
+The slot hosts live in `src/extensions/slotHosts.tsx`: add-on tabs on the
+settings screen (`?tab=addon-<entry id>`), controls after the app's own on a
+data room's screen and in a document's details. A control that names a paid
+feature sits behind the paid-feature gate. Without an add-on they render
+nothing and read nothing.
 
 Workspace names that would produce the share-link prefix `x` get another
 prefix, because `/x/` belongs to add-on screens.
@@ -122,8 +185,7 @@ pnpm premium:unlink                  # delete .premium/; the app is standalone a
 Restart `pnpm dev`, or rebuild, after linking or unlinking. `premium:link`
 refuses a build made for another API version and leaves the current state
 as it was. After `premium:unlink`, `git status` is clean.
-`tests/fixtures/sample-addon/` is a public example add-on that uses all seven
-points; link it with
+`tests/fixtures/sample-addon/` is a public example add-on; link it with
 `pnpm premium:link --path tests/fixtures/sample-addon/prebuilt`.
 
 ### Pairing rule
@@ -273,8 +335,25 @@ policies: only the service role reads or writes it, through the functions in
   development the cron job makes no call (the local vault holds no
   `project_url` or `lifecycle_processor_secret`), and the dev server ticks
   every 10 seconds itself (not under Playwright, where tests call the route
-  with `"wait": true`).
+  with `"wait": true`). `src/instrumentation.ts` starts that timer, and the
+  local lifecycle email timer, when the server starts. Never start one while
+  a page renders: it would keep that render's memory of database reads.
 
+- **Cancel.** A waiting job is cancelled at once; a running one stops when
+  its current step returns, and a cancelled job saves no result (its view
+  shows no progress). The runner then claims the job once more for its
+  handler's `onCancelled` cleanup and the `job.cancelled` hook. A finished
+  job is returned unchanged.
+- **Caller access.** `getJobForCaller` and `cancelJobForCaller`
+  (`src/server/jobs/access.ts`) check, on every call, that the job belongs to
+  the caller's workspace and that the job's handler has an access rule
+  (`canAccess`) that allows the caller. A refusal looks like a missing job
+  (404). Core jobs without a rule (conversion, room ZIP) are never readable
+  this way and keep their own routes. An add-on job's rule is Core's
+  requester rule (the caller's user enqueued it and is still a member), then
+  the add-on's own `canAccess`. Add-on job types are found through the job
+  bridge, so whoever calls these first runs `installJobExtensionBridge()`;
+  the host's `jobs` member does.
 - **Switch.** `BACKGROUND_JOBS=off` stops all of it: no retries are queued and
   the tick does nothing. Jobs already queued wait until it is on again.
 - **Errors.** A job row stores only a short error code. The raw error goes to

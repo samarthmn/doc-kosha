@@ -8,12 +8,16 @@ import {
   type PaidFeature,
 } from "@/modules/billing/features";
 
-// Which paid features have their add-on installed in this build, as the server
-// reports it in GET /api/billing/features. Plan lists use it so they never
-// advertise a feature the build cannot serve. Any failure answers "none".
+// Which paid features are installed and switched on in this build, as the
+// server reports it in GET /api/billing/features. Plan lists use it so they
+// never advertise a feature the build cannot serve or the server has turned
+// off. Any failure answers "none".
 
 const ResponseSchema = z.object({
-  features: z.record(z.string(), z.object({ installed: z.boolean() })),
+  features: z.record(
+    z.string(),
+    z.object({ installed: z.boolean(), enabled: z.boolean() }),
+  ),
 });
 
 const NONE: readonly PaidFeature[] = [];
@@ -49,7 +53,9 @@ export const useInstalledPaidFeatures = (
           const parsed = ResponseSchema.safeParse(await res.json());
           if (parsed.success) {
             installed = PAID_FEATURE_KEYS.filter(
-              (feature) => parsed.data.features[feature]?.installed === true,
+              (feature) =>
+                parsed.data.features[feature]?.installed === true &&
+                parsed.data.features[feature]?.enabled === true,
             );
           }
         }

@@ -16,7 +16,20 @@ export async function register() {
         import("@/app/api/internal/lifecycle/handlers"),
       ]);
 
+    // The two local timers start here and nowhere else. A timer started while a
+    // page renders keeps that render's fetch memory for good, so every repeated
+    // database read answers the first copy.
     startLocalLifecycleEmailProcessor(lifecycleModuleHandlers);
+
+    // The build drops this branch (and the add-on graph behind it) elsewhere.
+    if (process.env.NEXT_PUBLIC_APP_ENV === "local") {
+      const { startLocalJobTicker } = await import("@/server/jobs/localTicker");
+      startLocalJobTicker(async () => {
+        const { installJobExtensionBridge } =
+          await import("@/extensions/jobBridge");
+        installJobExtensionBridge();
+      });
+    }
   }
 
   if (process.env.NEXT_RUNTIME === "edge" && sentryEnabled) {

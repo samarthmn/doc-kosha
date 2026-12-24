@@ -892,7 +892,11 @@ const PULL_REQUEST_CHECKS = [
   { name: "Typecheck", run: "pnpm typecheck", timeoutMinutes: 20 },
   { name: "Unit tests", run: "pnpm test:unit", timeoutMinutes: 20 },
   { name: "Build", run: "pnpm build", timeoutMinutes: 20 },
-  { name: "E2E", run: "pnpm e2e", timeoutMinutes: 45 },
+  ...[1, 2].map((part) => ({
+    name: `E2E ${part} of 2`,
+    run: `pnpm exec playwright test --grep-invert @engine --shard=${part}/2`,
+    timeoutMinutes: 45,
+  })),
 ];
 const LOCKED_INSTALL = "pnpm install --frozen-lockfile --ignore-scripts";
 
@@ -1014,7 +1018,7 @@ test("the job condition evaluator follows GitHub's rules and refuses the unknown
   );
 });
 
-test("every pull request runs the five application checks as separate jobs", () => {
+test("every pull request runs the six application checks as separate jobs", () => {
   const workflow = readCiWorkflow();
   for (const check of PULL_REQUEST_CHECKS) {
     const job = findCheckJob(workflow, check.name);
@@ -1031,10 +1035,10 @@ test("every pull request runs the five application checks as separate jobs", () 
   }
 });
 
-test("the five checks run on pull requests and on pushes to staging and main only", () => {
+test("the six checks run on pull requests and on pushes to staging and main only", () => {
   const workflow = readCiWorkflow();
   // The workflow's own triggers stay as they were, so the public source job
-  // still runs on every push and pull request; the five checks narrow
+  // still runs on every push and pull request; the six checks narrow
   // themselves with a job condition instead.
   assert.deepEqual(Object.keys(workflow.on), [
     "push",
@@ -1074,7 +1078,7 @@ test("the five checks run on pull requests and on pushes to staging and main onl
   }
 });
 
-test("the five checks can read no secret and can write nothing", () => {
+test("the six checks can read no secret and can write nothing", () => {
   const workflow = readCiWorkflow();
   assert.deepEqual(workflow.permissions, { contents: "read" });
   const expressionPattern = /\$\{\{([\s\S]*?)\}\}/gu;
@@ -1098,7 +1102,7 @@ test("the five checks can read no secret and can write nothing", () => {
   }
 });
 
-test("the five checks set up tools and install the fork-safe way", () => {
+test("the six checks set up tools and install the fork-safe way", () => {
   const workflow = readCiWorkflow();
   const otherPins = new Map();
   for (const job of Object.values(workflow.jobs)) {
@@ -1150,7 +1154,7 @@ test("the five checks set up tools and install the fork-safe way", () => {
   }
 });
 
-test("the five checks use the maintainer jobs' placeholder configuration", () => {
+test("the six checks use the maintainer jobs' placeholder configuration", () => {
   const workflow = readCiWorkflow();
   const placeholders = workflow.jobs["private-engine-checks"].env;
   assert.deepEqual(placeholders, workflow.jobs["private-engine-e2e"].env);
@@ -1161,7 +1165,7 @@ test("the five checks use the maintainer jobs' placeholder configuration", () =>
 
 test("the E2E check starts the local services and installs Chromium and WebKit", () => {
   const workflow = readCiWorkflow();
-  const e2e = findCheckJob(workflow, "E2E");
+  const e2e = findCheckJob(workflow, "E2E 1 of 2");
   const maintainerE2e = workflow.jobs["private-engine-e2e"];
   const stepNamed = (job, name) => {
     const index = job.steps.findIndex((step) => step.name === name);
@@ -1193,9 +1197,44 @@ test("the E2E check starts the local services and installs Chromium and WebKit",
     browsers >= 0,
     "E2E must install Chromium and WebKit with their system packages",
   );
+  // The NDA record tests read the signed PDF with pdftotext, which the runner
+  // image lacks. It installs after the browsers, whose step refreshes apt.
+  const pdftotext = stepNamed(e2e, "Install pdftotext");
+  assert.equal(
+    e2e.steps[pdftotext].run,
+    "sudo apt-get install --yes --no-install-recommends poppler-utils",
+  );
   const suite = e2e.steps.length - 1;
   assert.ok(cli < services && services < mailpit && mailpit < suite);
-  assert.ok(browsers < suite);
+  assert.ok(browsers < pdftotext && pdftotext < suite);
+});
+
+test("the two E2E checks are the same job, each with half of the suite", () => {
+  const workflow = readCiWorkflow();
+  const parts = [1, 2].map((part) =>
+    findCheckJob(workflow, `E2E ${part} of 2`),
+  );
+  // Two written-out jobs, not a matrix: jobs that run a fork's code
+  // interpolate nothing.
+  const same = (job) => ({
+    ...job,
+    name: "",
+    steps: job.steps.slice(0, -1),
+  });
+  assert.deepEqual(same(parts[0]), same(parts[1]));
+  // Together they are what `pnpm e2e` runs after the unit tests, which have
+  // their own check.
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  assert.equal(
+    scripts.e2e,
+    "pnpm test:unit && playwright test --grep-invert @engine",
+  );
+  parts.forEach((job, index) => {
+    assert.equal(
+      job.steps.at(-1).run,
+      `pnpm exec ${scripts.e2e.split(" && ")[1]} --shard=${index + 1}/2`,
+    );
+  });
 });
 
 test("the public source job is unchanged and installs nothing", () => {

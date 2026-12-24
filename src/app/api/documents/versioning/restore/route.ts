@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import {
   restoreVersionToCurrent,
   versioningRestoreSchema,
@@ -9,10 +9,11 @@ import {
 } from "@/modules/document-versioning/server/access";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { isDocumentVersioningError } from "@/modules/document-versioning/server/errors";
+import { recordDocumentFileChange } from "@/modules/documents/server/documentLifecycle";
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuthenticatedUser();
+    const user = await requireAuthenticatedUser();
 
     const body = await req.json().catch(() => ({}));
     const parsed = versioningRestoreSchema.safeParse(body);
@@ -64,7 +65,27 @@ export async function POST(req: NextRequest) {
       versionId: parsed.data.versionId,
     });
 
-    return NextResponse.json(result);
+    const { previousStoragePath, ...responseBody } = result;
+    const restored = result.document as {
+      storage_path?: string;
+      data_room_id?: string | null;
+    } | null;
+    if (restored?.storage_path) {
+      await recordDocumentFileChange(
+        {
+          kind: "restored",
+          workspaceId: document.workspace_id,
+          documentId: parsed.data.documentId,
+          dataRoomId: restored.data_room_id ?? document.data_room_id ?? null,
+          previousStoragePath,
+          storagePath: restored.storage_path,
+          actor: { type: "member", userId: user.id },
+        },
+        { runAfterResponse: after },
+      );
+    }
+
+    return NextResponse.json(responseBody);
   } catch (error) {
     if (isDocumentVersioningError(error) && error.code === "unauthorized") {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
