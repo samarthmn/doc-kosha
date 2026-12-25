@@ -2,6 +2,7 @@ import "server-only";
 
 import type {
   DocumentProcessingProvider,
+  PageReadReason,
   PageText as EnginePageText,
 } from "@dockosha/provider-interface";
 import { z } from "zod";
@@ -34,7 +35,8 @@ import type { VersionRef } from "@/modules/documents/server/versionRef";
 // Reads only the permitted rendition (see permittedRendition.ts): a PDF's own
 // file, or an Office file's converted PDF, never the original upload. The
 // engine returns visible text only: invisible text (render mode 3), clipped,
-// covered and off-page glyphs are left out and only counted. Redacted content
+// covered and off-page glyphs are left out and only counted. A page where it
+// is not certain what a reader sees gives no text at all. Redacted content
 // is gone because redaction replaces the file. Text and page images are
 // optional engine capabilities: the pinned 0.0.29 release answers
 // `engine_unsupported`.
@@ -43,7 +45,7 @@ import type { VersionRef } from "@/modules/documents/server/versionRef";
 // - `ok`: every returned page has visible text or is blank;
 // - `image_only_pages`: at least one returned page has no visible text but
 //   draws something (a scan, outlined text) or could not be read: recognition
-//   would be needed to read it;
+//   would be needed to read it. Each such page carries one `reason`;
 // - `unsupported_format`: no readable PDF rendition (an image, audio or video
 //   file, or a PDF the engine cannot open);
 // - `not_converted`: an Office file whose conversion has not completed or
@@ -52,12 +54,15 @@ import type { VersionRef } from "@/modules/documents/server/versionRef";
 // - `not_accessible`: missing, in another workspace, being deleted, or the
 //   caller cannot read it.
 //
-// Limits, deadlines, storage and engine faults are service failures, never a
-// partial answer.
+// A page over an engine limit is unreadable on its own (`too_complex`) and the
+// other pages are still read. Limits of the whole document, deadlines, storage
+// and engine faults are service failures, never a partial answer.
 
 export const PAGE_TEXT_OPERATION_TIMEOUT_MS = 90_000;
 /** The engine reads at most 2,000 pages per call. */
 export const PAGE_TEXT_PAGES_PER_ENGINE_CALL = 2_000;
+/** Single pages over an engine limit before the whole document gives up. */
+const MAX_TOO_COMPLEX_PAGES = 64;
 
 export type DocumentReadStatus =
   | "ok"
@@ -82,6 +87,10 @@ export type DocumentPageText = {
    * or could not be read. Never true for a blank page.
    */
   needsRecognition: boolean;
+  /** Why the page has no usable text; set exactly when `needsRecognition` is. */
+  reason: PageReadReason | null;
+  /** A comment or form field a reader can see has text; it is not in `text`. */
+  hasCommentText: boolean;
   /** Draws nothing visible. */
   empty: boolean;
   /** Page box in PDF points, before rotation; 0 when it could not be read. */
@@ -158,6 +167,8 @@ const toPageText = (page: EnginePageText): DocumentPageText => {
     hasVisibleText: page.failure ? false : page.hasVisibleText,
     imageOnly: page.failure ? false : page.imageOnly,
     needsRecognition: page.failure ? true : page.needsRecognition,
+    reason: page.reason,
+    hasCommentText: page.hasCommentText,
     empty: page.failure ? false : page.empty,
     width: page.page?.box.width ?? 0,
     height: page.page?.box.height ?? 0,
@@ -171,6 +182,23 @@ const toPageText = (page: EnginePageText): DocumentPageText => {
     failure: page.failure?.kind ?? null,
   };
 };
+
+/** A page the engine refused for its limits, even on its own. */
+const tooComplexPage = (pageIndex: number): DocumentPageText => ({
+  pageIndex,
+  text: "",
+  hasVisibleText: false,
+  imageOnly: false,
+  needsRecognition: true,
+  reason: "too_complex",
+  hasCommentText: false,
+  empty: false,
+  width: 0,
+  height: 0,
+  rotation: 0,
+  omittedCharacters: 0,
+  failure: "too_large",
+});
 
 const pageBatches = (from: number, to: number, size: number): number[][] => {
   const batches: number[][] = [];
@@ -246,12 +274,13 @@ export const getPageText = async (
     );
   }
 
+  // Work list of page batches, in page order. A batch over an engine limit is
+  // split in half; a single page over it is reported as too complex.
+  const pending = pageBatches(from, to, PAGE_TEXT_PAGES_PER_ENGINE_CALL);
   const pages: DocumentPageText[] = [];
-  for (const pageIndexes of pageBatches(
-    from,
-    to,
-    PAGE_TEXT_PAGES_PER_ENGINE_CALL,
-  )) {
+  let tooComplex = 0;
+  while (pending.length > 0) {
+    const pageIndexes = pending.shift() as number[];
     if (remaining() <= 0) return timedOut();
     const result = await provider.pageText(bytes, {
       pageIndexes,
@@ -259,9 +288,19 @@ export const getPageText = async (
     });
     if (!result.ok) {
       const outcome = classifyPageEngineFailure(result, "page_text");
-      return outcome.kind === "status"
-        ? status(outcome.status)
-        : outcome.failure;
+      if (outcome.kind === "status") return status(outcome.status);
+      if (outcome.engineFailure.code !== "resource_limit") {
+        return outcome.failure;
+      }
+      if (pageIndexes.length > 1) {
+        const half = Math.ceil(pageIndexes.length / 2);
+        pending.unshift(pageIndexes.slice(0, half), pageIndexes.slice(half));
+        continue;
+      }
+      tooComplex += 1;
+      if (tooComplex > MAX_TOO_COMPLEX_PAGES) return outcome.failure;
+      pages.push(tooComplexPage(pageIndexes[0]));
+      continue;
     }
     const byIndex = new Map(result.pages.map((page) => [page.pageIndex, page]));
     for (const pageIndex of pageIndexes) {

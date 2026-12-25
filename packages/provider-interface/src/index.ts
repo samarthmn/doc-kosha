@@ -118,6 +118,25 @@ export interface PageFailure {
   message: string;
 }
 
+export const PAGE_READ_REASONS = [
+  "damaged",
+  "too_complex",
+  "unsupported",
+  "visibility_unclear",
+  "scan",
+  "unknown_letters",
+  "no_text",
+] as const;
+
+/**
+ * Why a page has no text that can be used. The first four also set `failure`:
+ * the page is broken, over a limit, uses something the engine does not know,
+ * or it is not certain what a reader sees on it. The others were read: a scan
+ * or picture, a font that does not say which letters it shows, or a page with
+ * no text of its own.
+ */
+export type PageReadReason = (typeof PAGE_READ_REASONS)[number];
+
 /** Displayed-page percent, top-left origin. */
 export interface PercentRegion {
   left: number;
@@ -147,6 +166,8 @@ export interface PageTextOptions {
   pageIndexes?: number[];
   /** Up to 800 regions on the requested pages whose visible text is returned. */
   regions?: Array<PercentRegion & { pageIndex: number }>;
+  /** Up to 200 phrases of 1 to 500 characters to find on the requested pages. */
+  phrases?: Array<{ pageIndex: number; text: string }>;
   timeoutMs?: number;
 }
 
@@ -161,6 +182,10 @@ export interface PageText {
   imageOnly: boolean;
   /** No visible text, and the page draws something or could not be read. */
   needsRecognition: boolean;
+  /** Set exactly when `needsRecognition` is true. */
+  reason: PageReadReason | null;
+  /** A comment or form field a reader can see has text; it is not in `text`. */
+  hasCommentText: boolean;
   /** Draws nothing visible at all. */
   empty: boolean;
   visibleImages: number;
@@ -178,14 +203,39 @@ export interface RegionText {
   /** Position in the request's `regions`. */
   index: number;
   pageIndex: number;
+  /** Null on a `visibility_unclear` page: letters are counted, `text` is "". */
   failure: PageFailure | null;
   text: string;
   glyphCount: number;
   hiddenGlyphCount: number;
 }
 
+export interface PhraseLine {
+  /** The full letters, for showing. */
+  area: PercentRegion;
+  /** A narrower strip that redacts this phrase and not the lines around it. */
+  redactArea: PercentRegion;
+}
+
+export interface PhraseMatches {
+  /** Position in the request's `phrases`. */
+  index: number;
+  pageIndex: number;
+  /** The page's own `reason`: why nothing could be found on it. */
+  reason: PageReadReason | null;
+  /** Every place the phrase stands, with one entry for each line it covers. */
+  places: Array<{ lines: PhraseLine[] }>;
+}
+
 export type PageTextResult =
-  | { ok: true; pageCount: number; pages: PageText[]; regions: RegionText[] }
+  | {
+      ok: true;
+      pageCount: number;
+      pages: PageText[];
+      regions: RegionText[];
+      /** Empty without `phrases` in the request. */
+      phrases: PhraseMatches[];
+    }
   | ProviderFailureResult;
 
 export interface PageImagesOptions {
@@ -223,8 +273,14 @@ export interface PageImageInfo {
   /** May extend outside 0..100 when the image runs off the page. */
   percent: PercentRegion;
   status: "ok" | "unreadable" | "too_large";
-  /** Why the image is unreadable or too large (for example `jbig2`, `pixel_limit`). */
+  /**
+   * Why the image is unreadable or too large (for example `jbig2`,
+   * `pixel_limit`). `partly_hidden` and `visibility_unclear`: a reader does
+   * not see all of it, or that is not certain, so its bytes are not returned.
+   */
   reason: string | null;
+  /** Why a viewer cannot draw this image completely; null when it can. */
+  drawRefusal: "damaged" | "too_complex" | "unsupported" | null;
   format: "jpeg" | "png" | null;
   mimeType: "image/jpeg" | "image/png" | null;
   byteLength: number | null;
@@ -236,6 +292,10 @@ export interface PageImages {
   failure: PageFailure | null;
   hasVisibleText: boolean;
   needsRecognition: boolean;
+  /** Set exactly when `needsRecognition` is true; the same as in `PageText`. */
+  reason: PageReadReason | null;
+  /** A comment or form field a reader can see has text. */
+  hasCommentText: boolean;
   /** False on a page that needs recognition: no picture of it can be returned. */
   imageAvailable: boolean;
   empty: boolean;

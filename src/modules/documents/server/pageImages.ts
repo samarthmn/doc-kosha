@@ -5,6 +5,7 @@ import type {
   MapPageRegionInput,
   PageImageInfo as EnginePageImageInfo,
   PageImages as EnginePageImages,
+  PageReadReason,
   PercentRegion,
   PixelRegion,
   PointRegion,
@@ -48,13 +49,14 @@ import {
 // A page that needs recognition (no visible text, but it draws something or
 // could not be read) and has no usable image, for example text drawn as
 // outlines, says `imageAvailable: false`: it never looks blank or finished.
+// Each page that needs recognition carries the same `reason` as in page text.
 //
 // The manifest carries no bytes. `getPageImage` returns one image at a time,
 // checking access (and, when given, the version reference) on every call.
 // Images over the pixel or byte limit answer `too_large`, images the engine
-// cannot decode (JBIG2, JPEG 2000, CCITT, LZW, some colour spaces) answer
-// `unreadable`; neither carries bytes. No answer carries a storage path or
-// URL.
+// cannot decode (JBIG2, JPEG 2000, CCITT, LZW, some colour spaces) and images
+// a reader does not see in full, or not for certain, answer `unreadable`;
+// neither carries bytes. No answer carries a storage path or URL.
 
 export const PAGE_IMAGES_OPERATION_TIMEOUT_MS = 90_000;
 
@@ -85,7 +87,10 @@ export type DocumentPageImageInfo = {
   /** Zero-based within the page, as `getPageImage` expects it. */
   imageIndex: number;
   status: PageImageStatus;
-  /** Machine reason for `too_large` or `unreadable` (`jbig2`, `pixel_limit`). */
+  /**
+   * Machine reason for `too_large` or `unreadable` (`jbig2`, `pixel_limit`,
+   * `partly_hidden`, `visibility_unclear`).
+   */
   reason: string | null;
   /** Null when the image's size could not be read. */
   pixelWidth: number | null;
@@ -113,12 +118,17 @@ export type DocumentPageImagesPage = {
   hasVisibleText: boolean;
   /** No visible text, but something is drawn, or the page could not be read. */
   needsRecognition: boolean;
+  /** Why the page has no usable text; set exactly when `needsRecognition` is. */
+  reason: PageReadReason | null;
+  /** A comment or form field a reader can see has text. */
+  hasCommentText: boolean;
   /** At least one image can be returned. False on outlined text, for example. */
   imageAvailable: boolean;
   /** Draws nothing visible. */
   empty: boolean;
   /** Why the page could not be read; null when it was read. */
   failure: "unsupported" | "too_large" | "unreadable" | null;
+  /** Also listed on a `visibility_unclear` page; each has its own status. */
   images: DocumentPageImageInfo[];
   /** Images drawn hidden, transparent, clipped away or off the page. */
   leftOutImages: number;
@@ -233,7 +243,9 @@ const toImageInfo = (image: EnginePageImageInfo): DocumentPageImageInfo => ({
 });
 
 const toManifestPage = (page: EnginePageImages): DocumentPageImagesPage => {
-  const images = page.failure ? [] : page.images.map(toImageInfo);
+  // Empty on a page the engine could not walk. A `visibility_unclear` page
+  // keeps its images: the engine judges for each one what a reader sees of it.
+  const images = page.images.map(toImageInfo);
   const imageAvailable = images.some((image) => image.status === "ok");
   const needsRecognition = page.failure ? true : page.needsRecognition;
   return {
@@ -244,6 +256,8 @@ const toManifestPage = (page: EnginePageImages): DocumentPageImagesPage => {
     box: page.page ? { ...page.page.box } : null,
     hasVisibleText: page.failure ? false : page.hasVisibleText,
     needsRecognition,
+    reason: page.reason,
+    hasCommentText: page.hasCommentText,
     // Only an image that can be returned counts; the engine's own flag is
     // the same rule, recomputed so the two can never disagree.
     imageAvailable,
@@ -263,6 +277,8 @@ const oversizedPage = (pageIndex: number): DocumentPageImagesPage => ({
   box: null,
   hasVisibleText: false,
   needsRecognition: true,
+  reason: "too_complex",
+  hasCommentText: false,
   imageAvailable: false,
   empty: false,
   failure: "too_large",

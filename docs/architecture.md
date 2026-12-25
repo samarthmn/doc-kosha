@@ -55,6 +55,25 @@ It provides the validated PDF and Office conversion, merge, watermark, page
 count, and redaction operations. Work outside its documented envelope returns a
 typed failure and never falls back to a lower-fidelity converter.
 
+Page text and page images are optional engine operations. The `0.0.29` release
+has neither, so both services answer `engine_unsupported`. With an engine that
+offers them:
+
+- `pageText.ts` returns only text a reader can see, and `pageImages.ts` lists
+  the pictures embedded in each page. Both read the permitted rendition, never
+  an original Office upload.
+- A page without usable text carries one `reason`: `damaged`, `too_complex`,
+  `unsupported`, `visibility_unclear`, `scan`, `unknown_letters` or `no_text`.
+  When it is not certain what a reader sees on a page, that page gives no text.
+- `hasCommentText` says that a comment or form field on the page has text. That
+  text is not returned.
+- A batch of pages over an engine limit is split in half, down to one page. A
+  page that is still over the limit ends as `too_complex`, and the others are
+  read.
+- Page text is cached per document version under the kind `page_text_2`. The
+  number goes up when the rules for visible text change, so older stored text
+  is never used again.
+
 ## Optional add-on
 
 DocKosha builds and runs on its own. Paid features live in a separate,
