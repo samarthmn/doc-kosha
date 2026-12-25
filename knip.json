@@ -6,6 +6,7 @@
     "src/modules/user-groups/index.ts",
     "tests/e2e/helpers/run-document-processing-job.ts",
     "src/server/pagePicture/draw-page.mjs",
+    "src/modules/documents/server/pagePicture.ts",
     "src/extensions/server.ts",
     "src/extensions/client.tsx",
     "src/extensions/none/*.ts",
