@@ -178,7 +178,11 @@ export const legacyMergedDownloadGate: MergedDownloadGate = async ({
   }
 
   // Room status (Sprint 3): a disabled room returns no merged PDF.
-  const roomUnavailable = await refuseUnavailableRoom(supabase, dataRoomId);
+  const roomUnavailable = await refuseUnavailableRoom(
+    supabase,
+    dataRoomId,
+    link.workspace_id,
+  );
   if (roomUnavailable) return roomUnavailable;
 
   // The room's whole file list: a merged PDF is never built from part of
@@ -191,6 +195,7 @@ export const legacyMergedDownloadGate: MergedDownloadGate = async ({
           "id, title, file_type, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id, folder_id",
         )
         .eq("data_room_id", dataRoomId)
+        .eq("workspace_id", link.workspace_id)
         .order("id", { ascending: true })
         .range(from, to),
     ),

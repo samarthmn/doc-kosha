@@ -9,6 +9,7 @@ import {
   isAlcSeedEmpty,
   isLinkAlcActive,
 } from "@/server/linkAlc";
+import { documentBelongsToLink } from "@/modules/public-links/server/accessDecision";
 import { documentPasswordBeforeNda } from "@/modules/public-links/server/accessResolveOperation";
 import { resolveEffectivePublicLanguage } from "@/modules/public-links/server/settings";
 import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
@@ -758,11 +759,7 @@ const legacyDataRoomDocumentGate = async ({
     .eq("id", documentId)
     .maybeSingle();
 
-  if (
-    documentError ||
-    !document ||
-    (document as { data_room_id?: string | null }).data_room_id !== dataRoomId
-  ) {
+  if (documentError || !document || !documentBelongsToLink(link, document)) {
     return NextResponse.json(
       {
         error: "Document not found",

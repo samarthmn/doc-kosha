@@ -15,6 +15,7 @@ import {
 import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
 import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability";
 import {
+  documentBelongsToLink,
   loadRoomStatus,
   ROOM_DISABLED_CODE,
   ROOM_DISABLED_ERROR,
@@ -226,6 +227,15 @@ export const legacyCommentsAccess = async (
           )
         : new CommentsApiError(404, "NOT_FOUND", "Data room not found");
     }
+  }
+
+  const { data: document } = await supabase
+    .from("documents")
+    .select("workspace_id, data_room_id")
+    .eq("id", params.documentId)
+    .maybeSingle();
+  if (!document || !documentBelongsToLink(link, document)) {
+    throw new CommentsApiError(404, "LINK_NOT_FOUND", "Link not found");
   }
 
   return {

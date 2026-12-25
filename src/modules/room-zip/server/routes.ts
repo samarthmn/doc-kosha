@@ -130,6 +130,7 @@ type Selected =
 
 /** The selection and both ceilings, checked before any job is made. */
 const selectWithinCeilings = async (params: {
+  workspaceId: string;
   dataRoomId: string;
   roomName: string | null;
   scope: RoomZipScope;
@@ -141,6 +142,7 @@ const selectWithinCeilings = async (params: {
 }): Promise<Selected> => {
   const result = await loadRoomZipSelection({
     supabase: createSupabaseServiceClient(),
+    workspaceId: params.workspaceId,
     dataRoomId: params.dataRoomId,
     roomName: params.roomName,
     scope: params.scope,
@@ -470,6 +472,7 @@ const archiveStillMatches = async (
   if (!record.access_fingerprint) return outOfDateResponse();
   const result = await loadRoomZipSelection({
     supabase: createSupabaseServiceClient(),
+    workspaceId: record.workspace_id,
     dataRoomId: record.data_room_id,
     roomName: null,
     scope: record.scope,
@@ -625,6 +628,7 @@ export const handleMemberRoomZipRequest = (req: NextRequest) =>
 
     const folderId = body.scope === "folder" ? (body.folderId ?? null) : null;
     const selected = await selectWithinCeilings({
+      workspaceId: member.room.workspace_id,
       dataRoomId: member.room.id,
       roomName: member.room.name,
       scope: body.scope,
@@ -771,6 +775,7 @@ export const handlePublicRoomZipRequest = (req: NextRequest) =>
 
     const folderId = body.scope === "folder" ? (body.folderId ?? null) : null;
     const selected = await selectWithinCeilings({
+      workspaceId: link.workspace_id,
       dataRoomId: room.id,
       roomName: room.name,
       scope: body.scope,

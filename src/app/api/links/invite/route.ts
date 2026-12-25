@@ -12,6 +12,7 @@ import {
   buildShortSharePath,
   resolveCustomLinkSlug,
 } from "@/lib/publicLinkPaths";
+import { canEditLinkTarget } from "@/modules/public-links/server/linkEditAccess";
 import { resolveEffectivePublicLanguage } from "@/modules/public-links/server/settings";
 
 const InviteRequestSchema = z.object({
@@ -54,16 +55,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Link not found" }, { status: 404 });
     }
 
-    const { data: canEdit, error: canEditError } = link.data_room_id
-      ? await supabase.rpc("can_edit_data_room", {
-          ws: link.workspace_id,
-          room_id: link.data_room_id,
-        })
-      : await supabase.rpc("can_edit_workspace_documents", {
-          ws: link.workspace_id,
-        });
-
-    if (canEditError || !canEdit) {
+    if (!(await canEditLinkTarget(supabase, link))) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

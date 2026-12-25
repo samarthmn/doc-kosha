@@ -32,6 +32,7 @@ import type {
 } from "./accessDecisionTypes";
 import {
   denyJson,
+  documentBelongsToLink,
   denyResponse,
   findNdaSignature,
   loadRoomStatus,
@@ -436,12 +437,17 @@ const signedUrlWatermarkGate: Gate<ContentCtx> = {
   },
 };
 
+/** The document belongs to the link's workspace and, on a room link, its room. */
 const documentInRoomGate: Gate<ContentCtx> = {
   name: "document_in_room",
-  run: (ctx) =>
-    ctx.dataRoomId && ctx.document?.data_room_id !== ctx.dataRoomId
+  run: (ctx) => {
+    if (ctx.document && documentBelongsToLink(linkOf(ctx), ctx.document)) {
+      return null;
+    }
+    return ctx.dataRoomId
       ? denyJson({ error: "Document not part of data room" }, 403)
-      : null,
+      : denyJson({ error: "Document not found" }, 404);
+  },
 };
 
 /** Room rules need a verified email; the routes answer with this. */
@@ -568,6 +574,7 @@ const mergedDocumentsGate: Gate<ContentCtx> = {
           .from("documents")
           .select(ROOM_LIST_DOCUMENT_COLUMNS)
           .eq("data_room_id", dataRoomId)
+          .eq("workspace_id", linkOf(ctx).workspace_id)
           .order("id", { ascending: true })
           .range(from, to),
       ),
@@ -646,6 +653,7 @@ const zipListsGate: Gate<ContentCtx> = {
               .from("documents")
               .select(ROOM_LIST_DOCUMENT_COLUMNS)
               .eq("data_room_id", dataRoomId)
+              .eq("workspace_id", linkOf(ctx).workspace_id)
               .order("id", { ascending: true })
               .range(from, to),
           { maxRows: ROOM_LIST_MAX_ROWS },
@@ -873,17 +881,13 @@ const watermarkGates: readonly Gate<ContentCtx>[] = [
   {
     name: "document_in_room",
     run: async (ctx) => {
-      if (!ctx.dataRoomId) return null;
       const { data } = await ctx.supabase
         .from("documents")
         .select(DOCUMENT_COLUMNS)
         .eq("id", ctx.documentId as string)
         .maybeSingle();
-      if (!data || data.data_room_id !== ctx.dataRoomId) {
-        return denyJson({ error: "Document not part of data room" }, 403);
-      }
       ctx.document = data;
-      return null;
+      return documentInRoomGate.run(ctx);
     },
   },
   {

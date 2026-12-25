@@ -17,7 +17,10 @@ import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
 import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability";
 import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 import { isLinkAccessCookieValid } from "@/server/linkAccessCookie";
-import { refuseUnavailableRoom } from "@/modules/public-links/server/accessDecision";
+import {
+  documentBelongsToLink,
+  refuseUnavailableRoom,
+} from "@/modules/public-links/server/accessDecision";
 import type { DownloadGate, DownloadLink } from "./handler";
 
 /**
@@ -41,7 +44,7 @@ export const legacyDownloadGate: DownloadGate = async ({
   const { data: linkRow } = await supabase
     .from("links" as never)
     .select(
-      "id, document_id, workspace_id, email_verification, nda_gate, can_download, apply_watermark, dynamic_watermark_variables, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
+      "id, document_id, data_room_id, workspace_id, email_verification, nda_gate, can_download, apply_watermark, dynamic_watermark_variables, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
     )
     .eq("id", linkId)
     .eq(resourceColumn, resourceId)
@@ -52,6 +55,7 @@ export const legacyDownloadGate: DownloadGate = async ({
       | (DownloadLink & {
           id: string;
           document_id: string | null;
+          data_room_id: string | null;
           email_verification: boolean;
           nda_gate: boolean;
           can_download: boolean;
@@ -196,7 +200,11 @@ export const legacyDownloadGate: DownloadGate = async ({
 
   // Room status (Sprint 3): a disabled room returns no bytes and no URL.
   if (dataRoomId) {
-    const roomUnavailable = await refuseUnavailableRoom(supabase, dataRoomId);
+    const roomUnavailable = await refuseUnavailableRoom(
+      supabase,
+      dataRoomId,
+      link.workspace_id,
+    );
     if (roomUnavailable) return roomUnavailable;
   }
 
@@ -212,11 +220,13 @@ export const legacyDownloadGate: DownloadGate = async ({
     return NextResponse.json({ error: "Document not found" }, { status: 404 });
   }
 
-  if (dataRoomId && doc.data_room_id !== dataRoomId) {
-    return NextResponse.json(
-      { error: "Document not part of data room" },
-      { status: 403 },
-    );
+  if (!documentBelongsToLink(link, doc)) {
+    return dataRoomId
+      ? NextResponse.json(
+          { error: "Document not part of data room" },
+          { status: 403 },
+        )
+      : NextResponse.json({ error: "Document not found" }, { status: 404 });
   }
 
   if (alcActive) {

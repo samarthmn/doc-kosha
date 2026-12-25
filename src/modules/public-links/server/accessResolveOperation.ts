@@ -23,6 +23,7 @@ import type {
 import {
   denyJson,
   denyResponse,
+  documentBelongsToLink,
   findNdaSignature,
   loadRoomStatus,
   runGates,
@@ -333,7 +334,7 @@ const loadCoveredName = async (ctx: ResolveCtx): Promise<string | null> => {
   if (!ctx.documentId) return null;
   const { data, error } = await ctx.supabase
     .from("documents")
-    .select("title, workspace_id")
+    .select("title, workspace_id, data_room_id")
     .eq("id", ctx.documentId)
     .maybeSingle();
   if (error) {
@@ -343,7 +344,7 @@ const loadCoveredName = async (ctx: ResolveCtx): Promise<string | null> => {
     });
     return null;
   }
-  if (!data || data.workspace_id !== link.workspace_id) return null;
+  if (!data || !documentBelongsToLink(link, data)) return null;
   return nonEmptyName(data.title);
 };
 
@@ -704,7 +705,7 @@ const roomDocumentGates: readonly Gate<ResolveCtx>[] = [
         )
         .eq("id", ctx.documentId as string)
         .maybeSingle();
-      if (error || !document || document.data_room_id !== ctx.dataRoomId) {
+      if (error || !document || !documentBelongsToLink(linkOf(ctx), document)) {
         return json(
           ctx,
           { error: "Document not found", code: "NOT_FOUND" },

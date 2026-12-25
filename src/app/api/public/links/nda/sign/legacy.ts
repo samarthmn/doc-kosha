@@ -13,6 +13,7 @@ import {
   isAlcSeedEmpty,
   readLinkAlcActive,
 } from "@/server/linkAlc";
+import { documentBelongsToLink } from "@/modules/public-links/server/accessDecision";
 import { documentPasswordBeforeNda } from "@/modules/public-links/server/accessResolveOperation";
 import { resolveEffectivePublicLanguage } from "@/modules/public-links/server/settings";
 import {
@@ -52,7 +53,7 @@ export const legacyNdaSignGate: NdaSignGate = async ({
   const { data: link } = await supabase
     .from("links")
     .select(
-      "workspace_id, nda_gate, nda_template_snapshot_html, public_language_override, revoked_at, expires_at, password_hash",
+      "workspace_id, data_room_id, nda_gate, nda_template_snapshot_html, public_language_override, revoked_at, expires_at, password_hash",
     )
     .eq("id", linkId)
     .eq(resourceColumn, resourceId)
@@ -254,7 +255,7 @@ export const legacyNdaSignGate: NdaSignGate = async ({
     resourceType === "document"
       ? await supabase
           .from("documents")
-          .select("title, workspace_id")
+          .select("title, workspace_id, data_room_id")
           .eq("id", resourceId)
           .maybeSingle()
       : await supabase
@@ -282,7 +283,16 @@ export const legacyNdaSignGate: NdaSignGate = async ({
       { status: 500 },
     );
   }
-  if (resourceWorkspaceId !== link.workspace_id) {
+  if (
+    !documentBelongsToLink(link, {
+      workspace_id: resourceWorkspaceId,
+      data_room_id:
+        resourceType === "document"
+          ? ((context.data as { data_room_id?: string | null }).data_room_id ??
+            null)
+          : resourceId,
+    })
+  ) {
     return NextResponse.json(
       { error: "Resource mismatch", code: "NOT_FOUND" },
       { status: 404 },

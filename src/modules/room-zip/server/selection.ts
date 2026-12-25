@@ -79,6 +79,7 @@ export type RoomZipSelectionResult =
 
 export const loadRoomZipSelection = async (params: {
   supabase: ServiceClient;
+  workspaceId: string;
   dataRoomId: string;
   roomName: string | null;
   scope: RoomZipScope;
@@ -87,7 +88,7 @@ export const loadRoomZipSelection = async (params: {
   /** The link applies a watermark (members: false). */
   applyWatermark: boolean;
 }): Promise<RoomZipSelectionResult> => {
-  const { supabase, dataRoomId } = params;
+  const { supabase, workspaceId, dataRoomId } = params;
   const lists = await loadWholeLists(
     Promise.all([
       fetchAllRows<FolderRow>(
@@ -108,6 +109,7 @@ export const loadRoomZipSelection = async (params: {
               "id, title, file_type, storage_path, folder_id, data_room_id, size_bytes",
             )
             .eq("data_room_id", dataRoomId)
+            .eq("workspace_id", workspaceId)
             .order("id", { ascending: true })
             .range(from, to),
         { maxRows: SELECTION_MAX_ROWS },

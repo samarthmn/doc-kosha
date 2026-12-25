@@ -19,7 +19,10 @@ import { requiresVerifiedViewerEmail } from "@/lib/publicLinkEmailPolicy";
 import { createPublicFileInfrastructureFailureResponse } from "@/server/publicFileRouteDiagnostics";
 import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 import { isLinkAccessCookieValid } from "@/server/linkAccessCookie";
-import { refuseUnavailableRoom } from "@/modules/public-links/server/accessDecision";
+import {
+  documentBelongsToLink,
+  refuseUnavailableRoom,
+} from "@/modules/public-links/server/accessDecision";
 import { createBandwidthLimitResponse, type FileGate } from "./handler";
 
 /**
@@ -44,7 +47,7 @@ export const legacyFileGate: FileGate = async ({
   const { data: link } = await supabase
     .from("links")
     .select(
-      "id, document_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, can_download, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
+      "id, document_id, data_room_id, workspace_id, email_verification, nda_gate, collect_email_for_analytics, can_download, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, watermark_id, open_once, revoked_at, expires_at, password_hash",
     )
     .eq("id", linkId)
     .eq(resourceColumn, resourceId)
@@ -204,7 +207,11 @@ export const legacyFileGate: FileGate = async ({
 
   // Room status (Sprint 3): a disabled room returns no bytes and no URL.
   if (dataRoomId) {
-    const roomUnavailable = await refuseUnavailableRoom(supabase, dataRoomId);
+    const roomUnavailable = await refuseUnavailableRoom(
+      supabase,
+      dataRoomId,
+      link.workspace_id,
+    );
     if (roomUnavailable) return roomUnavailable;
   }
 
@@ -231,11 +238,15 @@ export const legacyFileGate: FileGate = async ({
     return createBandwidthLimitResponse();
   }
 
-  if (dataRoomId && doc.data_room_id !== dataRoomId) {
+  if (!documentBelongsToLink(link, doc)) {
     return new Response(
-      JSON.stringify({ error: "Document not part of data room" }),
+      JSON.stringify({
+        error: dataRoomId
+          ? "Document not part of data room"
+          : "Document not found",
+      }),
       {
-        status: 403,
+        status: dataRoomId ? 403 : 404,
         headers: { "Content-Type": "application/json" },
       },
     );

@@ -13,6 +13,7 @@ import {
 import { BRANDING_ASSETS_BUCKET_NAME } from "@/lib/constants";
 import type { Json } from "@/types/generated/supabase";
 import { downloadToBuffer } from "@/server/storage";
+import { isStoredPathInWorkspace } from "@/server/storage/storagePaths";
 import {
   engineFailureSchema,
   toPublicEngineErrorResponse,
@@ -67,6 +68,16 @@ export async function POST(req: NextRequest) {
     const isOwner = workspace?.created_by === user.id;
     if (!isOwner) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
+    if (
+      template.imagePath &&
+      !isStoredPathInWorkspace(template.imagePath, workspaceId)
+    ) {
+      return NextResponse.json(
+        { error: "Invalid image path" },
+        { status: 400 },
+      );
     }
 
     const materialized = materializeWatermark({

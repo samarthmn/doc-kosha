@@ -167,7 +167,7 @@ export type DocumentContentAccess = {
 export type WatermarkAccess = {
   link: PublicLinkRow;
   viewer: PublicLinkViewer;
-  /** Loaded only for a room link (the document-in-room check). */
+  /** The document the overlay is for. */
   document: Pick<
     PublicLinkDocumentRow,
     "id" | "data_room_id" | "folder_id"

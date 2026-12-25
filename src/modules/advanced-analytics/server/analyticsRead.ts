@@ -36,7 +36,7 @@ import {
 // Every number comes from the same `get_*_v2` SQL functions the app's
 // analytics screens call (MergedDocumentAnalyticsPanel, the room list's
 // useDataRoomMetrics). There are no reads of the analytics tables here. Those
-// functions only check workspace membership, which the service role always
+// functions check the signed-in person's access, which the service role always
 // passes, so each operation first checks the caller's user with item 1's
 // helpers (`user_can_access_data_room`, `user_can_access_workspace_documents`)
 // through `callerHasPermission`. A room or document the user may not read

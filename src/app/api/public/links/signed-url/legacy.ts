@@ -17,7 +17,10 @@ import { getPublicLinkAvailabilityError } from "@/server/publicLinkAvailability"
 import { isWatermarkEligibleDocument } from "@/server/watermarkPolicy";
 import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
 import { isLinkAccessCookieValid } from "@/server/linkAccessCookie";
-import { refuseUnavailableRoom } from "@/modules/public-links/server/accessDecision";
+import {
+  documentBelongsToLink,
+  refuseUnavailableRoom,
+} from "@/modules/public-links/server/accessDecision";
 import type { SignedUrlGate } from "./handler";
 
 /**
@@ -41,7 +44,7 @@ export const legacySignedUrlGate: SignedUrlGate = async ({
   const { data: link } = await supabase
     .from("links")
     .select(
-      "id, document_id, workspace_id, email_verification, nda_gate, can_download, apply_watermark, open_once, revoked_at, expires_at, password_hash",
+      "id, document_id, data_room_id, workspace_id, email_verification, nda_gate, can_download, apply_watermark, open_once, revoked_at, expires_at, password_hash",
     )
     .eq("id", linkId)
     .eq(resourceColumn, resourceId)
@@ -169,7 +172,11 @@ export const legacySignedUrlGate: SignedUrlGate = async ({
 
   // Room status (Sprint 3): a disabled room hands out no URL.
   if (dataRoomId) {
-    const roomUnavailable = await refuseUnavailableRoom(supabase, dataRoomId);
+    const roomUnavailable = await refuseUnavailableRoom(
+      supabase,
+      dataRoomId,
+      link.workspace_id,
+    );
     if (roomUnavailable) return roomUnavailable;
   }
 
@@ -198,11 +205,13 @@ export const legacySignedUrlGate: SignedUrlGate = async ({
     );
   }
 
-  if (dataRoomId && doc.data_room_id !== dataRoomId) {
-    return NextResponse.json(
-      { error: "Document not part of data room" },
-      { status: 403 },
-    );
+  if (!documentBelongsToLink(link, doc)) {
+    return dataRoomId
+      ? NextResponse.json(
+          { error: "Document not part of data room" },
+          { status: 403 },
+        )
+      : NextResponse.json({ error: "Document not found" }, { status: 404 });
   }
 
   if (alcActive) {

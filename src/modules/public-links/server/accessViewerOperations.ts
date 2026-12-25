@@ -35,6 +35,7 @@ import type {
 } from "./accessDecisionTypes";
 import {
   denyJson,
+  documentBelongsToLink,
   findNdaSignature,
   hasValidAccessCookie,
   loadRoomStatus,
@@ -481,7 +482,7 @@ const ndaSignGates: readonly Gate<NdaSignCtx>[] = [
       const record = isDocument
         ? await ctx.supabase
             .from("documents")
-            .select("title, workspace_id")
+            .select("title, workspace_id, data_room_id")
             .eq("id", ctx.resourceId)
             .maybeSingle()
             .then(({ data }) =>
@@ -489,6 +490,7 @@ const ndaSignGates: readonly Gate<NdaSignCtx>[] = [
                 ? {
                     title: data.title,
                     workspaceId: data.workspace_id,
+                    dataRoomId: data.data_room_id,
                     isDisabled: false,
                   }
                 : null,
@@ -503,6 +505,7 @@ const ndaSignGates: readonly Gate<NdaSignCtx>[] = [
                 ? {
                     title: data.name,
                     workspaceId: data.workspace_id,
+                    dataRoomId: ctx.resourceId,
                     isDisabled: data.is_disabled,
                   }
                 : null,
@@ -519,7 +522,12 @@ const ndaSignGates: readonly Gate<NdaSignCtx>[] = [
           500,
         );
       }
-      if (record.workspaceId !== linkOf(ctx).workspace_id) {
+      if (
+        !documentBelongsToLink(linkOf(ctx), {
+          workspace_id: record.workspaceId,
+          data_room_id: record.dataRoomId,
+        })
+      ) {
         return denyJson({ error: "Resource mismatch", code: "NOT_FOUND" }, 404);
       }
       // The signing route's own answer for a disabled room (kept as is).
@@ -688,7 +696,11 @@ const eventsRoomStatus = (
   run: async (ctx) => {
     const dataRoomId = roomIdOf(ctx);
     if (!dataRoomId) return null;
-    const status = await loadRoomStatus(ctx.supabase, dataRoomId);
+    const status = await loadRoomStatus(
+      ctx.supabase,
+      dataRoomId,
+      linkOf(ctx).workspace_id,
+    );
     if (status.ok) return null;
     return status.reason === "disabled"
       ? eventsError(
@@ -740,7 +752,8 @@ const eventsDocumentGates: readonly Gate<EventsCtx>[] = [
         Boolean(link.data_room_id) &&
         Boolean(document.data_room_id) &&
         link.data_room_id === document.data_room_id;
-      return isDocumentLink || ctx.roomContext
+      return (isDocumentLink || ctx.roomContext) &&
+        documentBelongsToLink(link, document)
         ? null
         : eventsError(404, "LINK_NOT_FOUND", "Link not found");
     },
@@ -901,7 +914,8 @@ export const decideEvents = async (input: {
 // --- comments ------------------------------------------------------------------
 // Variant (a): link found, availability, workspace entitlement, comments
 // option, access cookie, allow list, verified email where the link requires
-// it, NDA signature with a ready PDF where the link has an NDA, room status.
+// it, NDA signature with a ready PDF where the link has an NDA, room status,
+// document in the link's workspace and room.
 // The answers use the comment routes' `{ error, code }` shape.
 
 type CommentsCtx = {
@@ -1088,6 +1102,19 @@ const commentGates: readonly Gate<CommentsCtx>[] = [
             ROOM_DISABLED_ERROR,
           )
         : commentsError(404, "NOT_FOUND", "Data room not found");
+    },
+  },
+  {
+    name: "document_in_room",
+    run: async (ctx) => {
+      const { data } = await ctx.supabase
+        .from("documents")
+        .select("workspace_id, data_room_id")
+        .eq("id", ctx.documentId)
+        .maybeSingle();
+      return data && documentBelongsToLink(linkOf(ctx), data)
+        ? null
+        : commentsError(404, "LINK_NOT_FOUND", "Link not found");
     },
   },
 ];

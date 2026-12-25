@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { recordCommentAuditEvent } from "@/modules/comments/server/audit";
+import { canOpenDocument } from "@/modules/comments/server/memberAccess";
 import {
   readLinkCommentsVisibility,
   type CommentThreadVisibilityColumns,
@@ -93,24 +94,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Link not found" }, { status: 404 });
     }
 
+    const mayOpen = await canOpenDocument(supabase, {
+      workspaceId: link.workspace_id,
+      documentId: parsed.data.documentId,
+    });
+    if (!mayOpen) {
+      return NextResponse.json({ error: "Link not found" }, { status: 404 });
+    }
+
     if (!link.comments_enabled) {
       return NextResponse.json(
         { error: "Comments are disabled for this link" },
         { status: 409 },
-      );
-    }
-
-    const { data: membership, error: memberError } = await supabase
-      .from("workspace_members")
-      .select("workspace_id")
-      .eq("workspace_id", link.workspace_id)
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    if (memberError || !membership) {
-      return NextResponse.json(
-        { error: "Forbidden: Not a workspace member" },
-        { status: 403 },
       );
     }
 

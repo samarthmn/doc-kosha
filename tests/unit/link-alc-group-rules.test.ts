@@ -132,8 +132,13 @@ const createFakeSupabase = (
   const rpcCalls: Array<{ fn: string; args: unknown }> = [];
   return {
     rpcCalls,
+    // Every rule row carries its link's workspace.
     from: (table: string) =>
-      new FakeQuery(tables[table] ?? [], errors[table], failFromRow[table]),
+      new FakeQuery(
+        (tables[table] ?? []).map((row) => ({ workspace_id: WS, ...row })),
+        errors[table],
+        failFromRow[table],
+      ),
     rpc: async (fn: string, args: unknown) => {
       rpcCalls.push({ fn, args });
       return { data: null, error: rpcError };
