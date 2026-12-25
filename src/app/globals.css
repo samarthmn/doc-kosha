@@ -8,6 +8,8 @@
 @source not "../../test-results";
 @source not "../../playwright-report";
 @source not "../../.tmp";
+/* A linked add-on (pnpm premium:link) is gitignored, so name it explicitly. */
+@source "../../.premium/**/*.{js,mjs}";
 
 @custom-variant dark (&:is([class~="dark"] *));
 

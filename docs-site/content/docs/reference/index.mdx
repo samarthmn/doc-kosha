@@ -14,7 +14,7 @@ to understand why DocKosha behaves the way it does, read
   <Card
     title="Capability matrix"
     href="/docs/reference/capability-matrix"
-    description="Which application capabilities ship in the one edition and which document-processing operations the provider supports."
+    description="What is in the open-source core, what the optional paid add-on adds, and which document-processing operations the provider supports."
   />
   <Card
     title="FAQ"
@@ -63,10 +63,16 @@ These are product-wide processing limits, independent of your plan.
 | Maximum combined input for a merged PDF download                        | 100 MiB |
 | Maximum documents in one data room ZIP download                         | 100     |
 | Maximum combined input for one data room ZIP download                   | 500 MiB |
+| Maximum files in one background data room ZIP                           | 20,000  |
+| Maximum combined size of one background data room ZIP                   | 10 GiB  |
 
 Every processing operation also runs under a finite deadline — roughly 150
 seconds of engine time inside a 165-second budget for a single document, with
-larger budgets for merged and ZIP downloads. Anything that exceeds a size limit
+larger budgets for merged and ZIP downloads. A data room or folder over the
+direct ZIP limits can be prepared as one ZIP in the background, up to the
+background limits; see
+[Download a large data room as one ZIP](/docs/guides/download-a-large-data-room).
+Anything that exceeds a size limit
 or a deadline fails closed with a typed reason code; it is never silently
 truncated, and a conversion never succeeds with visible content missing. The
 codes and what they mean are in
@@ -87,8 +93,9 @@ counted — in **Subscription & Usage**. See
 [Plans and limits](/docs/how-it-works/plans-and-limits) and
 [Document versioning and restore](/docs/guides/document-versioning-and-restore).
 
-DocKosha has one normal application edition. Cloud plans can charge for hosted
-operations or limit capacity without creating a second source edition. The
+Open-source core with optional paid add-ons. Audit log viewing, paging, and
+filters are core on every plan; audit log export is paid, for workspace owners
+on Essential, Plus and Max, including the Essential free trial. The
 [capability matrix](/docs/reference/capability-matrix) is authoritative for
 application and provider capabilities; the table above is authoritative for
 Cloud plan limits.

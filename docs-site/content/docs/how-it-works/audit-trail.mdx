@@ -9,9 +9,9 @@ The audit log answers "who changed what, and when" for a workspace. Records are 
 
 Audit rows live in the `audit_events` table (`supabase/migrations/0003_audit_logs_groups_presets.sql`, refined by `supabase/migrations/0010_audit_event_allowlist_and_data_room_access.sql`). There are exactly two writers.
 
-**1. A database trigger.** `record_audit_event_from_trigger` is a `SECURITY DEFINER` function attached to the workspace object tables. It fires inside the same transaction as the change it describes, so a change that commits is recorded and a change that rolls back is not. The actor is taken from the authenticated session's JWT claims — user id, name, and email — rather than from anything the client sends.
+**1. A database trigger.** `record_audit_event_from_trigger` is a `SECURITY DEFINER` function attached to the workspace object tables. It fires inside the same transaction as the change it describes, so a change that commits is recorded and a change that rolls back is not. The actor comes, in this order, from an actor that server code set explicitly for that transaction (`set_audit_actor`, callable only by the service role), then from the authenticated session's JWT claims — user id, name, and email — and otherwise is recorded as `unknown`. Nothing the client sends decides the actor.
 
-**2. The comments service.** Public and internal comment activity is written server-side with the service role (`src/modules/comments/server/audit.ts`), because a commenting viewer has no database session to trigger from.
+**2. The server audit writer.** Activity the server records itself, such as public and internal comment activity, is written with the service role through `src/server/audit.ts` (called from `src/modules/comments/server/audit.ts`), because a commenting viewer has no database session to trigger from. Every row it writes names its actor explicitly.
 
 Nothing else writes to this table.
 
@@ -33,23 +33,31 @@ Comment records identify the actor either as a workspace member (with a user id)
 
 ## What each record contains
 
-| Field                                        | Contents                                                          |
-| -------------------------------------------- | ----------------------------------------------------------------- |
-| `workspace_id`                               | The workspace the change belongs to                               |
-| `actor_user_id`, `actor_name`, `actor_email` | Who acted. The user id is null for a viewer acting through a link |
-| `event_type`                                 | The operation, or the named comment event                         |
-| `resource_type`, `resource_id`               | What was acted on                                                 |
-| `data_room_id`, `document_id`                | Context for filtering the log by room or document                 |
-| `metadata`                                   | The before and after row snapshot, plus the table and operation   |
-| `created_at`                                 | Server timestamp                                                  |
+| Field                                        | Contents                                                                     |
+| -------------------------------------------- | ---------------------------------------------------------------------------- |
+| `workspace_id`                               | The workspace the change belongs to                                          |
+| `actor_user_id`, `actor_name`, `actor_email` | Who acted. The user id is null for a viewer acting through a link            |
+| `actor_type`                                 | `member`, `viewer`, `key`, `agent`, `system`, or `unknown`                   |
+| `actor_ref`                                  | A non-secret reference, such as `link:<id>` for a viewer. Never a credential |
+| `event_type`                                 | The operation, or the named comment event                                    |
+| `resource_type`, `resource_id`               | What was acted on                                                            |
+| `data_room_id`, `document_id`                | Context for filtering the log by room or document                            |
+| `metadata`                                   | The before and after row snapshot, plus the table and operation              |
+| `created_at`                                 | Server timestamp                                                             |
 
 **Two fields are stripped from every snapshot before it is stored:** `password_hash` and `nda_template_snapshot_html`. A link password never enters the audit log in any form, and the NDA body text is not duplicated into it.
+
+Entries written before actor types existed were given one when the column was added: `member` where a user id exists, `viewer` where the comment record says so, and `unknown` otherwise. An entry is never attributed to a member it cannot be tied to.
+
+An entry made through an API key holds the key's name in `actor_name` and `key:<id>` in `actor_ref`. Both are saved with the entry, so it reads the same after the key is revoked. The entry holds no part of the key's secret.
 
 ## Who can read it
 
 Row Level Security restricts `SELECT` on `audit_events` to the **workspace owner** (policy `audit_events_select_owners`). Other members, including editors, cannot read it.
 
 The table grants are equally narrow: the `authenticated` role holds `SELECT` only. There is no insert, update, or delete grant for application users, so a signed-in user cannot append to the log, edit an entry, or delete one. All writes arrive through the `SECURITY DEFINER` trigger or the service role.
+
+The screen reads the log through `list_audit_events` and `list_audit_actors` (`supabase/migrations/20261218100200_audit_log_paging.sql`). Both run with the caller's rights, so the same owner-only policy decides what comes back. They apply the allowlist above in the database, filter by time, action, and actor, and page in a fixed order (`created_at` then `id`, newest first), so entries that share a timestamp are neither repeated nor skipped. The action and the affected resource of each entry come from `audit_event_action` and `audit_event_resource`, so the screen and the export show the same text.
 
 To read the log in the product, see the [audit log guide](/docs/guides/audit-log).
 
@@ -65,6 +73,9 @@ There is **no scheduled pruning job for `audit_events`**. Viewer analytics are p
 
 - **It is not viewer traffic.** Views, per-page dwell time, downloads, and country counts are recorded by the analytics pipeline, not by the audit trigger. If you want to know who opened a link, look at [analytics](/docs/guides/analytics); if you want to know who changed the link's settings, look at the audit log.
 - **It is not an account sign-in log.** New-device sign-ins are tracked separately in `user_known_devices`, which drives the new-device notification email, and account authentication itself is handled by the auth provider.
-- **It is not a signed, exportable evidence pack.** A signed-PDF export is not
-  part of the current application. Do not plan an evidence workflow around it
-  today.
+- **It is not a signed evidence pack.** Viewing, paging, and filters are part
+  of the open-source core. Exporting the matching entries is a paid add-on
+  capability for the workspace owner; see
+  [Export the audit log](/docs/guides/audit-log#export-the-audit-log). The
+  export is not signed. Do not plan an evidence workflow around a signed
+  format.

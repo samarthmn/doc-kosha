@@ -63,6 +63,10 @@ squad-made probe set (`tests/fixtures/office-probes/`, made by
 generator and licence are recorded in that folder's `manifest.json`, and
 `tests/unit/public-fixtures.test.ts` checks them.
 
+`tests/fixtures/sample-addon/` is a hand-written example add-on (source and
+the same code as plain JavaScript). It holds only code and short sample text,
+written for this repository, and no document files.
+
 The seven browser specs and ten engine unit files that directly reference these
 samples are omitted by the same public policy. Independent tests remain public.
 Preserve private originals and their assertions for internal review; do not

@@ -47,6 +47,15 @@ import { trackProductEvent } from "@/lib/analytics/productEvents";
 import { useDataRoomMetrics } from "@/hooks/useDataRoomMetrics";
 import { useWorkspaceRole } from "@/hooks/useWorkspaceRole";
 import { formatDuration } from "@/lib/format";
+import { RoomZipPanel } from "@/components/data-rooms/RoomZipPanel";
+import { DataRoomActionsSlot } from "@/extensions/slotHosts";
+import {
+  readBackgroundZipAvailability,
+  useRoomZipJob,
+  type RoomZipEndpoints,
+} from "@/hooks/useRoomZipJob";
+import { getPublicMessages } from "@/modules/public-links/i18n";
+import { DIRECT_ZIP_TOO_LARGE_CODE } from "@/modules/room-zip/types";
 
 interface DataRoomPageClientProps {
   dataRoom: Tables<"data_rooms">;
@@ -77,6 +86,15 @@ const DOC_METRIC_CONFIG: Array<{
   },
 ];
 
+const MEMBER_ROOM_ZIP_ENDPOINTS: RoomZipEndpoints = {
+  request: "/api/data-rooms/room-zip/request",
+  status: "/api/data-rooms/room-zip/status",
+  file: "/api/data-rooms/room-zip/file",
+};
+
+// Members read the background ZIP panel in English.
+const MEMBER_MESSAGES = getPublicMessages("en");
+
 const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
   dataRoom,
   slug = [],
@@ -98,6 +116,16 @@ const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
   const [downloadingZip, setDownloadingZip] = useState<
     "room" | "folder" | null
   >(null);
+  const roomZipBody = useMemo(
+    () => ({ dataRoomId: dataRoom.id }),
+    [dataRoom.id],
+  );
+  // A large room prepared as one ZIP in the background (task 16).
+  const roomZip = useRoomZipJob({
+    endpoints: MEMBER_ROOM_ZIP_ENDPOINTS,
+    body: roomZipBody,
+  });
+  const offerRoomZip = roomZip.offer;
   const documentsControlId = dataRoom.id;
   const dataRoomSharePath = `/data-rooms/${dataRoom.id}/share`;
   const dataRoomAnalyticsPath = `/data-rooms/${dataRoom.id}/analytics`;
@@ -203,6 +231,18 @@ const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
 
         if (!res.ok) {
           const payload = await res.json().catch(() => null);
+          // Over 100 files or 500 MiB: offer one background ZIP instead.
+          if (
+            res.status === 413 &&
+            payload?.code === DIRECT_ZIP_TOO_LARGE_CODE
+          ) {
+            offerRoomZip(
+              scope,
+              folderId,
+              readBackgroundZipAvailability(payload),
+            );
+            return;
+          }
           const message =
             (typeof payload?.error === "string" && payload.error) ||
             "Unable to download ZIP right now. Please try again.";
@@ -242,7 +282,13 @@ const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
         setDownloadingZip(null);
       }
     },
-    [currentFolderId, dataRoom.id, dataRoom.name, dataRoom.workspace_id],
+    [
+      currentFolderId,
+      dataRoom.id,
+      dataRoom.name,
+      dataRoom.workspace_id,
+      offerRoomZip,
+    ],
   );
 
   const dispatchDocumentsEvent = useCallback(
@@ -433,8 +479,23 @@ const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
+              <DataRoomActionsSlot
+                workspaceId={dataRoom.workspace_id}
+                dataRoomId={dataRoom.id}
+                canEdit={canEditDataRoom}
+              />
             </>
           }
+        />
+        <RoomZipPanel
+          state={roomZip.state}
+          messages={MEMBER_MESSAGES.roomZip}
+          closeLabel="Close"
+          downloadFailedText="Unable to download ZIP right now. Please try again."
+          onRequest={(scope, folderId) => void roomZip.request(scope, folderId)}
+          onRetry={roomZip.retry}
+          onDownload={() => void roomZip.download()}
+          onDismiss={roomZip.dismiss}
         />
       </section>
 

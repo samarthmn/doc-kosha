@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { CircleNotch, Trash, X } from "@phosphor-icons/react";
+import { CircleNotch, LockKey, Trash, X } from "@phosphor-icons/react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -24,6 +24,8 @@ type CommentThreadCardProps = {
   quote: string | null;
   title: string;
   subtitle?: string | null;
+  /** A private thread's visibility line, e.g. "Only you and the team…". */
+  privateNotice?: string | null;
   avatarInitial: string;
   avatarColor?: string | null;
   onClose: () => void;
@@ -170,6 +172,13 @@ export const CommentThreadCard: React.FC<CommentThreadCardProps> = (props) => {
               ) : null}
             </div>
           </div>
+
+          {props.privateNotice ? (
+            <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+              <LockKey className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span>{props.privateNotice}</span>
+            </p>
+          ) : null}
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-1">

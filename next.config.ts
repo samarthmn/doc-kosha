@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
 import { DEFAULT_POSTHOG_HOST } from "./src/lib/analytics/posthogConfig";
@@ -181,6 +183,36 @@ const ENGINE_OUTPUT_FILE_TRACING_INCLUDES = {
   "/api/watermarks/preview": ENGINE_TRACE_GLOBS,
 };
 
+// Optional add-on (docs/architecture.md, "Optional add-on"). The app imports
+// @dockosha/premium/server and @dockosha/premium/client. `pnpm premium:link`
+// copies a built add-on into .premium/ (gitignored); without one, both
+// resolve to the empty stub in src/extensions/none/, so a public checkout
+// never has an unresolved import. Next reads this once at start: restart
+// `pnpm dev` after linking or unlinking. tsconfig.json maps the same names
+// with the same fallback for TypeScript (a wildcard: Next rejects a
+// fallback list on a name without one).
+const PREMIUM_DIRECTORY = ".premium";
+const PREMIUM_FILES = ["dockosha-addon.json", "server.js", "client.js"];
+const isPremiumLinked = PREMIUM_FILES.every((file) =>
+  existsSync(path.join(process.cwd(), PREMIUM_DIRECTORY, file)),
+);
+const EXTENSION_ALIASES: Record<string, string> = {
+  "@dockosha/premium/server": isPremiumLinked
+    ? `./${PREMIUM_DIRECTORY}/server.js`
+    : "./src/extensions/none/server.ts",
+  "@dockosha/premium/client": isPremiumLinked
+    ? `./${PREMIUM_DIRECTORY}/client.js`
+    : "./src/extensions/none/client.ts",
+  // A built add-on may import the API package at run time.
+  "@dockosha/extension-api": "./packages/extension-api/src/index.ts",
+};
+const WEBPACK_EXTENSION_ALIASES = Object.fromEntries(
+  Object.entries(EXTENSION_ALIASES).map(([name, target]) => [
+    `${name}$`,
+    path.resolve(process.cwd(), target),
+  ]),
+);
+
 const nextConfig: NextConfig & { turbopack?: any } = {
   /* config options here */
   // Keep response headers in Next config, not middleware: the middleware
@@ -220,6 +252,19 @@ const nextConfig: NextConfig & { turbopack?: any } = {
   },
   // This is required to support PostHog trailing slash API requests
   skipTrailingSlashRedirect: true,
+  // `pnpm build` uses webpack; `pnpm dev` (Next 16) and the *:turbopack
+  // scripts use Turbopack. Both get the same add-on aliases.
+  webpack: (config) => {
+    config.resolve = config.resolve ?? {};
+    config.resolve.alias = {
+      ...(config.resolve.alias ?? {}),
+      ...WEBPACK_EXTENSION_ALIASES,
+    };
+    return config;
+  },
+  turbopack: {
+    resolveAlias: EXTENSION_ALIASES,
+  },
 };
 
 const appEnv = process.env.NEXT_PUBLIC_APP_ENV?.trim().toLowerCase();

@@ -10,12 +10,26 @@ version 3 (AGPL-3.0-or-later)](./LICENSE). Enterprise licensing is available onl
 through a separate signed agreement; see [Commercial Licensing](./COMMERCIAL-LICENSING.md).
 Read the [trademark guidance](./TRADEMARKS.md) before redistributing a fork.
 
-DocKosha has one public source edition. DocKosha Cloud is the managed service
-operated by Sublime Innovation Technologies Limited. Both the application and
-its document-processing engine are open source. Inspect the code, contribute,
-or self-host at your own risk without official support. Its mandatory
-DocYantra `0.0.29` dependency is open source under AGPL-3.0-or-later at
+DocKosha Cloud is the managed service operated by Sublime Innovation
+Technologies Limited. Self-hosting is at your own risk without official
+support. DocKosha's mandatory DocYantra `0.0.29` document-processing dependency
+is open source under AGPL-3.0-or-later at
 [github.com/samarthmn/doc-yantra](https://github.com/samarthmn/doc-yantra).
+
+## Open-source core with optional paid add-ons
+
+DocKosha’s core is open source. You can inspect the code, contribute and
+self-host it. Optional paid add-ons provide advanced capabilities for teams
+that need them.
+
+This repository is the core. It builds and runs on its own, without any
+add-on, and every existing feature is part of it, including the owner-only
+audit log with its paging and filters. Audit log export is paid: it is
+available to workspace owners on Essential, Plus and Max, including the
+Essential free trial. Self-hosted installations get the
+open-source core. The [capability matrix](./docs/capability-matrix.md) lists
+what is core and what is paid, and [Architecture](./docs/architecture.md#optional-add-on)
+explains how the app works with or without an add-on.
 
 Source: [DocKosha](https://github.com/samarthmn/doc-kosha) ·
 [DocYantra](https://github.com/samarthmn/doc-yantra) ·
@@ -80,8 +94,8 @@ pnpm build
 The full application checks require the DocYantra packages and the local
 services. For the full local browser suite, start the local services and run
 `pnpm e2e`. Every pull request runs `pnpm lint`, `pnpm typecheck`,
-`pnpm test:unit`, `pnpm build` and `pnpm e2e` as the checks `Lint`,
-`Typecheck`, `Unit tests`, `Build` and `E2E` (see
+`pnpm test:unit`, `pnpm build` and the default Playwright suite as the checks
+`Lint`, `Typecheck`, `Unit tests`, `Build`, `E2E 1 of 2` and `E2E 2 of 2` (see
 [Pull request checks](./testing-docs/TESTING.md#pull-request-checks)).
 Database tests use `supabase test db --local`. To run the app on an
 unreleased DocYantra build, use `pnpm engine:local` and `pnpm engine:release`

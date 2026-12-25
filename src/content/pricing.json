@@ -20,6 +20,10 @@
       "Custom domains and branding removal on paid plans"
     ]
   },
+  "paidFeatures": {
+    "trialNote": "Included during the Essential free trial",
+    "trialExcludedNote": "Not included in the free trial"
+  },
   "engineKeys": {
     "title": "Open-source application. Managed Cloud.",
     "subtitle": "DocKosha’s application is open source under AGPL-3.0-or-later. Inspect the code, contribute improvements, self-host at your own risk, or use the managed Cloud service.",

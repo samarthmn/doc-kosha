@@ -10,6 +10,14 @@ export const DEFAULT_LIST_PAGE_SIZE = 1_000;
 /** The most rows one list may hold (rooms are tested at 5,000 files). */
 export const DEFAULT_LIST_MAX_ROWS = 20_000;
 
+/**
+ * The most rows of a room's folder or file list that a room page and a room
+ * ZIP load (Sprint 3, task 16): well above the background ZIP's 20,000-file
+ * ceiling, so a room past that ceiling still opens and a ZIP of it gets the
+ * "too many files" answer instead of an incomplete list.
+ */
+export const ROOM_LIST_MAX_ROWS = 100_000;
+
 export type IncompleteListReason = "page_error" | "aborted" | "too_many_rows";
 
 const REASON_TEXT: Record<IncompleteListReason, string> = {

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
@@ -7,6 +7,8 @@ import {
   DATA_ROOM_STORAGE_BUCKET_NAME,
 } from "@/lib/constants";
 import { deleteMany, type LogicalBucket } from "@/server/storage";
+import { fetchAllRows, ROOM_LIST_MAX_ROWS } from "@/lib/pagedQuery";
+import { recordDocumentsDeleted } from "@/modules/documents/server/documentLifecycle";
 
 const RequestSchema = z.object({
   workspaceId: z.string().uuid(),
@@ -70,6 +72,31 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // The room's documents, for item 18's `document.deleted` hooks. A list
+    // that cannot load never blocks the deletion; the derived content
+    // cleanup still runs (the deletion invalidates those rows itself).
+    let roomDocumentIds: string[] = [];
+    try {
+      const rows = await fetchAllRows<{ id: string }>(
+        (from, to) =>
+          admin
+            .from("documents")
+            .select("id")
+            .eq("workspace_id", workspaceId)
+            .eq("data_room_id", dataRoomId)
+            .order("id", { ascending: true })
+            .range(from, to),
+        { maxRows: ROOM_LIST_MAX_ROWS },
+      );
+      roomDocumentIds = rows.map((row) => row.id);
+    } catch (error) {
+      console.error("[data-rooms/delete] could not list room documents", {
+        dataRoomId,
+        workspaceId,
+        error,
+      });
+    }
+
     // 4. Delete DB rows in one database transaction and return all current +
     // archived version storage paths that should be cleaned up afterwards.
     const { data: storageRows, error: deleteError } = await admin.rpc(
@@ -87,6 +114,18 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json({ error: "Server error" }, { status: 500 });
     }
+
+    recordDocumentsDeleted(
+      {
+        workspaceId,
+        documents: roomDocumentIds.map((documentId) => ({
+          documentId,
+          dataRoomId,
+        })),
+        actor: { type: "member", userId: user.id },
+      },
+      { runAfterResponse: after },
+    );
 
     // 5. R2 object cleanup last (best-effort; DB is already consistent).
     // Only paths scoped to this workspace and data-room buckets are eligible.

@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
@@ -7,6 +7,7 @@ import {
   executeDocumentStorageDeletion,
   parseDocumentDeletionPlan,
 } from "@/modules/documents/server/deletion";
+import { recordDocumentsDeleted } from "@/modules/documents/server/documentLifecycle";
 import {
   cleanupDocumentArtifactCandidate,
   parseDocumentArtifactCandidate,
@@ -249,6 +250,18 @@ export async function POST(req: Request): Promise<NextResponse> {
     }
 
     const deleted = FinalizeDeletionSchema.parse(deletedJson);
+    // Item 18: derived content cleanup and `document.deleted` for the add-on.
+    recordDocumentsDeleted(
+      {
+        workspaceId,
+        documents: deleted.documentIds.map((documentId) => ({
+          documentId,
+          dataRoomId,
+        })),
+        actor: { type: "member", userId: user.id },
+      },
+      { runAfterResponse: after },
+    );
     return jsonResponse(
       {
         ok: true,

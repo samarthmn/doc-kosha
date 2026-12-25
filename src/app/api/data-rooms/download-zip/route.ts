@@ -2,13 +2,19 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import {
+  BACKGROUND_ZIP_MAX_FILES,
   DATA_ROOM_STORAGE_BUCKET_NAME,
   DATA_ROOM_ZIP_MAX_DOCUMENTS,
   DATA_ROOM_ZIP_MAX_INPUT_BYTES,
   ZIP_DOWNLOAD_OPERATION_TIMEOUT_MS,
 } from "@/lib/constants";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
-import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
+import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import {
+  fetchAllRows,
+  loadWholeLists,
+  ROOM_LIST_MAX_ROWS,
+} from "@/lib/pagedQuery";
 import { getObjectByteLength, openExactObjectStream } from "@/server/storage";
 import { sanitizeFileName } from "@/server/storage/downloadUtils";
 import {
@@ -29,6 +35,11 @@ import {
   engineFailureSchema,
   toPublicEngineErrorResponse,
 } from "@/server/engineErrors";
+import { memberRoomAccess } from "@/modules/room-zip/server/access";
+import {
+  directZipTooLargeResponse,
+  directZipTooManyFilesResponse,
+} from "@/modules/room-zip/server/directZip";
 
 export const maxDuration = 300;
 
@@ -94,31 +105,60 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Fetch the room's whole folder and file lists (RLS will enforce access).
+    // The member's right to the room is checked once, by the rule the row
+    // policies use, and the lists are then read as the server. Read with the
+    // member's own session, the policies run for every row a page skips or
+    // sorts, and a 20,000-file room passed the 8-second statement limit.
+    const access = await memberRoomAccess({
+      userId: user.id,
+      workspaceId: room.workspace_id,
+      dataRoomId: room.id,
+    });
+    if (access !== "allowed") {
+      return access === "denied"
+        ? NextResponse.json({ error: "Data room not found" }, { status: 404 })
+        : NextResponse.json(
+            { error: "Some files couldn't load. Try again." },
+            { status: 503 },
+          );
+    }
+    const service = createSupabaseServiceClient();
+
+    // Fetch the room's whole folder and file lists.
     // A ZIP is never built from part of a list: an incomplete list answers
     // with an error instead.
+    // Past 20,000 files the answer is "too many files", not an error.
     const roomLists = await loadWholeLists(
       Promise.all([
-        fetchAllRows<FolderRecord>((from, to) =>
-          supabase
-            .from("folders")
-            .select("id, name, parent_folder_id")
-            .eq("data_room_id", dataRoomId)
-            .order("id", { ascending: true })
-            .range(from, to),
+        fetchAllRows<FolderRecord>(
+          (from, to) =>
+            service
+              .from("folders")
+              .select("id, name, parent_folder_id")
+              .eq("workspace_id", room.workspace_id)
+              .eq("data_room_id", room.id)
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: ROOM_LIST_MAX_ROWS },
         ),
-        fetchAllRows<DocumentRecord>((from, to) =>
-          supabase
-            .from("documents")
-            .select("id, title, file_type, storage_path, folder_id")
-            .eq("data_room_id", dataRoomId)
-            .order("id", { ascending: true })
-            .range(from, to),
+        fetchAllRows<DocumentRecord>(
+          (from, to) =>
+            service
+              .from("documents")
+              .select("id, title, file_type, storage_path, folder_id")
+              .eq("workspace_id", room.workspace_id)
+              .eq("data_room_id", room.id)
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: ROOM_LIST_MAX_ROWS },
         ),
       ]),
       "Some files couldn't load. Try again.",
     );
 
+    if (!roomLists.ok && roomLists.error.reason === "too_many_rows") {
+      return directZipTooManyFilesResponse();
+    }
     if (!roomLists.ok) {
       console.error("[Auth ZIP Download] Room list did not load in full", {
         dataRoomId,
@@ -168,12 +208,12 @@ export async function POST(req: NextRequest) {
       scope: zipScope,
     });
 
+    if (entries.length > BACKGROUND_ZIP_MAX_FILES) {
+      return directZipTooManyFilesResponse();
+    }
     if (entries.length > DATA_ROOM_ZIP_MAX_DOCUMENTS) {
-      return NextResponse.json(
-        {
-          error: `Too many documents to zip (max ${DATA_ROOM_ZIP_MAX_DOCUMENTS})`,
-        },
-        { status: 413 },
+      return directZipTooLargeResponse(
+        `Too many documents to zip (max ${DATA_ROOM_ZIP_MAX_DOCUMENTS})`,
       );
     }
 
@@ -235,11 +275,8 @@ export async function POST(req: NextRequest) {
 
       totalBytes += result.size;
       if (totalBytes > DATA_ROOM_ZIP_MAX_INPUT_BYTES) {
-        return NextResponse.json(
-          {
-            error: `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
-          },
-          { status: 413 },
+        return directZipTooLargeResponse(
+          `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
         );
       }
 
@@ -284,11 +321,8 @@ export async function POST(req: NextRequest) {
         totalBytes + missingNoteBytes.byteLength >
         DATA_ROOM_ZIP_MAX_INPUT_BYTES
       ) {
-        return NextResponse.json(
-          {
-            error: `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
-          },
-          { status: 413 },
+        return directZipTooLargeResponse(
+          `ZIP file too large (max ${DATA_ROOM_ZIP_MAX_INPUT_BYTES} bytes)`,
         );
       }
       totalBytes += missingNoteBytes.byteLength;

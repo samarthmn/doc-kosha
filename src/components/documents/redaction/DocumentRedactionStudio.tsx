@@ -61,6 +61,7 @@ import {
   getDocumentsClientCacheKey,
   invalidateDocumentsClientCache,
 } from "@/modules/documents/clientCache";
+import { requestServerUploadFinish } from "@/modules/documents/finishUploadClient";
 import {
   areaToScreenArea,
   clampPercent,
@@ -75,6 +76,11 @@ import {
   makeRedactedBaseName,
   normalizeNameForConflict,
 } from "@/modules/documents/redactionNaming";
+import {
+  RedactionSuggestionsPanel,
+  useRedactionSuggestions,
+  type RedactionSuggestion,
+} from "@/components/documents/redaction/RedactionSuggestionsPanel";
 
 type RedactionMode = "replace" | "new";
 
@@ -200,6 +206,46 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
 
   const pdfSource = useMemo(() => getPdfSource(doc), [doc]);
   const canRedact = pdfSource.ready;
+
+  // Redaction suggestions (item 21): reviewed in the panel, drawn on pages.
+  const suggestions = useRedactionSuggestions({
+    workspaceId,
+    documentId: doc.id,
+    enabled: canRedact,
+  });
+  const [focusedSuggestionId, setFocusedSuggestionId] = useState<string | null>(
+    null,
+  );
+  const viewerContainerRef = useRef<HTMLDivElement>(null);
+
+  // Only suggestions made for the current version are drawn: an out-of-date
+  // set's regions belong to another file.
+  const drawnSuggestions = useMemo<RedactionSuggestion[]>(() => {
+    if (suggestions.state.kind !== "ready") return [];
+    return suggestions.state.sets
+      .filter((set) => !set.outOfDate && set.appliedAt === null)
+      .flatMap((set) => set.suggestions);
+  }, [suggestions.state]);
+
+  const showSuggestion = useCallback((suggestion: RedactionSuggestion) => {
+    setFocusedSuggestionId(suggestion.id);
+    const container = viewerContainerRef.current;
+    if (!container) return;
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const behavior: ScrollBehavior = reduceMotion ? "auto" : "smooth";
+    const page = container.querySelector<HTMLElement>(
+      `[data-page-number="${suggestion.pageIndex + 1}"]`,
+    );
+    page?.scrollIntoView({ block: "center", behavior });
+    // Once the page has drawn its overlay, centre the region itself.
+    window.setTimeout(() => {
+      container
+        .querySelector<HTMLElement>(`[data-suggestion-id="${suggestion.id}"]`)
+        ?.scrollIntoView({ block: "center", behavior });
+    }, 400);
+  }, []);
 
   const textLayerElementsRef = useRef<Map<number, HTMLElement>>(new Map());
   const pageRotationsRef = useRef<Map<number, number>>(new Map());
@@ -376,8 +422,45 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
               }
             : null;
 
+          const pageSuggestions = drawnSuggestions.filter(
+            (suggestion) => suggestion.pageIndex === pageIndex,
+          );
+
           return (
             <>
+              {pageSuggestions.map((suggestion) => {
+                const focused = suggestion.id === focusedSuggestionId;
+                return (
+                  <div
+                    key={`suggestion-${suggestion.id}`}
+                    data-suggestion-id={suggestion.id}
+                    data-suggestion-state={suggestion.state}
+                    aria-hidden="true"
+                    style={getAreaCssProperties(
+                      { pageIndex, ...suggestion.region },
+                      rotation,
+                    )}
+                    className={cn(
+                      "pointer-events-none absolute z-[15] rounded-sm",
+                      suggestion.state === "pending" &&
+                        "border-2 border-dashed border-sky-600/90 bg-sky-400/15",
+                      suggestion.state === "approved" &&
+                        "border-2 border-red-600/90 bg-red-500/25",
+                      suggestion.state === "rejected" &&
+                        "border border-dashed border-muted-foreground/50 bg-transparent",
+                      focused &&
+                        "ring-2 ring-primary ring-offset-1 ring-offset-background",
+                    )}
+                  >
+                    {focused ? (
+                      <span className="absolute -top-6 left-0 max-w-[16rem] truncate rounded bg-primary px-1.5 py-0.5 text-[11px] font-medium text-primary-foreground">
+                        {suggestion.label}
+                      </span>
+                    ) : null}
+                  </div>
+                );
+              })}
+
               {selectionAreas.map((area, index) => (
                 <div
                   key={`selection-${area.pageIndex}-${area.top}-${area.left}-${index}`}
@@ -437,6 +520,8 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
       addRedactions,
       canRedact,
       clearActiveSelection,
+      drawnSuggestions,
+      focusedSuggestionId,
       isSaving,
       onTextLayerReady,
       redactions,
@@ -607,6 +692,7 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
         uploadUrl: string;
         logicalBucket: string;
         storagePath: string;
+        intentToken?: string;
       };
 
       const uploadResult = await fetch(uploadPayload.uploadUrl, {
@@ -617,6 +703,33 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
 
       if (!uploadResult.ok) {
         throw new Error("Redacted file upload failed");
+      }
+
+      // Server-finished uploads (UPLOAD_FINISH_MODE=server): the server
+      // verifies the stored PDF and records the copy or the replacement. In
+      // client mode it answers "client-mode" and the previous path below runs
+      // unchanged.
+      const serverFinish = await requestServerUploadFinish({
+        workspaceId,
+        storagePath: uploadPayload.storagePath,
+        intentToken: uploadPayload.intentToken,
+        purpose: "redaction",
+        numPages:
+          typeof pageCount === "number" && pageCount > 0 ? pageCount : null,
+      });
+      if (serverFinish.kind === "finished") {
+        return saveMode === "replace"
+          ? { documentId: doc.id, mode: "replace" as const }
+          : { documentId: serverFinish.documentId, mode: "new" as const };
+      }
+      if (serverFinish.kind === "failed") {
+        throw new Error(
+          serverFinish.code === "DOCUMENT_NAME_TAKEN"
+            ? "A document with this name already exists in this location."
+            : saveMode === "replace"
+              ? serverFinish.message || "Failed to replace document"
+              : serverFinish.message || "Failed to save redacted copy",
+        );
       }
 
       if (saveMode === "replace") {
@@ -645,6 +758,8 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
                 dataRoomId: doc.data_room_id,
               },
               idempotencyKey,
+              // Names the add-on hook (`document.redacted`); grants nothing.
+              reason: "redaction",
             }),
           },
         );
@@ -880,7 +995,10 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
       </div>
 
       <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)]">
-        <div className="flex h-[68dvh] max-h-[44rem] min-h-[28rem] flex-col overflow-hidden rounded-lg bg-card/30 lg:h-auto lg:max-h-none lg:min-h-0">
+        <div
+          ref={viewerContainerRef}
+          className="flex h-[68dvh] max-h-[44rem] min-h-[28rem] flex-col overflow-hidden rounded-lg bg-card/30 lg:h-auto lg:max-h-none lg:min-h-0"
+        >
           <Viewer
             doc={doc}
             accessMode="authenticated"
@@ -914,6 +1032,19 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
               ) : null}
             </CardContent>
           </Card>
+
+          {canRedact ? (
+            <RedactionSuggestionsPanel
+              workspaceId={workspaceId}
+              controller={suggestions}
+              focusedSuggestionId={focusedSuggestionId}
+              onShowSuggestion={showSuggestion}
+              disabled={isSaving || isNavigating}
+              onApplied={() =>
+                finishRedactionCommit({ documentId: doc.id, mode: "replace" })
+              }
+            />
+          ) : null}
 
           <div className="flex min-h-0 flex-col gap-4 lg:sticky lg:top-24 lg:max-h-[calc(100dvh-7rem)]">
             <Card className="border-border/70 bg-card/50 lg:shrink-0">

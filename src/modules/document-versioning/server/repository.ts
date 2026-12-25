@@ -6,7 +6,10 @@ import type {
   TablesInsert,
   TablesUpdate,
 } from "@/types/generated/supabase";
-import { throwVersioningRepositoryError } from "./errors";
+import {
+  DocumentVersioningError,
+  throwVersioningRepositoryError,
+} from "./errors";
 
 type FolderRow = Pick<Tables<"folders">, "id" | "parent_folder_id" | "name">;
 
@@ -262,6 +265,12 @@ export const updateDocumentCurrentFromUpload = async (params: {
   numPages?: number | null;
   folderId: string | null;
   dataRoomId: string | null;
+  /**
+   * When set, the update is made only while this is still the current file
+   * (one conditional update); otherwise it throws `version_changed` and
+   * changes nothing.
+   */
+  expectedStoragePath?: string;
 }): Promise<DocumentWithScope> => {
   const admin = createSupabaseServiceClient();
   const payload: TablesUpdate<"documents"> = {
@@ -277,14 +286,39 @@ export const updateDocumentCurrentFromUpload = async (params: {
     data_room_id: params.dataRoomId,
   };
 
+  const columns =
+    "id,workspace_id,data_room_id,folder_id,title,file_type,storage_path,converted_storage_path,conversion_status,size_bytes,created_at,created_by";
+
+  if (params.expectedStoragePath !== undefined) {
+    const { data, error } = await admin
+      .from("documents")
+      .update(payload)
+      .eq("id", params.documentId)
+      .eq("workspace_id", params.workspaceId)
+      .eq("storage_path", params.expectedStoragePath)
+      .select(columns)
+      .maybeSingle();
+    if (error) {
+      throwVersioningRepositoryError(
+        error,
+        "Failed to update current document",
+      );
+    }
+    if (!data) {
+      throw new DocumentVersioningError(
+        "version_changed",
+        "The document's current file changed",
+      );
+    }
+    return data as DocumentWithScope;
+  }
+
   const { data, error } = await admin
     .from("documents")
     .update(payload)
     .eq("id", params.documentId)
     .eq("workspace_id", params.workspaceId)
-    .select(
-      "id,workspace_id,data_room_id,folder_id,title,file_type,storage_path,converted_storage_path,conversion_status,size_bytes,created_at,created_by",
-    )
+    .select(columns)
     .single();
 
   if (error || !data) {
@@ -316,10 +350,15 @@ export const updateVersionStates = async (
       pruned_reason: update.prunedReason,
     };
 
+    // Every plan is made from the available rows it read. A row another
+    // replacement pruned meanwhile (its file may be deleted already) stays
+    // pruned: a plan made before that never makes it available again
+    // (DK-82 F11).
     const { error } = await admin
       .from("document_versions")
       .update(payload)
-      .eq("id", update.id);
+      .eq("id", update.id)
+      .eq("state", "available");
 
     if (error) {
       throwVersioningRepositoryError(error, "Failed to update version state");

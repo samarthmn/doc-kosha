@@ -7,6 +7,9 @@ import { PricingPageClient } from "@/components/marketing/pages/PricingPageClien
 import { getResolvedDisplayPrices } from "@/modules/billing/server/offers";
 import { getStripeMode } from "@/modules/billing/stripePriceIds";
 import { getFreePlanMarketingFacts } from "@/modules/billing/marketingFacts";
+import { PAID_FEATURE_KEYS } from "@/modules/billing/features";
+import { isPaidFeatureInstalled } from "@/modules/billing/installedFeatures";
+import { isPaidFeatureEnabled } from "@/modules/billing/server/featureAccess";
 import { clientEnv, serverEnv } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +42,13 @@ export const metadata: Metadata = {
 const PricingPage: React.FC<PageProps<"/pricing">> = async () => {
   const initialPrices = await getResolvedDisplayPrices(
     getStripeMode(serverEnv.STRIPE_MODE),
+  );
+  // Decided on the server for this build: a paid feature is listed only when
+  // its add-on is installed and its server switch is on, so the standalone
+  // app claims none.
+  const installedPaidFeatures = PAID_FEATURE_KEYS.filter(
+    (feature) =>
+      isPaidFeatureInstalled(feature) && isPaidFeatureEnabled(feature),
   );
   const siteUrl = clientEnv.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
   const pricingJsonLd = {
@@ -106,7 +116,10 @@ const PricingPage: React.FC<PageProps<"/pricing">> = async () => {
         title={pricingCopy.title}
         subtitle={pricingCopy.subtitle}
       />
-      <PricingPageClient initialPrices={initialPrices} />
+      <PricingPageClient
+        initialPrices={initialPrices}
+        installedPaidFeatures={installedPaidFeatures}
+      />
     </MarketingShell>
   );
 };

@@ -69,6 +69,36 @@ Stripe's optional variables are `STRIPE_MODE` (one of `local`, `staging`,
 `production`, `test`, or `live`; default `local`), `STRIPE_SECRET_KEY`, and
 `STRIPE_WEBHOOK_SECRET`; self-hosters may leave billing unconfigured.
 
+## Paid feature switches
+
+Three optional server-only switches control the paid features of the REST API,
+MCP and AI processing. They are read in `src/lib/featureSwitches.ts`. Values
+are case-insensitive; an unset, empty or unknown value means the default, so a
+typo never turns a feature on.
+
+| Variable        | Values      | Default | Effect when off                                                                |
+| --------------- | ----------- | ------- | ------------------------------------------------------------------------------ |
+| `REST_API`      | `on`, `off` | `on`    | Every REST API request is refused for every workspace, existing keys included. |
+| `MCP_ACCESS`    | `off`, `on` | `off`   | MCP access is refused for every workspace.                                     |
+| `AI_PROCESSING` | `off`, `on` | `off`   | AI document processing is refused for every workspace.                         |
+
+A switch alone never grants a feature. The server allows a paid feature only
+when all three of these hold:
+
+- **Eligible:** the workspace's plan includes it. `rest_api`, `mcp_access` and
+  `ai_processing` are on Essential, Plus and Max and need an `active`
+  subscription inside its current period: a trial, a past-due or an expired
+  subscription is not eligible. Audit log export keeps its earlier rule and is
+  included during an Essential trial.
+- **Installed:** the linked add-on lists the feature in its manifest. Core
+  alone installs none of them.
+- **Enabled:** its switch is on. Audit log export has no switch.
+
+The switches are independent: `AI_PROCESSING=off` does not affect the REST
+API, and `REST_API=off` does not affect audit log export. In the app, a
+switched-off feature shows a short note that it is turned off, never an
+upgrade prompt.
+
 ## Custom domains
 
 The optional server-only variables are `CLOUDFLARE_API_TOKEN`,

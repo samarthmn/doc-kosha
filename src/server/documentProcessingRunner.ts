@@ -184,7 +184,8 @@ export type DocumentProcessingDependencies = {
     body: Buffer;
     contentType: "application/pdf";
   }) => Promise<UploadResult>;
-  createClaimId: () => string;
+  /** A claim id for an attempt on this document version. */
+  createClaimId: (document: DocumentProcessingDocument) => string;
   createCandidateToken: () => string;
   nowIso: () => string;
   nowMs?: () => number;
@@ -321,7 +322,7 @@ export const createDocumentProcessingRunner = (
       if (!isProcessingClaimStale(row.updatedAt)) return;
     }
 
-    const claimId = dependencies.createClaimId();
+    const claimId = dependencies.createClaimId(row);
     let claimConfirmed: boolean;
     try {
       claimConfirmed = await runStage(() =>

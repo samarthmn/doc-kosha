@@ -7,6 +7,8 @@ const VERSION_COOKIE_PREFIX = "dk_dv" as const;
 export type PublicResourceType = "document" | "data_room";
 
 export interface AccessCookiePayload extends CookiePayload {
+  /** `LINK_ACCESS_COOKIE_KIND`; absent on cookies issued before it existed. */
+  kind?: "link_access";
   resourceType: PublicResourceType;
   resourceId: string;
   linkId: string;

@@ -48,6 +48,8 @@ Turn these on alongside the watermark; enabling any of them turns the watermark 
 
 > **On the IP line and privacy.** The IP address is rendered into the bytes of the file being delivered at that moment. DocKosha's viewer analytics do not store raw IP addresses — country is derived server-side and kept only as aggregated counts. Turning on the IP watermark puts an IP address into a document you hand to someone; treat that as a deliberate disclosure decision. See [Privacy and analytics boundaries](/docs/how-it-works/privacy-and-analytics).
 
+> **The IP line and large room ZIPs.** Because DocKosha never stores IP addresses, a data room link whose watermark includes the viewer's IP cannot have a large room prepared as one ZIP in the background (over 100 files or 500 MiB). The viewer is told why. Direct downloads of smaller selections still work and carry the IP line. The link's watermark settings show the same note. See [Download a large data room as one ZIP](/docs/guides/download-a-large-data-room).
+
 ## Where the watermark actually lives
 
 This distinction decides how much protection you actually get.
@@ -64,6 +66,7 @@ If a link requires a watermark, DocKosha will not serve unwatermarked bytes to s
 
 - A watermark template that was deleted after the link was configured, a missing image asset for an image or hybrid watermark, a failed transform, or invalid output all cause the download to **fail** with an error. A deleted template does not quietly fall back to your branding watermark.
 - In a data room ZIP download, any file whose required watermark could not be produced is **omitted from the archive** and listed in a `_MISSING_FILES.txt` entry inside it, so nobody quietly receives an unmarked copy or wonders where a file went.
+- A [background ZIP](/docs/guides/download-a-large-data-room) of a large room is stricter: if any required watermark cannot be produced, no archive is created at all.
 
 ## What can and cannot be watermarked
 

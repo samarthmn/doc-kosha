@@ -1,45 +1,84 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { formatDistanceToNow, isValid } from "date-fns";
 import {
   ArrowClockwise,
   CaretDown,
   ChatCircle,
-  DownloadSimple,
-  Eye,
   FileText,
   FolderOpen,
+  Funnel,
   Link as LinkIcon,
   Pulse,
   Shield,
   Trash,
   User,
   Users,
+  X,
 } from "@phosphor-icons/react";
-import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
+import type {
+  AuditLogActorFilter,
+  AuditLogFilters,
+  AuditLogScope,
+} from "@dockosha/extension-api";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { InlineError } from "@/components/ui/inline-error";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { paidFeatureSlotWrap } from "@/components/billing/PaidFeatureGate";
+import { ExtensionSlot } from "@/extensions/client";
+import {
+  auditActionLabel,
+  auditResourceKindLabel,
+  auditResourceLabel,
+} from "@/lib/auditActions";
+import {
+  auditActorLabel,
+  auditActorTypeLabel,
+  normalizeAuditActorType,
+} from "@/lib/auditActors";
 import { cn } from "@/lib/utils";
-
-type AuditEventRow = {
-  id: string;
-  actor_name: string | null;
-  actor_email: string | null;
-  event_type: string;
-  resource_type: string;
-  resource_id: string | null;
-  data_room_id: string | null;
-  document_id: string | null;
-  created_at: string;
-  metadata: Record<string, unknown> | null;
-};
-
-type LinkNameRow = { id: string; name: string | null };
-type GroupNameRow = { id: string; name: string };
-type DocumentTitleRow = { id: string; title: string | null };
-type DataRoomNameRow = { id: string; name: string | null };
+import type { AuditLogEntry } from "@/modules/audit-log/auditLogQueries";
+import {
+  useAuditLog,
+  useAuditLogActors,
+} from "@/modules/audit-log/useAuditLog";
+import {
+  ANY_TIME,
+  AUDIT_TIME_PRESETS,
+  actorFilterValue,
+  auditActionsForScope,
+  auditActorOptions,
+  hasActiveFilters,
+  resolveTimeRange,
+  timeFilterForPreset,
+  type AuditActorOption,
+  type AuditTimeFilter,
+  type AuditTimePreset,
+} from "./auditLogFilters";
 
 type InternalAuditLogSectionProps = {
   workspaceId: string;
@@ -48,76 +87,11 @@ type InternalAuditLogSectionProps = {
   className?: string;
 };
 
-const EVENT_LABELS: Record<string, string> = {
-  document_viewed: "Viewed document",
-  document_downloaded: "Downloaded document",
-  data_room_opened: "Opened data room",
-  data_room_zip_downloaded: "Downloaded data room ZIP",
-  comment_thread_created: "Created comment thread",
-  comment_reply_sent: "Replied to comment thread",
-  comment_thread_resolved: "Resolved comment thread",
-  comment_thread_unresolved: "Reopened comment thread",
-};
-
-const formatEventLabel = (eventType: string, resourceType: string): string => {
-  const normalizedType = eventType.toLowerCase();
-  const normalizedResource = resourceType.toLowerCase();
-
-  if (normalizedResource === "documents") {
-    if (normalizedType === "insert") return "Uploaded document";
-    if (normalizedType === "update") return "Renamed document";
-    if (normalizedType === "delete") return "Deleted document";
-  }
-
-  if (normalizedResource === "data_rooms") {
-    if (normalizedType === "insert") return "Created data room";
-  }
-
-  if (normalizedResource === "data_room_documents") {
-    if (normalizedType === "insert") return "Uploaded document";
-    if (normalizedType === "delete") return "Deleted document";
-  }
-
-  if (normalizedResource === "folders") {
-    if (normalizedType === "insert") return "Created folder";
-    if (normalizedType === "update") return "Renamed folder";
-    if (normalizedType === "delete") return "Deleted folder";
-  }
-
-  if (normalizedResource === "links") {
-    if (normalizedType === "insert") return "Created link";
-    if (normalizedType === "update") return "Updated link";
-    if (normalizedType === "delete") return "Deleted link";
-  }
-
-  if (normalizedResource === "data_room_members") {
-    if (normalizedType === "insert") return "Granted access";
-    if (normalizedType === "delete") return "Revoked access";
-  }
-
-  const known = EVENT_LABELS[normalizedType];
-  if (known) return known;
-
-  if (
-    normalizedType === "insert" ||
-    normalizedType === "update" ||
-    normalizedType === "delete"
-  ) {
-    const resource = resourceType
-      ? resourceType.replace(/_/g, " ").replace(/s$/, "")
-      : "";
-    const verb =
-      normalizedType === "insert"
-        ? "Created"
-        : normalizedType === "update"
-          ? "Updated"
-          : "Deleted";
-    return resource ? `${verb} ${resource}` : verb;
-  }
-
-  const resource = resourceType ? resourceType.replace(/_/g, " ") : "resource";
-  return `${resource} ${normalizedType.replace(/_/g, " ")}`;
-};
+// ---------------------------------------------------------------------------
+// Entry details. Everything comes from the row list_audit_events returned:
+// action, resource, actor, document and room names come from the database,
+// the remaining details from the snapshot saved with the entry. The screen
+// looks nothing up itself.
 
 type TriggerAuditMetadata = {
   table?: string;
@@ -154,19 +128,28 @@ const formatToggle = (value: Scalar): string => {
   return value ? "Enabled" : "Disabled";
 };
 
+const DATE_TIME_FORMAT: Intl.DateTimeFormatOptions = {
+  year: "numeric",
+  month: "short",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+};
+
 const formatMaybeDateTime = (value: Scalar): string => {
   if (!value) return "Never";
   if (typeof value !== "string") return toScalarLabel(value);
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(parsed);
+  return new Intl.DateTimeFormat(undefined, DATE_TIME_FORMAT).format(parsed);
 };
+
+const formatEntryTime = (date: Date): string =>
+  new Intl.DateTimeFormat(undefined, {
+    ...DATE_TIME_FORMAT,
+    second: "2-digit",
+    timeZoneName: "short",
+  }).format(date);
 
 const getScalar = (obj: unknown, key: string): Scalar | undefined => {
   if (!isPlainObject(obj)) return undefined;
@@ -179,34 +162,6 @@ const getString = (obj: unknown, key: string): string | null => {
   if (!isPlainObject(obj)) return null;
   const value = obj[key];
   return typeof value === "string" ? value : null;
-};
-
-const getLinkIdFromTrigger = (
-  metadata: TriggerAuditMetadata | null,
-): string | null => {
-  if (!metadata) return null;
-  const fromNew = getString(metadata.new, "link_id");
-  const fromOld = getString(metadata.old, "link_id");
-  const fromId =
-    metadata.table === "links"
-      ? (getString(metadata.new, "id") ?? getString(metadata.old, "id"))
-      : null;
-  return fromNew ?? fromOld ?? fromId ?? null;
-};
-
-const getLinkIdFromEventMetadata = (metadata: unknown): string | null => {
-  if (!isPlainObject(metadata)) return null;
-  const value = metadata.link_id;
-  return typeof value === "string" && value ? value : null;
-};
-
-const getGroupIdFromTrigger = (
-  metadata: TriggerAuditMetadata | null,
-): string | null => {
-  if (!metadata) return null;
-  return (
-    getString(metadata.new, "group_id") ?? getString(metadata.old, "group_id")
-  );
 };
 
 const buildScalarDiff = (
@@ -236,177 +191,18 @@ const buildScalarDiff = (
   return changes.sort((a, b) => a.key.localeCompare(b.key));
 };
 
-const getResourceLabel = (
-  metadata: TriggerAuditMetadata | null,
-): string | null => {
-  if (!metadata) return null;
-  const candidate =
-    (isPlainObject(metadata.new) ? metadata.new : null) ??
-    (isPlainObject(metadata.old) ? metadata.old : null);
-  if (!candidate) return null;
-  const name =
-    (typeof candidate.name === "string" ? candidate.name : null) ??
-    (typeof candidate.title === "string" ? candidate.title : null);
-  if (name) return name;
-  return null;
-};
-
-const normalizeAuditResourceType = (resourceType: string): string => {
-  const normalized = resourceType.toLowerCase();
-  if (normalized === "document") return "documents";
-  if (normalized === "data_room") return "data_rooms";
-  if (normalized === "link") return "links";
-  return normalized;
-};
-
-type SafeDetail = { label: string; value: string };
-
-const getAreaLabel = (params: {
-  table: string | null;
-  resourceType: string;
-}): string => {
-  const { table, resourceType } = params;
-  const normalizedResourceType = normalizeAuditResourceType(resourceType);
-
-  if (normalizedResourceType.includes("comment")) return "Comments";
-
-  if (table) {
-    if (
-      table === "links" ||
-      table === "link_allowed_emails" ||
-      table === "link_blocked_emails" ||
-      table === "link_allowed_groups" ||
-      table === "link_blocked_groups"
-    ) {
-      return "Link sharing";
-    }
-
-    if (
-      table === "workspace_user_groups" ||
-      table === "workspace_user_group_emails"
-    ) {
-      return "User groups";
-    }
-
-    if (
-      table === "link_presets" ||
-      table === "link_preset_allowed_emails" ||
-      table === "link_preset_blocked_emails" ||
-      table === "link_preset_allowed_groups" ||
-      table === "link_preset_blocked_groups"
-    ) {
-      return "Link presets";
-    }
-
-    if (table === "data_room_documents") return "Room contents";
-    if (table === "data_room_members") return "Access";
-    if (table === "documents") return "Documents";
-    if (table === "data_rooms") return "Data rooms";
-    if (table === "folders") return "Folders";
+const getAreaLabel = (entry: AuditLogEntry): string => {
+  const kind = entry.resource_kind;
+  if (kind === "comment_thread" || kind === "comment") return "Comments";
+  if (kind === "link") return "Link sharing";
+  if (kind === "room_access") return "Access";
+  if (kind === "folder") return "Folders";
+  if (entry.resource_type.toLowerCase() === "data_room_documents") {
+    return "Room contents";
   }
-
-  if (normalizedResourceType === "documents") return "Documents";
-  if (normalizedResourceType === "data_rooms") return "Data rooms";
+  if (kind === "document") return "Documents";
+  if (kind === "data_room") return "Data rooms";
   return "Workspace";
-};
-
-const isAllowlistedAuditEventRow = (row: AuditEventRow): boolean => {
-  const eventType = row.event_type.toLowerCase();
-  const resourceType = row.resource_type.toLowerCase();
-
-  if (eventType.startsWith("comment_")) return true;
-
-  if (resourceType === "documents") {
-    if (eventType === "insert" || eventType === "delete") return true;
-    if (eventType !== "update") return false;
-    const meta = getTriggerMetadata(row.metadata);
-    const from = getString(meta?.old, "title");
-    const to = getString(meta?.new, "title");
-    if (from === null || to === null) return false;
-    return from.trim() !== to.trim();
-  }
-
-  if (resourceType === "data_rooms") {
-    return eventType === "insert";
-  }
-
-  if (resourceType === "links") {
-    return (
-      eventType === "insert" || eventType === "update" || eventType === "delete"
-    );
-  }
-
-  if (resourceType === "data_room_documents") {
-    return eventType === "insert" || eventType === "delete";
-  }
-
-  if (resourceType === "folders") {
-    if (!row.data_room_id) return false;
-    if (eventType === "insert" || eventType === "delete") return true;
-    if (eventType !== "update") return false;
-    const meta = getTriggerMetadata(row.metadata);
-    const from = getString(meta?.old, "name");
-    const to = getString(meta?.new, "name");
-    if (from === null || to === null) return false;
-    return from.trim() !== to.trim();
-  }
-
-  if (resourceType === "data_room_members") {
-    return eventType === "insert" || eventType === "delete";
-  }
-
-  return false;
-};
-
-const getActionLabel = (params: {
-  operation: string | null;
-  eventType: string;
-  resourceType: string;
-}): string => {
-  const { operation, eventType, resourceType } = params;
-  const normalizedOperation = operation?.toLowerCase() ?? null;
-  const normalizedResourceType = resourceType.toLowerCase();
-
-  if (normalizedResourceType === "documents") {
-    if (normalizedOperation === "insert") return "Uploaded";
-    if (normalizedOperation === "update") return "Renamed";
-    if (normalizedOperation === "delete") return "Deleted";
-  }
-
-  if (normalizedResourceType === "data_rooms") {
-    if (normalizedOperation === "insert") return "Created";
-  }
-
-  if (normalizedResourceType === "data_room_documents") {
-    if (normalizedOperation === "insert") return "Uploaded";
-    if (normalizedOperation === "delete") return "Deleted";
-  }
-
-  if (normalizedResourceType === "folders") {
-    if (normalizedOperation === "insert") return "Created";
-    if (normalizedOperation === "update") return "Renamed";
-    if (normalizedOperation === "delete") return "Deleted";
-  }
-
-  if (normalizedResourceType === "links") {
-    if (normalizedOperation === "insert") return "Created";
-    if (normalizedOperation === "update") return "Updated";
-    if (normalizedOperation === "delete") return "Deleted";
-  }
-
-  if (normalizedResourceType === "data_room_members") {
-    if (normalizedOperation === "insert") return "Granted access";
-    if (normalizedOperation === "delete") return "Revoked access";
-  }
-
-  if (normalizedOperation === "insert") return "Created";
-  if (normalizedOperation === "update") return "Updated";
-  if (normalizedOperation === "delete") return "Deleted";
-
-  const normalizedEventType = eventType.toLowerCase();
-  if (EVENT_LABELS[normalizedEventType])
-    return EVENT_LABELS[normalizedEventType];
-  return normalizedEventType.replace(/_/g, " ");
 };
 
 const SAFE_LINK_FIELDS: Record<
@@ -432,95 +228,96 @@ const SAFE_LINK_FIELDS: Record<
   },
 };
 
-const buildSafeDetails = (params: {
-  event: AuditEventRow;
-  triggerMetadata: TriggerAuditMetadata | null;
-  linkNameById: Record<string, string>;
-  groupNameById: Record<string, string>;
-  documentTitleById: Record<string, string>;
-  dataRoomNameById: Record<string, string>;
-}): SafeDetail[] => {
-  const {
-    event,
-    triggerMetadata,
-    linkNameById,
-    groupNameById,
-    documentTitleById,
-    dataRoomNameById,
-  } = params;
-  const details: SafeDetail[] = [];
+type SafeDetail = { label: string; value: string };
 
+const buildSafeDetails = (
+  entry: AuditLogEntry,
+  scope: AuditLogScope,
+): SafeDetail[] => {
+  const details: SafeDetail[] = [];
+  const triggerMetadata = getTriggerMetadata(entry.metadata);
   const operation = triggerMetadata?.operation
     ? String(triggerMetadata.operation).toLowerCase()
     : null;
   const table = triggerMetadata?.table ? String(triggerMetadata.table) : null;
-  const normalizedResourceType = normalizeAuditResourceType(
-    event.resource_type,
-  );
 
-  details.push({
-    label: "Action",
-    value: getActionLabel({
-      operation,
-      eventType: event.event_type,
-      resourceType: normalizedResourceType,
-    }),
-  });
-  details.push({
-    label: "Area",
-    value: getAreaLabel({ table, resourceType: normalizedResourceType }),
-  });
+  details.push({ label: "Action", value: auditActionLabel(entry.action) });
+  details.push({ label: "Area", value: getAreaLabel(entry) });
 
-  const resourceNameFromSnapshot = getResourceLabel(triggerMetadata);
-  const resourceLabel =
-    resourceNameFromSnapshot ??
-    (normalizedResourceType === "documents"
-      ? documentTitleById[event.document_id ?? event.resource_id ?? ""]
-      : normalizedResourceType === "data_rooms"
-        ? dataRoomNameById[event.data_room_id ?? event.resource_id ?? ""]
-        : null);
-
-  if (resourceLabel) {
-    const label =
-      normalizedResourceType === "documents"
-        ? "Document"
-        : normalizedResourceType === "data_rooms"
-          ? "Data room"
-          : "Item";
-    details.push({ label, value: resourceLabel });
+  const kindLabel = auditResourceKindLabel(entry.resource_kind);
+  if (kindLabel) {
+    details.push({
+      label: kindLabel,
+      value: auditResourceLabel(entry.resource_kind, entry.resource_name),
+    });
   }
 
-  const linkId =
-    getLinkIdFromTrigger(triggerMetadata) ??
-    getLinkIdFromEventMetadata(event.metadata);
-  const linkName = linkId ? linkNameById[linkId] : null;
-  if (linkName) details.push({ label: "Link", value: linkName });
+  // The document or room around the resource, when the scope does not
+  // already say it.
+  if (
+    scope.kind === "data_room" &&
+    entry.document_id &&
+    entry.resource_kind !== "document"
+  ) {
+    details.push({
+      label: "Document",
+      value: auditResourceLabel("document", entry.document_name),
+    });
+  }
+  if (
+    scope.kind === "document" &&
+    entry.data_room_id &&
+    entry.resource_kind !== "data_room" &&
+    entry.resource_kind !== "room_access"
+  ) {
+    details.push({
+      label: "Data room",
+      value: auditResourceLabel("data_room", entry.data_room_name),
+    });
+  }
 
-  const groupId = getGroupIdFromTrigger(triggerMetadata);
-  const groupName = groupId ? groupNameById[groupId] : null;
-  if (groupName) details.push({ label: "Group", value: groupName });
+  const actorType = normalizeAuditActorType(entry.actor_type);
+  details.push({ label: "Actor type", value: auditActorTypeLabel(actorType) });
+  const actorName = entry.actor_name?.trim() ?? "";
+  const actorEmail = entry.actor_email?.trim() ?? "";
+  if (actorType !== "unknown" && actorName && actorEmail) {
+    details.push({ label: "Email", value: actorEmail });
+  }
+  const actorRef = entry.actor_ref?.trim() ?? "";
+  if (
+    (actorType === "key" || actorType === "agent" || actorType === "system") &&
+    actorRef
+  ) {
+    details.push({ label: "Reference", value: actorRef });
+  }
 
-  const normalizedEventType = event.event_type.toLowerCase();
-  if (normalizedEventType.startsWith("comment_")) {
-    const pageNumber = getScalar(event.metadata, "page_number");
+  const createdAt = new Date(entry.created_at);
+  if (isValid(createdAt)) {
+    details.push({ label: "Time", value: formatEntryTime(createdAt) });
+  }
+
+  if (
+    entry.resource_kind === "comment_thread" ||
+    entry.resource_kind === "comment"
+  ) {
+    const pageNumber = getScalar(entry.metadata, "page_number");
     if (typeof pageNumber === "number" && Number.isFinite(pageNumber)) {
       details.push({ label: "Page", value: String(pageNumber) });
     }
 
-    const quote = getString(event.metadata, "quote");
+    const quote = getString(entry.metadata, "quote");
     if (quote) details.push({ label: "Quote", value: quote });
 
-    const preview = getString(event.metadata, "body_preview");
+    const preview = getString(entry.metadata, "body_preview");
     if (preview) {
       details.push({
-        label:
-          normalizedEventType === "comment_reply_sent" ? "Reply" : "Comment",
+        label: entry.action === "comment_thread.replied" ? "Reply" : "Comment",
         value: preview,
       });
     }
   }
 
-  // Link created/updated/deleted: show safe diffs only (no raw column names).
+  // Link changes: safe diffs only (no raw column names).
   if (table === "links" && operation === "update") {
     const diff = buildScalarDiff(triggerMetadata?.old, triggerMetadata?.new);
     let hiddenCount = 0;
@@ -545,8 +342,6 @@ const buildSafeDetails = (params: {
   if (table === "links" && (operation === "insert" || operation === "delete")) {
     const snapshot =
       operation === "insert" ? triggerMetadata?.new : triggerMetadata?.old;
-    const name = getString(snapshot, "name");
-    if (name && !linkName) details.push({ label: "Link", value: name });
     const access = getScalar(snapshot, "access");
     if (access) details.push({ label: "Access", value: toScalarLabel(access) });
     const expiresAt = getScalar(snapshot, "expires_at") ?? null;
@@ -562,134 +357,317 @@ const buildSafeDetails = (params: {
     if (typeof ndaGate === "boolean") {
       details.push({ label: "NDA gate", value: formatToggle(ndaGate) });
     }
-    return details;
-  }
-
-  // Access rules: show semantics only.
-  if (table === "link_allowed_emails") {
-    const email =
-      getString(triggerMetadata?.new, "email") ??
-      getString(triggerMetadata?.old, "email");
-    if (email) {
-      details.push({
-        label: "Allowed email",
-        value:
-          operation === "delete" ? `Removed (${email})` : `Added (${email})`,
-      });
-    }
-    return details;
-  }
-
-  if (table === "link_blocked_emails") {
-    const email =
-      getString(triggerMetadata?.new, "email") ??
-      getString(triggerMetadata?.old, "email");
-    if (email) {
-      details.push({
-        label: "Blocked email",
-        value:
-          operation === "delete" ? `Removed (${email})` : `Added (${email})`,
-      });
-    }
-    return details;
-  }
-
-  if (table === "workspace_user_groups") {
-    const snapshot =
-      operation === "insert" ? triggerMetadata?.new : triggerMetadata?.old;
-    const name = getString(snapshot, "name");
-    if (name) details.push({ label: "Group", value: name });
-    return details;
-  }
-
-  if (table === "workspace_user_group_emails") {
-    const email =
-      getString(triggerMetadata?.new, "email") ??
-      getString(triggerMetadata?.old, "email");
-    if (email) {
-      details.push({
-        label: "Member email",
-        value:
-          operation === "delete" ? `Removed (${email})` : `Added (${email})`,
-      });
-    }
-    return details;
-  }
-
-  if (table === "link_presets") {
-    const snapshot =
-      operation === "insert" ? triggerMetadata?.new : triggerMetadata?.old;
-    const name = getString(snapshot, "name");
-    if (name) details.push({ label: "Preset", value: name });
-    return details;
-  }
-
-  if (table === "link_allowed_groups") {
-    if (groupName) {
-      details.push({
-        label: "Allowed group",
-        value:
-          operation === "delete"
-            ? `Removed (${groupName})`
-            : `Added (${groupName})`,
-      });
-    } else if (groupId) {
-      details.push({
-        label: "Allowed group",
-        value: operation === "delete" ? "Removed" : "Added",
-      });
-    }
-    return details;
-  }
-
-  if (table === "link_blocked_groups") {
-    if (groupName) {
-      details.push({
-        label: "Blocked group",
-        value:
-          operation === "delete"
-            ? `Removed (${groupName})`
-            : `Added (${groupName})`,
-      });
-    } else if (groupId) {
-      details.push({
-        label: "Blocked group",
-        value: operation === "delete" ? "Removed" : "Added",
-      });
-    }
-    return details;
   }
 
   return details;
 };
 
-const getEventIcon = (eventType: string, resourceType: string) => {
-  const type = eventType.toLowerCase();
-  const resource = resourceType.toLowerCase();
-
-  if (type.startsWith("comment_") || resource.includes("comment")) {
+const getEntryIcon = (entry: AuditLogEntry) => {
+  const kind = entry.resource_kind;
+  if (kind === "comment_thread" || kind === "comment") {
     return <ChatCircle aria-hidden className="h-4 w-4" />;
   }
-
-  if (type === "delete") return <Trash aria-hidden className="h-4 w-4" />;
-  if (resource === "data_rooms")
+  if (entry.action.endsWith(".deleted") || entry.action.endsWith(".revoked")) {
+    return <Trash aria-hidden className="h-4 w-4" />;
+  }
+  if (kind === "data_room" || kind === "folder") {
     return <FolderOpen aria-hidden className="h-4 w-4" />;
-  if (resource.includes("link"))
-    return <LinkIcon aria-hidden className="h-4 w-4" />;
-  if (resource.includes("document"))
-    return <FileText aria-hidden className="h-4 w-4" />;
-  if (resource.includes("folder"))
-    return <FolderOpen aria-hidden className="h-4 w-4" />;
-  if (resource.includes("member"))
-    return <Users aria-hidden className="h-4 w-4" />;
-
-  if (type.includes("download"))
-    return <DownloadSimple aria-hidden className="h-4 w-4" />;
-  if (type.includes("view")) return <Eye aria-hidden className="h-4 w-4" />;
-  if (type.includes("open"))
-    return <FolderOpen aria-hidden className="h-4 w-4" />;
+  }
+  if (kind === "link") return <LinkIcon aria-hidden className="h-4 w-4" />;
+  if (kind === "document") return <FileText aria-hidden className="h-4 w-4" />;
+  if (kind === "room_access") return <Users aria-hidden className="h-4 w-4" />;
   return <Pulse aria-hidden className="h-4 w-4" />;
 };
+
+// ---------------------------------------------------------------------------
+// Filters
+
+const ALL_ACTORS = "all";
+
+type FilterBarProps = {
+  scope: AuditLogScope;
+  time: AuditTimeFilter;
+  timeError: string | null;
+  onTimePresetChange: (preset: AuditTimePreset) => void;
+  onCustomDateChange: (field: "fromDate" | "toDate", value: string) => void;
+  actions: readonly string[];
+  onActionsChange: (actions: string[]) => void;
+  actor: AuditLogActorFilter | null;
+  onActorChange: (actor: AuditLogActorFilter | null) => void;
+  actorOptions: readonly AuditActorOption[];
+  actorsLoading: boolean;
+  actorsError: string | null;
+  filtersActive: boolean;
+  onClearAll: () => void;
+};
+
+const AuditLogFilterBar: React.FC<FilterBarProps> = ({
+  scope,
+  time,
+  timeError,
+  onTimePresetChange,
+  onCustomDateChange,
+  actions,
+  onActionsChange,
+  actor,
+  onActorChange,
+  actorOptions,
+  actorsLoading,
+  actorsError,
+  filtersActive,
+  onClearAll,
+}) => {
+  const baseId = useId();
+  const timeLabelId = `${baseId}-time`;
+  const actionLabelId = `${baseId}-action`;
+  const actorLabelId = `${baseId}-actor`;
+  const fromId = `${baseId}-from`;
+  const toId = `${baseId}-to`;
+  const timeErrorId = `${baseId}-time-error`;
+  const actionOptions = auditActionsForScope(scope);
+  const selectedActions = new Set(actions);
+  // Selected actions outside this scope's list stay visible and removable.
+  const extraActions = actions.filter(
+    (action) => !(actionOptions as readonly string[]).includes(action),
+  );
+  const actorValue = actor ? actorFilterValue(actor) : ALL_ACTORS;
+  const actorKnown =
+    actor === null ||
+    actorOptions.some((option) => option.value === actorValue);
+
+  const toggleAction = (action: string, checked: boolean) => {
+    const next = new Set(actions);
+    if (checked) next.add(action);
+    else next.delete(action);
+    onActionsChange(Array.from(next));
+  };
+
+  const actionSummary =
+    actions.length === 0
+      ? "All actions"
+      : actions.length === 1
+        ? auditActionLabel(actions[0] ?? "")
+        : `${actions.length} actions`;
+
+  return (
+    <div
+      role="group"
+      aria-label="Filter audit entries"
+      className="space-y-3 rounded border border-border/60 bg-card/35 p-3"
+    >
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-end">
+        <div className="min-w-0 space-y-1.5">
+          <Label id={timeLabelId} className="text-xs text-muted-foreground">
+            Time
+          </Label>
+          <Select
+            value={time.preset}
+            onValueChange={(value) =>
+              onTimePresetChange(value as AuditTimePreset)
+            }
+          >
+            <SelectTrigger aria-labelledby={timeLabelId} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {AUDIT_TIME_PRESETS.map((preset) => (
+                <SelectItem key={preset.value} value={preset.value}>
+                  {preset.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="min-w-0 space-y-1.5">
+          <Label id={actionLabelId} className="text-xs text-muted-foreground">
+            Action
+          </Label>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                aria-labelledby={`${actionLabelId} ${actionLabelId}-value`}
+                className="w-full justify-between bg-card font-normal"
+              >
+                <span id={`${actionLabelId}-value`} className="truncate">
+                  {actionSummary}
+                </span>
+                <CaretDown
+                  aria-hidden
+                  className="size-4 text-muted-foreground"
+                />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="start"
+              className="w-[min(20rem,calc(100vw-2rem))] p-0"
+            >
+              <fieldset className="max-h-72 space-y-1 overflow-y-auto p-2">
+                <legend className="sr-only">Actions to show</legend>
+                {[...actionOptions, ...extraActions].map((action) => {
+                  const checkboxId = `${baseId}-action-${action}`;
+                  return (
+                    <div
+                      key={action}
+                      className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-primary/[0.04]"
+                    >
+                      <Checkbox
+                        id={checkboxId}
+                        checked={selectedActions.has(action)}
+                        onCheckedChange={(checked) =>
+                          toggleAction(action, checked === true)
+                        }
+                      />
+                      <Label
+                        htmlFor={checkboxId}
+                        className="flex-1 cursor-pointer text-sm font-normal"
+                      >
+                        {auditActionLabel(action)}
+                      </Label>
+                    </div>
+                  );
+                })}
+              </fieldset>
+              {actions.length > 0 ? (
+                <div className="border-t border-border/60 p-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => onActionsChange([])}
+                  >
+                    Show all actions
+                  </Button>
+                </div>
+              ) : null}
+            </PopoverContent>
+          </Popover>
+        </div>
+
+        <div className="min-w-0 space-y-1.5">
+          <Label id={actorLabelId} className="text-xs text-muted-foreground">
+            Actor
+          </Label>
+          <Select
+            value={actorValue}
+            disabled={actorsLoading && actor === null}
+            onValueChange={(value) => {
+              if (value === ALL_ACTORS) {
+                onActorChange(null);
+                return;
+              }
+              const option = actorOptions.find((item) => item.value === value);
+              if (option) onActorChange(option.filter);
+            }}
+          >
+            <SelectTrigger
+              aria-labelledby={actorLabelId}
+              aria-describedby={
+                actorsError ? `${actorLabelId}-error` : undefined
+              }
+              className="w-full"
+            >
+              <SelectValue
+                placeholder={actorsLoading ? "Loading actors…" : "All actors"}
+              />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_ACTORS}>All actors</SelectItem>
+              {!actorKnown && actor ? (
+                <SelectItem value={actorValue}>
+                  {auditActorLabel({
+                    type: actor.type,
+                    email: actor.email,
+                    ref: actor.ref,
+                  })}
+                </SelectItem>
+              ) : null}
+              {actorOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {actorsError ? (
+            <p
+              id={`${actorLabelId}-error`}
+              className="text-xs text-muted-foreground"
+            >
+              {actorsError} Use Refresh to try again.
+            </p>
+          ) : null}
+        </div>
+
+        <div className="flex items-end">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="w-full sm:w-auto"
+            disabled={!filtersActive}
+            onClick={onClearAll}
+          >
+            <X aria-hidden className="size-4" />
+            Clear filters
+          </Button>
+        </div>
+      </div>
+
+      {time.preset === "custom" ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:max-w-xl">
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor={fromId} className="text-xs text-muted-foreground">
+              From
+            </Label>
+            <Input
+              id={fromId}
+              type="date"
+              value={time.fromDate}
+              max={time.toDate || undefined}
+              aria-invalid={timeError ? true : undefined}
+              aria-describedby={timeError ? timeErrorId : undefined}
+              onChange={(event) =>
+                onCustomDateChange("fromDate", event.target.value)
+              }
+            />
+          </div>
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor={toId} className="text-xs text-muted-foreground">
+              To
+            </Label>
+            <Input
+              id={toId}
+              type="date"
+              value={time.toDate}
+              min={time.fromDate || undefined}
+              aria-invalid={timeError ? true : undefined}
+              aria-describedby={timeError ? timeErrorId : undefined}
+              onChange={(event) =>
+                onCustomDateChange("toDate", event.target.value)
+              }
+            />
+          </div>
+          {timeError ? (
+            <p
+              id={timeErrorId}
+              role="alert"
+              className="text-xs text-destructive sm:col-span-2"
+            >
+              {timeError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+// ---------------------------------------------------------------------------
+// Screen
 
 const InternalAuditLogSection: React.FC<InternalAuditLogSectionProps> = ({
   workspaceId,
@@ -697,244 +675,154 @@ const InternalAuditLogSection: React.FC<InternalAuditLogSectionProps> = ({
   dataRoomId,
   className,
 }) => {
-  const supabase = useMemo(() => createSupabaseBrowserClient(), []);
-  const [events, setEvents] = useState<AuditEventRow[]>([]);
-  const [linkNameById, setLinkNameById] = useState<Record<string, string>>({});
-  const [groupNameById, setGroupNameById] = useState<Record<string, string>>(
-    {},
-  );
-  const [documentTitleById, setDocumentTitleById] = useState<
-    Record<string, string>
-  >({});
-  const [dataRoomNameById, setDataRoomNameById] = useState<
-    Record<string, string>
-  >({});
-  const [isLoading, setIsLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const detailsByEventId = useMemo(() => {
-    const map: Record<string, SafeDetail[]> = {};
-    for (const event of events) {
-      const triggerMetadata = getTriggerMetadata(event.metadata);
-      map[event.id] = buildSafeDetails({
-        event,
-        triggerMetadata,
-        linkNameById,
-        groupNameById,
-        documentTitleById,
-        dataRoomNameById,
-      });
+  const scope = useMemo<AuditLogScope | null>(() => {
+    if (documentId) {
+      return { kind: "document", documentId, dataRoomId: dataRoomId ?? null };
     }
-    return map;
-  }, [
-    dataRoomNameById,
-    documentTitleById,
-    events,
-    groupNameById,
-    linkNameById,
-  ]);
+    if (dataRoomId) return { kind: "data_room", dataRoomId };
+    return null;
+  }, [dataRoomId, documentId]);
 
-  const loadEvents = useCallback(async () => {
-    if (!workspaceId) {
-      setEvents([]);
-      setErrorMessage(null);
-      setIsLoading(false);
+  if (!scope) {
+    return (
+      <section className={cn("flex flex-col space-y-5", className)}>
+        <EmptyState
+          title="No audit log here"
+          description="The audit log is shown for a document or a data room."
+          icon={
+            <Shield aria-hidden className="h-6 w-6 text-muted-foreground" />
+          }
+          compact
+          className="py-8"
+        />
+      </section>
+    );
+  }
+
+  return (
+    <AuditLogForScope
+      workspaceId={workspaceId}
+      scope={scope}
+      className={className}
+    />
+  );
+};
+
+type AuditLogForScopeProps = {
+  workspaceId: string;
+  scope: AuditLogScope;
+  className?: string;
+};
+
+const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
+  workspaceId,
+  scope,
+  className,
+}) => {
+  const [time, setTime] = useState<AuditTimeFilter>(ANY_TIME);
+  const [actions, setActions] = useState<string[]>([]);
+  const [actor, setActor] = useState<AuditLogActorFilter | null>(null);
+
+  // The last valid time range stays applied while a custom range is invalid.
+  const [appliedTime, setAppliedTime] = useState<{
+    from: string | null;
+    to: string | null;
+  }>({ from: null, to: null });
+  const resolvedTime = resolveTimeRange(time);
+  const timeError = resolvedTime.ok ? null : resolvedTime.message;
+  const applyTime = useCallback((next: AuditTimeFilter) => {
+    setTime(next);
+    const resolved = resolveTimeRange(next);
+    if (resolved.ok) setAppliedTime({ from: resolved.from, to: resolved.to });
+  }, []);
+
+  const filters = useMemo<AuditLogFilters>(
+    () => ({
+      from: appliedTime.from,
+      to: appliedTime.to,
+      actions,
+      actor,
+    }),
+    [actions, actor, appliedTime.from, appliedTime.to],
+  );
+  const filtersActive = hasActiveFilters(time, actions, actor);
+
+  const {
+    entries,
+    hasMore,
+    isLoading,
+    isLoadingMore,
+    error,
+    loadMoreError,
+    reload,
+    loadMore,
+  } = useAuditLog({ workspaceId, scope, filters });
+  const {
+    actors,
+    isLoading: actorsLoading,
+    error: actorsError,
+    reload: reloadActors,
+  } = useAuditLogActors({ workspaceId, scope });
+
+  const actorOptions = useMemo(() => auditActorOptions(actors), [actors]);
+
+  const slotContext = useMemo(
+    () => ({ workspaceId, scope, filters }),
+    [filters, scope, workspaceId],
+  );
+  // A paid control in the slot (audit export) sits behind the paid-feature
+  // gate: entitled owners see it, other owners the upgrade prompt.
+  const slotWrap = useMemo(
+    () => paidFeatureSlotWrap(workspaceId),
+    [workspaceId],
+  );
+
+  const clearAll = useCallback(() => {
+    applyTime(ANY_TIME);
+    setActions([]);
+    setActor(null);
+  }, [applyTime]);
+
+  const refresh = useCallback(() => {
+    void reloadActors();
+    if (
+      time.preset === "24h" ||
+      time.preset === "7d" ||
+      time.preset === "30d"
+    ) {
+      // A relative range moves with the clock: the new start reloads the list.
+      applyTime(timeFilterForPreset(time.preset, time));
       return;
     }
+    void reload();
+  }, [applyTime, reload, reloadActors, time]);
 
-    setIsLoading(true);
-    setErrorMessage(null);
-    try {
-      let query = supabase
-        .from("audit_events" as never)
-        .select(
-          "id, actor_name, actor_email, event_type, resource_type, resource_id, data_room_id, document_id, created_at, metadata",
-        )
-        .eq("workspace_id", workspaceId)
-        .order("created_at", { ascending: false })
-        .limit(200);
-
-      if (documentId) {
-        query = query.eq("document_id", documentId);
-      }
-      if (dataRoomId) {
-        query = query.eq("data_room_id", dataRoomId);
-      }
-
-      const { data, error } = await query;
-      if (error) {
-        throw error;
-      }
-      const nextEvents = (data ?? []) as AuditEventRow[];
-      const allowlisted = nextEvents
-        .filter(isAllowlistedAuditEventRow)
-        .slice(0, 60);
-      setEvents(allowlisted);
-
-      const triggerMetas = allowlisted
-        .map((row) => getTriggerMetadata(row.metadata))
-        .filter((meta): meta is TriggerAuditMetadata => Boolean(meta));
-
-      const linkIds = Array.from(
-        new Set(
-          [
-            ...triggerMetas
-              .map((meta) => getLinkIdFromTrigger(meta))
-              .filter((id): id is string => Boolean(id)),
-            ...allowlisted
-              .map((event) => getLinkIdFromEventMetadata(event.metadata))
-              .filter((id): id is string => Boolean(id)),
-          ].filter((id): id is string => Boolean(id)),
-        ),
-      );
-
-      const groupIds = Array.from(
-        new Set(
-          triggerMetas
-            .map((meta) => getGroupIdFromTrigger(meta))
-            .filter((id): id is string => Boolean(id)),
-        ),
-      );
-
-      const documentIds = Array.from(
-        new Set(
-          allowlisted
-            .flatMap((event) => [
-              event.document_id,
-              event.resource_type === "documents" ? event.resource_id : null,
-            ])
-            .filter((id): id is string => Boolean(id)),
-        ),
-      );
-
-      const dataRoomIds = Array.from(
-        new Set(
-          allowlisted
-            .flatMap((event) => [
-              event.data_room_id,
-              event.resource_type === "data_rooms" ? event.resource_id : null,
-            ])
-            .filter((id): id is string => Boolean(id)),
-        ),
-      );
-
-      const [linksResult, groupsResult, documentsResult, dataRoomsResult] =
-        await Promise.all([
-          linkIds.length > 0
-            ? supabase
-                .from("links" as never)
-                .select("id, name")
-                .in("id", linkIds)
-            : Promise.resolve({ data: [] as unknown[] }),
-          groupIds.length > 0
-            ? supabase
-                .from("workspace_user_groups" as never)
-                .select("id, name")
-                .in("id", groupIds)
-            : Promise.resolve({ data: [] as unknown[] }),
-          documentIds.length > 0
-            ? supabase
-                .from("documents" as never)
-                .select("id, title")
-                .in("id", documentIds)
-            : Promise.resolve({ data: [] as unknown[] }),
-          dataRoomIds.length > 0
-            ? supabase
-                .from("data_rooms" as never)
-                .select("id, name")
-                .in("id", dataRoomIds)
-            : Promise.resolve({ data: [] as unknown[] }),
-        ]);
-
-      const linksData = linksResult.data ?? [];
-      const groupsData = groupsResult.data ?? [];
-      const documentsData = documentsResult.data ?? [];
-      const dataRoomsData = dataRoomsResult.data ?? [];
-
-      if (linksData.length > 0) {
-        const nextMap: Record<string, string> = {};
-        (linksData ?? []).forEach((row) => {
-          const candidate = row as unknown as Partial<LinkNameRow> | null;
-          const id = candidate?.id;
-          const name = candidate?.name;
-          if (
-            typeof id === "string" &&
-            typeof name === "string" &&
-            name.trim()
-          ) {
-            nextMap[id] = name.trim();
-          }
-        });
-        setLinkNameById((prev) => ({ ...prev, ...nextMap }));
-      }
-
-      if (groupsData.length > 0) {
-        const nextMap: Record<string, string> = {};
-        (groupsData ?? []).forEach((row) => {
-          const candidate = row as unknown as Partial<GroupNameRow> | null;
-          const id = candidate?.id;
-          const name = candidate?.name;
-          if (
-            typeof id === "string" &&
-            typeof name === "string" &&
-            name.trim()
-          ) {
-            nextMap[id] = name.trim();
-          }
-        });
-        setGroupNameById((prev) => ({ ...prev, ...nextMap }));
-      }
-
-      if (documentsData.length > 0) {
-        const nextMap: Record<string, string> = {};
-        (documentsData ?? []).forEach((row) => {
-          const candidate = row as unknown as Partial<DocumentTitleRow> | null;
-          const id = candidate?.id;
-          const title = candidate?.title;
-          if (
-            typeof id === "string" &&
-            typeof title === "string" &&
-            title.trim()
-          ) {
-            nextMap[id] = title.trim();
-          }
-        });
-        setDocumentTitleById((prev) => ({ ...prev, ...nextMap }));
-      }
-
-      if (dataRoomsData.length > 0) {
-        const nextMap: Record<string, string> = {};
-        (dataRoomsData ?? []).forEach((row) => {
-          const candidate = row as unknown as Partial<DataRoomNameRow> | null;
-          const id = candidate?.id;
-          const name = candidate?.name;
-          if (
-            typeof id === "string" &&
-            typeof name === "string" &&
-            name.trim()
-          ) {
-            nextMap[id] = name.trim();
-          }
-        });
-        setDataRoomNameById((prev) => ({ ...prev, ...nextMap }));
-      }
-    } catch (error) {
-      console.error("[audit-log] failed to load events", {
-        workspaceId,
-        documentId,
-        dataRoomId,
-        error,
-      });
-      setEvents([]);
-      setErrorMessage("Unable to load audit events right now.");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [dataRoomId, documentId, supabase, workspaceId]);
-
+  // Keyboard users land on the first older entry after "Load older entries".
+  const summaryRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const focusAfterLoad = useRef<number | null>(null);
+  const handleLoadMore = useCallback(() => {
+    focusAfterLoad.current = entries.length;
+    void loadMore();
+  }, [entries.length, loadMore]);
   useEffect(() => {
-    void loadEvents();
-  }, [loadEvents]);
+    if (focusAfterLoad.current === null || isLoadingMore) return;
+    const index = focusAfterLoad.current;
+    focusAfterLoad.current = null;
+    const target = entries[index];
+    if (!target) return;
+    summaryRefs.current.get(target.id)?.focus();
+  }, [entries, isLoadingMore]);
+
+  const scopeNoun = scope.kind === "document" ? "document" : "data room";
+  const statusText = isLoading
+    ? "Loading audit entries…"
+    : error
+      ? ""
+      : entries.length === 0
+        ? filtersActive
+          ? "No entries match these filters."
+          : "No audit entries yet."
+        : `Showing ${entries.length} ${entries.length === 1 ? "entry" : "entries"}${hasMore ? "" : ", oldest reached"}.`;
 
   return (
     <section className={cn("flex flex-col space-y-5", className)}>
@@ -944,26 +832,63 @@ const InternalAuditLogSection: React.FC<InternalAuditLogSectionProps> = ({
             Internal Audit Log
           </h2>
           <p className="text-sm text-muted-foreground">
-            Owner-only activity feed for member actions.
+            Owner-only record of who changed what in this {scopeNoun}.
           </p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="inline-flex items-center gap-2"
-          disabled={isLoading}
-          onClick={() => void loadEvents()}
-        >
-          <ArrowClockwise
-            className={cn("h-4 w-4", isLoading ? "animate-spin" : undefined)}
-            aria-hidden
+        <div className="flex flex-wrap items-center gap-2">
+          <ExtensionSlot
+            id="audit-log.actions"
+            context={slotContext}
+            wrap={slotWrap}
           />
-          Refresh
-        </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="inline-flex items-center gap-2"
+            disabled={isLoading}
+            onClick={refresh}
+          >
+            <ArrowClockwise
+              className={cn(
+                "h-4 w-4",
+                isLoading
+                  ? "animate-spin motion-reduce:animate-none"
+                  : undefined,
+              )}
+              aria-hidden
+            />
+            Refresh
+          </Button>
+        </div>
       </div>
 
-      <div className="min-w-0 flex-1">
+      <AuditLogFilterBar
+        scope={scope}
+        time={time}
+        timeError={timeError}
+        onTimePresetChange={(preset) =>
+          applyTime(timeFilterForPreset(preset, time))
+        }
+        onCustomDateChange={(field, value) =>
+          applyTime({ ...time, [field]: value })
+        }
+        actions={actions}
+        onActionsChange={setActions}
+        actor={actor}
+        onActorChange={setActor}
+        actorOptions={actorOptions}
+        actorsLoading={actorsLoading}
+        actorsError={actorsError}
+        filtersActive={filtersActive}
+        onClearAll={clearAll}
+      />
+
+      <p className="sr-only" role="status" aria-live="polite">
+        {statusText}
+      </p>
+
+      <div className="min-w-0 flex-1" aria-busy={isLoading || isLoadingMore}>
         {isLoading ? (
           <div className="space-y-3">
             {Array.from({ length: 4 }).map((_, index) => (
@@ -973,130 +898,219 @@ const InternalAuditLogSection: React.FC<InternalAuditLogSectionProps> = ({
               />
             ))}
           </div>
-        ) : errorMessage ? (
-          <p className="text-sm text-destructive">{errorMessage}</p>
-        ) : events.length === 0 ? (
-          <EmptyState
-            title="No audit events yet"
-            description="Activity appears once members view or download content."
-            icon={
-              <Shield aria-hidden className="h-6 w-6 text-muted-foreground" />
-            }
-            compact
-            className="py-8"
+        ) : error ? (
+          <InlineError
+            title="Audit log unavailable"
+            description={error}
+            onRetry={() => void reload()}
           />
-        ) : (
-          <div className="space-y-2">
-            {events.map((event) => {
-              const actor =
-                event.actor_name || event.actor_email || "Workspace member";
-              const triggerMetadata = getTriggerMetadata(event.metadata);
-              const action = formatEventLabel(
-                event.event_type || "event",
-                normalizeAuditResourceType(event.resource_type || "resource"),
-              );
-              const details = detailsByEventId[event.id] ?? [];
-              const normalizedResourceType = normalizeAuditResourceType(
-                event.resource_type ?? "",
-              );
-              const resourceLabel =
-                getResourceLabel(triggerMetadata) ??
-                (normalizedResourceType === "documents"
-                  ? documentTitleById[
-                      event.document_id ?? event.resource_id ?? ""
-                    ]
-                  : normalizedResourceType === "data_rooms"
-                    ? dataRoomNameById[
-                        event.data_room_id ?? event.resource_id ?? ""
-                      ]
-                    : normalizedResourceType === "links"
-                      ? linkNameById[event.resource_id ?? ""]
-                      : null);
-              const createdAt = event.created_at
-                ? new Date(event.created_at)
-                : null;
-              const timestamp =
-                createdAt && isValid(createdAt)
-                  ? formatDistanceToNow(createdAt, { addSuffix: true })
-                  : "Recently";
-              const Icon = getEventIcon(event.event_type, event.resource_type);
-
-              return (
-                <details
-                  key={event.id}
-                  className="group overflow-hidden rounded border border-border/65 bg-card/45 transition-colors open:border-primary/25"
+        ) : entries.length === 0 ? (
+          filtersActive ? (
+            <EmptyState
+              title="No entries match these filters"
+              description="Change or clear the filters to see more of the log."
+              icon={
+                <Funnel aria-hidden className="h-6 w-6 text-muted-foreground" />
+              }
+              actions={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={clearAll}
                 >
-                  <summary className="flex w-full cursor-pointer list-none items-center justify-between gap-4 px-4 py-3 text-left transition-colors outline-none hover:bg-primary/[0.025] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring focus-visible:outline-solid focus-visible:ring-inset">
-                    <div className="flex items-start gap-3">
-                      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded border border-border/70 bg-muted/40 text-primary">
-                        {Icon}
-                      </div>
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium">{action}</span>
-                          <Badge
-                            variant="secondary"
-                            className="text-[10px] font-normal"
-                          >
-                            {event.resource_type.replace(/_/g, " ")}
-                          </Badge>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-                          <span className="flex items-center gap-1">
-                            <User aria-hidden className="h-3 w-3" />
-                            <span className="text-foreground">{actor}</span>
-                          </span>
-                          {resourceLabel && (
-                            <>
-                              <span>•</span>
-                              <span className="font-medium text-foreground">
-                                {resourceLabel}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <div className="text-xs whitespace-nowrap text-muted-foreground">
-                        {timestamp}
-                      </div>
-                      <CaretDown
-                        aria-hidden
-                        className="h-4 w-4 text-muted-foreground transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none"
-                      />
-                    </div>
-                  </summary>
-                  <div className="border-t border-border/60 bg-muted/20 px-4 py-3">
-                    {details.length > 0 ? (
-                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {details.map((item) => (
-                          <div
-                            key={`${event.id}:${item.label}`}
-                            className="space-y-1"
-                          >
-                            <p className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
-                              {item.label}
-                            </p>
-                            <p className="text-sm font-medium break-all text-foreground">
-                              {item.value}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-muted-foreground italic">
-                        No additional details available.
-                      </p>
-                    )}
-                  </div>
-                </details>
-              );
-            })}
+                  Clear filters
+                </Button>
+              }
+              compact
+              className="py-8"
+            />
+          ) : (
+            <EmptyState
+              title="No audit events yet"
+              description="Uploads, renames, links, access changes and comments appear here."
+              icon={
+                <Shield aria-hidden className="h-6 w-6 text-muted-foreground" />
+              }
+              compact
+              className="py-8"
+            />
+          )
+        ) : (
+          <div className="space-y-3">
+            <ul className="space-y-2" aria-label="Audit entries">
+              {entries.map((entry) => (
+                <AuditLogEntryItem
+                  key={entry.id}
+                  entry={entry}
+                  scope={scope}
+                  summaryRef={(element) => {
+                    if (element) summaryRefs.current.set(entry.id, element);
+                    else summaryRefs.current.delete(entry.id);
+                  }}
+                />
+              ))}
+            </ul>
+
+            {loadMoreError ? (
+              <InlineError
+                title="Older entries unavailable"
+                description={loadMoreError}
+                onRetry={() => void loadMore()}
+              />
+            ) : null}
+
+            <div className="flex flex-col items-center gap-2 pt-1 sm:flex-row sm:justify-between">
+              <p className="text-xs text-muted-foreground">
+                {`Showing ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`}
+                {hasMore ? "" : " · No older entries"}
+              </p>
+              {hasMore && !loadMoreError ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full sm:w-auto"
+                  disabled={isLoadingMore}
+                  onClick={handleLoadMore}
+                >
+                  {isLoadingMore ? (
+                    <ArrowClockwise
+                      aria-hidden
+                      className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                    />
+                  ) : null}
+                  {isLoadingMore ? "Loading…" : "Load older entries"}
+                </Button>
+              ) : null}
+            </div>
           </div>
         )}
       </div>
     </section>
+  );
+};
+
+type AuditLogEntryItemProps = {
+  entry: AuditLogEntry;
+  scope: AuditLogScope;
+  summaryRef: (element: HTMLElement | null) => void;
+};
+
+const AuditLogEntryItem: React.FC<AuditLogEntryItemProps> = ({
+  entry,
+  scope,
+  summaryRef,
+}) => {
+  const details = useMemo(() => buildSafeDetails(entry, scope), [entry, scope]);
+  const actorType = normalizeAuditActorType(entry.actor_type);
+  const actor = auditActorLabel({
+    type: actorType,
+    name: entry.actor_name,
+    email: entry.actor_email,
+    ref: entry.actor_ref,
+  });
+  const action = auditActionLabel(entry.action);
+  const kindLabel = auditResourceKindLabel(entry.resource_kind);
+  const resourceLabel = auditResourceLabel(
+    entry.resource_kind,
+    entry.resource_name,
+  );
+  const createdAt = new Date(entry.created_at);
+  const validTime = isValid(createdAt);
+  const relative = validTime
+    ? formatDistanceToNow(createdAt, { addSuffix: true })
+    : "Recently";
+
+  return (
+    <li>
+      <details className="group overflow-hidden rounded border border-border/65 bg-card/45 transition-colors open:border-primary/25 motion-reduce:transition-none">
+        <summary
+          ref={summaryRef}
+          className="flex w-full cursor-pointer list-none flex-col gap-2 px-4 py-3 text-left transition-colors outline-none hover:bg-primary/[0.025] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring focus-visible:outline-solid focus-visible:ring-inset motion-reduce:transition-none sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+        >
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded border border-border/70 bg-muted/40 text-primary">
+              {getEntryIcon(entry)}
+            </div>
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium">{action}</span>
+                {kindLabel ? (
+                  <Badge
+                    variant="secondary"
+                    className="text-[10px] font-normal"
+                  >
+                    {kindLabel}
+                  </Badge>
+                ) : null}
+              </div>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+                <span className="flex min-w-0 items-center gap-1">
+                  <User aria-hidden className="h-3 w-3 shrink-0" />
+                  <span
+                    className={cn(
+                      "break-all",
+                      actorType === "unknown"
+                        ? "text-muted-foreground italic"
+                        : "text-foreground",
+                    )}
+                  >
+                    {actor}
+                  </span>
+                  {actorType !== "member" && actorType !== "unknown" ? (
+                    <span className="rounded border border-border/70 px-1 text-[10px] tracking-wide uppercase">
+                      {auditActorTypeLabel(actorType)}
+                    </span>
+                  ) : null}
+                </span>
+                {resourceLabel ? (
+                  <>
+                    <span aria-hidden>•</span>
+                    <span className="font-medium break-all text-foreground">
+                      {resourceLabel}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-3 pl-11 sm:justify-end sm:pl-0">
+            {validTime ? (
+              <time
+                dateTime={entry.created_at}
+                title={formatEntryTime(createdAt)}
+                className="text-xs whitespace-nowrap text-muted-foreground"
+              >
+                {relative}
+              </time>
+            ) : (
+              <span className="text-xs whitespace-nowrap text-muted-foreground">
+                {relative}
+              </span>
+            )}
+            <CaretDown
+              aria-hidden
+              className="h-4 w-4 text-muted-foreground transition-transform duration-200 group-open:rotate-180 motion-reduce:transition-none"
+            />
+          </div>
+        </summary>
+        <div className="border-t border-border/60 bg-muted/20 px-4 py-3">
+          <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {details.map((item) => (
+              <div key={`${entry.id}:${item.label}`} className="space-y-1">
+                <dt className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
+                  {item.label}
+                </dt>
+                <dd className="text-sm font-medium break-all text-foreground">
+                  {item.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </details>
+    </li>
   );
 };
 

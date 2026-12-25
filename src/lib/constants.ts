@@ -88,6 +88,39 @@ export const ZIP_DOWNLOAD_FINALIZE_RESERVE_MS = 20_000;
 // Developer diagnostics bound explicit engine smoke checks; startup stays lazy.
 export const ENGINE_BOOT_PROBE_TIMEOUT_MS = 10_000;
 
+// --- Background room ZIP --------------------------------------------------
+// A room within DATA_ROOM_ZIP_MAX_DOCUMENTS files and
+// DATA_ROOM_ZIP_MAX_INPUT_BYTES keeps the direct download. A larger room is
+// built as one background ZIP job, up to these ceilings (owner decision,
+// Sprint 3). Above either ceiling the request is refused with a clear message.
+export const BACKGROUND_ZIP_MAX_FILES = 20_000;
+export const BACKGROUND_ZIP_MAX_BYTES = 10 * 1024 ** 3; // 10 GiB
+// The archive writer uploads the ZIP in parts of this size (S3 multipart parts
+// must be at least 5 MiB, except the last).
+export const BACKGROUND_ZIP_UPLOAD_PART_BYTES = 16 * 1024 * 1024; // 16 MiB
+// A finished archive is deleted this long after it is ready.
+export const BACKGROUND_ZIP_RETENTION_MS = 24 * 60 * 60 * 1000; // 24 h
+
+// --- Background jobs ------------------------------------------------------
+// Attempts before a job goes to the dead list.
+export const BACKGROUND_JOB_DEFAULT_MAX_ATTEMPTS = 5;
+// One step's working time; the step saves progress and returns before this.
+export const BACKGROUND_JOB_STEP_TIME_BUDGET_MS = 20_000;
+// A claim's lease. Longer than one step, so a live worker never loses it; a
+// stale worker's lease token no longer matches and its writes are refused.
+export const BACKGROUND_JOB_LEASE_MS = 60_000;
+// Retry delay: base * 2^(attempt - 1), capped.
+export const BACKGROUND_JOB_RETRY_BASE_MS = 30_000;
+export const BACKGROUND_JOB_RETRY_MAX_MS = 30 * 60 * 1000; // 30 min
+
+// --- Room builder ---------------------------------------------------------
+// Limits for a room created together with its folder tree.
+export const ROOM_TREE_MAX_FOLDERS = 1_000;
+export const ROOM_TREE_MAX_DEPTH = 10;
+
+// --- Audit log ------------------------------------------------------------
+export const AUDIT_LOG_PAGE_SIZE = 50;
+
 // Role options for user profiles
 export const ROLE_OPTIONS = [
   "Founder / Executive",

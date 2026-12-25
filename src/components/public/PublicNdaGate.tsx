@@ -566,25 +566,25 @@ const PublicNdaGate: React.FC<PublicNdaGateProps> = ({
               </div>
             </div>
           )}
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div
               role="group"
               aria-label={messages.drawSignature}
               className={cn(
-                "relative cursor-pointer overflow-hidden rounded-lg border bg-card/35 p-4 transition-colors motion-reduce:transition-none sm:p-5",
+                "relative min-w-0 cursor-pointer overflow-hidden rounded-lg border bg-card/35 p-4 transition-colors motion-reduce:transition-none sm:p-5",
                 isDrawSelected
                   ? "border-primary/60 bg-primary/5 ring-1 ring-primary/40"
                   : "border-border/70 hover:border-primary/30",
               )}
               onClick={() => selectSignatureSource("draw")}
             >
-              <div className="space-y-3">
-                <div className="flex h-6 items-center justify-between">
+              <div className="min-w-0 space-y-3">
+                <div className="flex min-h-6 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
                   <Button
                     type="button"
                     variant={isDrawSelected ? "default" : "outline"}
                     size="sm"
-                    className="h-8 gap-2"
+                    className="h-auto min-h-8 max-w-full min-w-0 gap-2 py-1 text-left [overflow-wrap:anywhere] whitespace-normal"
                     aria-pressed={isDrawSelected}
                     onClick={() => selectSignatureSource("draw")}
                   >
@@ -594,7 +594,7 @@ const PublicNdaGate: React.FC<PublicNdaGateProps> = ({
                   {isDrawSelected && (
                     <Badge
                       variant="default"
-                      className="border-primary bg-primary text-primary-foreground hover:bg-primary/90"
+                      className="shrink-0 border-primary bg-primary whitespace-nowrap text-primary-foreground hover:bg-primary/90"
                     >
                       {messages.selected}
                     </Badge>
@@ -617,20 +617,20 @@ const PublicNdaGate: React.FC<PublicNdaGateProps> = ({
               role="group"
               aria-label={messages.typeSignature}
               className={cn(
-                "relative cursor-pointer overflow-hidden rounded-lg border bg-card/35 p-4 transition-colors motion-reduce:transition-none sm:p-5",
+                "relative min-w-0 cursor-pointer overflow-hidden rounded-lg border bg-card/35 p-4 transition-colors motion-reduce:transition-none sm:p-5",
                 isTypedSelected
                   ? "border-primary/60 bg-primary/5 ring-1 ring-primary/40"
                   : "border-border/70 hover:border-primary/30",
               )}
               onClick={() => selectSignatureSource("typed")}
             >
-              <div className="space-y-3">
-                <div className="flex h-6 items-center justify-between">
+              <div className="min-w-0 space-y-3">
+                <div className="flex min-h-6 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
                   <Button
                     type="button"
                     variant={isTypedSelected ? "default" : "outline"}
                     size="sm"
-                    className="h-8 gap-2"
+                    className="h-auto min-h-8 max-w-full min-w-0 gap-2 py-1 text-left [overflow-wrap:anywhere] whitespace-normal"
                     aria-pressed={isTypedSelected}
                     onClick={() => selectSignatureSource("typed")}
                   >
@@ -640,14 +640,14 @@ const PublicNdaGate: React.FC<PublicNdaGateProps> = ({
                   {isTypedSelected && (
                     <Badge
                       variant="default"
-                      className="border-primary bg-primary text-primary-foreground hover:bg-primary/90"
+                      className="shrink-0 border-primary bg-primary whitespace-nowrap text-primary-foreground hover:bg-primary/90"
                     >
                       {messages.selected}
                     </Badge>
                   )}
                 </div>
                 <div
-                  className="flex h-28 items-center justify-center overflow-hidden rounded-md border border-border/70 bg-background/50 p-4 text-3xl font-semibold italic"
+                  className="flex min-h-28 w-full max-w-full min-w-0 items-center justify-center overflow-hidden rounded-md border border-border/70 bg-background/50 p-4 text-center text-3xl font-semibold [overflow-wrap:anywhere] break-words italic"
                   style={{
                     fontFamily:
                       "'Brush Script MT', 'Segoe Script', 'Pacifico', cursive",

@@ -506,73 +506,104 @@ const findListQueries = (path: string, source: string): ListQuery[] => {
   return queries;
 };
 
+// Sprint 3 split the public routes: `route.ts` picks the gate stage,
+// `legacy.ts` holds the pre-Sprint 3 gates, `handler.ts` the serve code used
+// by both paths, and the shared access decision lives in
+// `src/modules/public-links/server/`. A site counts the list reads of all
+// the files that make up one route.
+const publicRoute = (name: string): string[] =>
+  ["route.ts", "handler.ts", "legacy.ts"].map(
+    (file) => `src/app/api/public/links/${name}/${file}`,
+  );
+
 const LIST_CALL_SITES: ReadonlyArray<{
-  path: string;
+  paths: readonly string[];
   lists: Record<"documents" | "folders", number>;
 }> = [
   {
-    path: "src/components/pages/DocumentsClient.tsx",
+    paths: ["src/components/pages/DocumentsClient.tsx"],
     lists: { documents: 1, folders: 1 },
   },
   {
-    path: "src/app/api/public/links/resolve/route.ts",
+    paths: publicRoute("resolve"),
     lists: { documents: 1, folders: 2 },
   },
   {
-    path: "src/app/api/public/links/file/route.ts",
+    paths: publicRoute("file"),
     lists: { documents: 0, folders: 1 },
   },
   {
-    path: "src/components/pages/DataRoomAnalyticsClient.tsx",
+    paths: ["src/components/pages/DataRoomAnalyticsClient.tsx"],
     lists: { documents: 1, folders: 0 },
   },
   {
-    path: "src/app/api/public/links/download-zip/route.ts",
+    paths: publicRoute("download-zip"),
     lists: { documents: 1, folders: 1 },
   },
   {
-    path: "src/app/api/data-rooms/download-zip/route.ts",
+    paths: ["src/app/api/data-rooms/download-zip/route.ts"],
     lists: { documents: 1, folders: 1 },
   },
   // Review round 1 (G2): the single-file routes judge folder rules on the
   // room's whole folder tree too.
   {
-    path: "src/app/api/public/links/download/route.ts",
+    paths: publicRoute("download"),
     lists: { documents: 0, folders: 1 },
   },
   {
-    path: "src/app/api/public/links/signed-url/route.ts",
+    paths: publicRoute("signed-url"),
     lists: { documents: 0, folders: 1 },
   },
   {
-    path: "src/app/api/public/links/watermark/route.ts",
+    paths: publicRoute("watermark"),
     lists: { documents: 0, folders: 1 },
   },
   // Review round 1 (G3): the merged PDF takes its files from the whole list.
   {
-    path: "src/app/api/public/links/download-merged/route.ts",
+    paths: publicRoute("download-merged"),
     lists: { documents: 1, folders: 1 },
   },
   // Review round 2 (R28): a folder move checks for a cycle and a taken name
   // on the scope's whole folder list.
   {
-    path: "src/app/api/folders/move/route.ts",
+    paths: ["src/app/api/folders/move/route.ts"],
     lists: { documents: 0, folders: 1 },
+  },
+  // Sprint 3: the shared access decision (merged PDF and ZIP lists, and the
+  // folder tree every room-document rule is judged on) and the background
+  // ZIP's file selection.
+  {
+    paths: ["src/modules/public-links/server/accessContentOperations.ts"],
+    lists: { documents: 2, folders: 2 },
+  },
+  {
+    paths: ["src/modules/public-links/server/roomLinkDocuments.ts"],
+    lists: { documents: 0, folders: 1 },
+  },
+  {
+    paths: ["src/modules/room-zip/server/selection.ts"],
+    lists: { documents: 1, folders: 1 },
   },
 ];
 
 for (const site of LIST_CALL_SITES) {
-  test(`${site.path} loads every room list in full, ordered by id`, async () => {
-    const queries = findListQueries(site.path, await readSource(site.path));
+  const name = site.paths[0]!.replace(/\/(route|handler|legacy)\.ts$/, "");
+  test(`${name} loads every room list in full, ordered by id`, async () => {
+    const queries: (ListQuery & { path: string })[] = [];
+    for (const path of site.paths) {
+      for (const query of findListQueries(path, await readSource(path))) {
+        queries.push({ ...query, path });
+      }
+    }
     for (const table of ["documents", "folders"] as const) {
       assert.equal(
         queries.filter((query) => query.table === table).length,
         site.lists[table],
-        `${site.path} ${table} list reads`,
+        `${name} ${table} list reads`,
       );
     }
     for (const query of queries) {
-      const where = `${site.path}:${query.line}`;
+      const where = `${query.path}:${query.line}`;
       assert.ok(
         query.paged,
         `${where} reads a ${query.table} list outside fetchAllRows`,
@@ -611,14 +642,28 @@ test("the access rules dialog's loader delegates to fetchAllRows", async () => {
   assert.match(source, /fetchAllRows(<\w+>)?\(/);
 });
 
+/** A route's serve code runs only after its gate stage let the request in. */
+const assertGateRunsFirst = (handler: string, firstRelease: string) => {
+  const gate = handler.indexOf("await gate(");
+  assert.ok(gate > 0, "the handler asks its gate stage");
+  const refused = handler.indexOf(
+    "if (access instanceof Response) return access;",
+    gate,
+  );
+  assert.ok(refused > gate, "a refusal returns before anything else");
+  assert.ok(handler.indexOf(firstRelease) > refused, firstRelease);
+};
+
 test("the room resolve answers an incomplete list with an error before it grants access or spends an open-once link", async () => {
-  const source = await readSource("src/app/api/public/links/resolve/route.ts");
-  const room = source.slice(
-    source.indexOf("const resolveDataRoom = async"),
-    source.indexOf("const resolveDataRoomDocument = async"),
+  const handler = await readSource(
+    "src/app/api/public/links/resolve/handler.ts",
+  );
+  const room = handler.slice(
+    handler.indexOf("const serveDataRoom = async"),
+    handler.indexOf("const serveDataRoomDocument = async"),
   );
   const failure = room.indexOf("if (!roomLists.ok)");
-  assert.ok(failure > 0, "resolveDataRoom checks its lists");
+  assert.ok(failure > 0, "serveDataRoom checks its lists");
   assert.match(
     room.slice(failure, failure + 600),
     /NextResponse\.json\(\s*\{\s*\.\.\.roomLists\.failure\.body,\s*public_language: publicLanguage,?\s*\},\s*\{ status: roomLists\.failure\.status \}/,
@@ -627,85 +672,176 @@ test("the room resolve answers an incomplete list with an error before it grants
   assert.ok(failure < room.indexOf("consumeOpenOnceLink("));
   assert.doesNotMatch(room, /Failed to load (folders|documents)/);
 
-  const roomDocument = source.slice(
-    source.indexOf("const resolveDataRoomDocument = async"),
+  // The room file's folder check is a gate: it runs before serveDataRoomDocument
+  // sets any cookie or spends the link, on both paths.
+  const legacy = await readSource("src/app/api/public/links/resolve/legacy.ts");
+  const legacyRoomDocument = legacy.slice(
+    legacy.indexOf("const legacyDataRoomDocumentGate = async"),
   );
-  const folderFailure = roomDocument.indexOf("if (!alcFolders.ok)");
   assert.ok(
-    folderFailure > 0,
-    "the room file's access check checks its folders",
+    legacyRoomDocument.indexOf("if (!alcFolders.ok)") > 0,
+    "the legacy room file's access check checks its folders",
   );
-  assert.ok(folderFailure < roomDocument.indexOf("setAccessCookie("));
-  assert.ok(folderFailure < roomDocument.indexOf("consumeOpenOnceLink("));
+  assert.doesNotMatch(legacy, /setAccessCookie\(|consumeOpenOnceLink\(/);
+  const shared = await readSource(
+    "src/modules/public-links/server/accessResolveOperation.ts",
+  );
+  assert.match(
+    shared,
+    /if \(result\.reason === "unavailable"\) \{[\s\S]*?return json\(ctx, result\.failure\.body, result\.failure\.status\);/,
+  );
+  assert.doesNotMatch(shared, /setAccessCookie\(|consumeOpenOnceLink\(/);
+  assert.ok(
+    handler.indexOf("resolveWithGate") < handler.indexOf("const serveDocument"),
+  );
 });
 
-for (const path of [
-  "src/app/api/public/links/download-zip/route.ts",
-  "src/app/api/data-rooms/download-zip/route.ts",
-]) {
-  test(`${path} answers an incomplete list with an error before any ZIP byte`, async () => {
-    const source = await readSource(path);
-    const failure = source.indexOf("if (!roomLists.ok)");
+test("src/app/api/public/links/download-zip answers an incomplete list with an error before any ZIP byte", async () => {
+  for (const gates of [
+    await readSource("src/app/api/public/links/download-zip/legacy.ts"),
+    await readSource(
+      "src/modules/public-links/server/accessContentOperations.ts",
+    ),
+  ]) {
+    const failure = gates.indexOf("if (!roomLists.ok)");
     assert.ok(failure > 0);
     assert.match(
-      source.slice(failure, failure + 600),
-      /return NextResponse\.json\(roomLists\.failure\.body, \{\s*status: roomLists\.failure\.status,?\s*\}\)/,
+      gates.slice(failure, failure + 600),
+      /return (?:NextResponse\.json|denyJson)\(roomLists\.failure\.body, (?:\{\s*status: )?roomLists\.failure\.status,?\s*\}?\)/,
     );
-    assert.ok(failure < source.indexOf("prepareZipEntries("));
-    assert.ok(failure < source.indexOf("createStreamingZip("));
-  });
-}
+    assert.doesNotMatch(gates, /prepareZipEntries\(|createStreamingZip\(/);
+  }
+  const handler = await readSource(
+    "src/app/api/public/links/download-zip/handler.ts",
+  );
+  assertGateRunsFirst(handler, "prepareZipEntries(");
+  assertGateRunsFirst(handler, "createStreamingZip(");
+});
 
-for (const [path, releases] of [
-  [
-    "src/app/api/public/links/download/route.ts",
-    ["await resolvePublicDirectAsset(", "await presignGetObject("],
-  ],
-  [
-    "src/app/api/public/links/signed-url/route.ts",
-    ["await resolvePublicDirectAsset(", "await presignGetObject("],
-  ],
-  [
-    "src/app/api/public/links/watermark/route.ts",
-    ["await presignGetObject(", "buildWatermarkPayload("],
-  ],
-] as const) {
-  test(`${path} answers an incomplete folder list with LIST_INCOMPLETE before it releases anything`, async () => {
-    const source = await readSource(path);
-    const failure = source.indexOf("if (!alcFolders.ok)");
-    assert.ok(failure > 0, "the route checks the folder list");
+test("src/app/api/data-rooms/download-zip/route.ts answers an incomplete list with an error before any ZIP byte", async () => {
+  const source = await readSource(
+    "src/app/api/data-rooms/download-zip/route.ts",
+  );
+  const failure = source.indexOf("if (!roomLists.ok)");
+  assert.ok(failure > 0);
+  assert.match(
+    source.slice(failure, failure + 600),
+    /return NextResponse\.json\(roomLists\.failure\.body, \{\s*status: roomLists\.failure\.status,?\s*\}\)/,
+  );
+  assert.ok(failure < source.indexOf("prepareZipEntries("));
+  assert.ok(failure < source.indexOf("createStreamingZip("));
+});
+
+// The database judges its row rules on every row it skips and sorts, so a
+// signed-in member's list of a 20,000-file room passed the 8-second statement
+// limit. The route checks the member's room right once, then reads the lists
+// as the server, as the background ZIP does.
+test("src/app/api/data-rooms/download-zip/route.ts checks the member's room right once, before it reads the lists as the server", async () => {
+  const source = await readSource(
+    "src/app/api/data-rooms/download-zip/route.ts",
+  );
+  const signedIn = source.indexOf("await supabase.auth.getUser()");
+  const check = source.indexOf("await memberRoomAccess({");
+  const refused = source.indexOf('if (access !== "allowed")');
+  const lists = source.indexOf("await loadWholeLists(");
+  assert.ok(signedIn > 0, "the member is signed in");
+  assert.ok(check > signedIn, "the member's own right to the room is checked");
+  assert.ok(refused > check, "anything but allowed is refused");
+  assert.ok(lists > refused, "no list is read before the check");
+  assert.match(
+    source.slice(check, refused),
+    /userId: user\.id,\s*workspaceId: room\.workspace_id,\s*dataRoomId: room\.id,/,
+  );
+  const queries = findListQueries("route.ts", source);
+  assert.equal(queries.length, 2);
+  for (const query of queries) {
     assert.match(
-      source.slice(failure, failure + 600),
+      query.text,
+      /^\(from, to\) =>\s*service\b|\bservice\s*\.from\(/,
+    );
+    assert.match(query.text, /\.eq\("workspace_id", room\.workspace_id\)/);
+    assert.match(query.text, /\.eq\("data_room_id", room\.id\)/);
+  }
+});
+
+for (const [name, releases] of [
+  ["download", ["await resolvePublicDirectAsset(", "await presignGetObject("]],
+  [
+    "signed-url",
+    ["await resolvePublicDirectAsset(", "await presignGetObject("],
+  ],
+  ["watermark", ["await presignGetObject(", "buildWatermarkPayload("]],
+] as const) {
+  test(`src/app/api/public/links/${name} answers an incomplete folder list with LIST_INCOMPLETE before it releases anything`, async () => {
+    const legacy = await readSource(
+      `src/app/api/public/links/${name}/legacy.ts`,
+    );
+    const failure = legacy.indexOf("if (!alcFolders.ok)");
+    assert.ok(failure > 0, "the legacy gate checks the folder list");
+    assert.match(
+      legacy.slice(failure, failure + 600),
       /return NextResponse\.json\(alcFolders\.failure\.body, \{\s*status: alcFolders\.failure\.status,?\s*\}\)/,
     );
+    const shared = await readSource(
+      "src/modules/public-links/server/roomLinkDocuments.ts",
+    );
+    assert.match(shared, /reason: "unavailable"/);
+    const content = await readSource(
+      "src/modules/public-links/server/accessContentOperations.ts",
+    );
+    const permissionsGate = content.slice(
+      content.indexOf("const documentPermissionsGate"),
+      content.indexOf("const ruleUnavailable"),
+    );
+    assert.match(permissionsGate, /result\.reason === "unavailable"/);
+    assert.match(permissionsGate, /result\.failure\.body/);
+    const handler = await readSource(
+      `src/app/api/public/links/${name}/handler.ts`,
+    );
     for (const release of releases) {
-      assert.ok(source.indexOf(release) > 0, release);
-      assert.ok(failure < source.indexOf(release), release);
+      assert.doesNotMatch(legacy, new RegExp(release.replace(/[()]/g, "\\$&")));
+      assertGateRunsFirst(handler, release);
     }
   });
 }
 
 test("the merged PDF answers an incomplete list with LIST_INCOMPLETE and counts MAX_MERGE_DOCS on the whole list", async () => {
-  const source = await readSource(
-    "src/app/api/public/links/download-merged/route.ts",
+  const handler = await readSource(
+    "src/app/api/public/links/download-merged/handler.ts",
   );
-  const firstWork = source.indexOf("preflightMergeInput(document");
-  assert.ok(firstWork > 0, "the merge preflights its inputs");
-  for (const list of ["roomDocuments", "alcFolders"]) {
-    const failure = source.indexOf(`if (!${list}.ok)`);
-    assert.ok(failure > 0, `the route checks ${list}`);
-    assert.match(
-      source.slice(failure, failure + 600),
-      new RegExp(
-        `return NextResponse\\.json\\(${list}\\.failure\\.body, \\{\\s*status: ${list}\\.failure\\.status,?\\s*\\}\\)`,
-      ),
-      list,
-    );
-    assert.ok(failure < firstWork, `${list} fails before any merge work`);
+  assertGateRunsFirst(handler, "preflightMergeInput(document");
+  for (const gates of [
+    await readSource("src/app/api/public/links/download-merged/legacy.ts"),
+    await readSource(
+      "src/modules/public-links/server/accessContentOperations.ts",
+    ),
+  ]) {
+    const merged = gates.includes("const mergedDocumentsGate")
+      ? gates.slice(
+          gates.indexOf("const mergedDocumentsGate"),
+          gates.indexOf("const zipListsGate"),
+        )
+      : gates;
+    const lists = merged.includes("alcFolders")
+      ? ["roomDocuments", "alcFolders"]
+      : ["roomDocuments", "folders"];
+    for (const list of lists) {
+      const failure = merged.indexOf(`if (!${list}.ok)`);
+      assert.ok(failure > 0, `the gate checks ${list}`);
+      assert.match(
+        merged.slice(failure, failure + 600),
+        new RegExp(
+          `return (?:NextResponse\\.json|denyJson)\\(${list}\\.failure\\.body, (?:\\{\\s*status: )?${list}\\.failure\\.status,?\\s*\\}?\\)`,
+        ),
+        list,
+      );
+    }
+    assert.doesNotMatch(merged, /Unable to load documents/);
+    assert.match(merged, /roomDocuments\.lists/);
   }
-  assert.doesNotMatch(source, /Unable to load documents/);
-  const wholeList = source.indexOf("roomDocuments.lists");
-  const limit = source.indexOf("documents.length > MAX_MERGE_DOCS");
+  // The limit counts the gate's whole (filtered) list.
+  const wholeList = handler.indexOf("let documents = access.documents;");
+  const limit = handler.indexOf("documents.length > MAX_MERGE_DOCS");
   assert.ok(
     wholeList > 0 && limit > wholeList,
     "the limit counts the whole list",

@@ -1,0 +1,221 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+
+import {
+  aiProcessingEnabled,
+  mcpAccessEnabled,
+  restApiEnabled,
+} from "@/lib/featureSwitches";
+import type { createSupabaseServerClient } from "@/lib/supabase/serverClient";
+import { hasWorkspaceFeature } from "@/server/workspaceFeature";
+import {
+  isPaidFeature,
+  PAID_FEATURE_KEYS,
+  type PaidFeature,
+} from "../features";
+import { isPaidFeatureInstalled } from "../installedFeatures";
+
+/**
+ * The server's whole answer for one paid feature in one workspace.
+ * - `eligible`: the workspace's subscription includes the feature
+ *   (public.workspace_has_feature; a paid-only feature needs an active
+ *   subscription inside its period, not a trial).
+ * - `installed`: Core serves the feature itself, or the linked add-on's
+ *   manifest lists its key.
+ * - `enabled`: the feature's server switch is on; a feature without a switch
+ *   is always enabled.
+ * - `allowed`: all three. Only `allowed` permits the feature.
+ */
+export type FeatureAccess = {
+  eligible: boolean;
+  installed: boolean;
+  enabled: boolean;
+  allowed: boolean;
+};
+
+const NO_FEATURE_ACCESS: FeatureAccess = Object.freeze({
+  eligible: false,
+  installed: false,
+  enabled: false,
+  allowed: false,
+});
+
+// The server switch behind each paid feature (src/lib/featureSwitches.ts).
+// null: the feature has no switch and is always enabled.
+const FEATURE_SWITCHES: Readonly<Record<PaidFeature, (() => boolean) | null>> =
+  {
+    audit_export: null,
+    rest_api: restApiEnabled,
+    mcp_access: mcpAccessEnabled,
+    ai_processing: aiProcessingEnabled,
+  };
+
+/**
+ * True when the feature's server switch is on, or the feature has no switch.
+ * An unknown feature, or a switch that cannot be read, gives false.
+ */
+export const isPaidFeatureEnabled = (feature: string): boolean => {
+  if (!isPaidFeature(feature)) return false;
+  const featureSwitch = FEATURE_SWITCHES[feature];
+  if (featureSwitch === null) return true;
+  try {
+    return featureSwitch();
+  } catch (err) {
+    console.error("[feature] feature switch could not be read", err);
+    return false;
+  }
+};
+
+export type FeatureAccessCheckDeps = {
+  hasWorkspaceFeature?: typeof hasWorkspaceFeature;
+  isPaidFeatureInstalled?: typeof isPaidFeatureInstalled;
+  isPaidFeatureEnabled?: typeof isPaidFeatureEnabled;
+};
+
+/**
+ * Eligible, installed, enabled and allowed for one paid feature in one
+ * workspace, decided on the server. Fails closed: an unknown feature, a
+ * missing or malformed workspace id or any error leaves the affected values
+ * false, and `allowed` is true only when all three are.
+ */
+export async function getFeatureAccess(
+  workspaceId: string | null | undefined,
+  feature: string,
+  deps: FeatureAccessCheckDeps = {},
+): Promise<FeatureAccess> {
+  if (!isPaidFeature(feature)) return { ...NO_FEATURE_ACCESS };
+
+  const checkEligible = deps.hasWorkspaceFeature ?? hasWorkspaceFeature;
+  const checkInstalled = deps.isPaidFeatureInstalled ?? isPaidFeatureInstalled;
+  const checkEnabled = deps.isPaidFeatureEnabled ?? isPaidFeatureEnabled;
+
+  let installed = false;
+  let enabled = false;
+  try {
+    installed = checkInstalled(feature) === true;
+    enabled = checkEnabled(feature) === true;
+  } catch (err) {
+    console.error("[feature] feature installation or switch check failed", err);
+    installed = false;
+    enabled = false;
+  }
+
+  let eligible = false;
+  try {
+    eligible = (await checkEligible(workspaceId, feature)) === true;
+  } catch (err) {
+    console.error("[feature] feature eligibility check failed", err);
+    eligible = false;
+  }
+
+  return {
+    eligible,
+    installed,
+    enabled,
+    allowed: eligible && installed && enabled,
+  };
+}
+
+export type WorkspaceFeatureAccess = {
+  /** The workspace's subscription includes the feature (server decision). */
+  entitled: boolean;
+  /** The feature is installed in this build (Core or the add-on serves it). */
+  installed: boolean;
+  /** The feature's server switch is on (features without a switch: true). */
+  enabled: boolean;
+  /** The signed-in user owns the workspace. */
+  isOwner: boolean;
+};
+
+export type WorkspaceFeaturesResponse = {
+  features: Record<PaidFeature, WorkspaceFeatureAccess>;
+};
+
+type FeatureAccessDeps = FeatureAccessCheckDeps & {
+  createSupabaseServerClient: typeof createSupabaseServerClient;
+};
+
+const QuerySchema = z.object({
+  workspaceId: z.string().uuid(),
+});
+
+const NO_STORE = { "Cache-Control": "no-store" } as const;
+
+const errorResponse = (status: number, code: string, error: string) =>
+  NextResponse.json({ error, code }, { status, headers: NO_STORE });
+
+// GET /api/billing/features?workspaceId=
+// Signed-in workspace members only. Every value is decided here from the
+// session and the database; nothing the browser sends is trusted beyond the
+// workspace id, which is checked against the caller's membership.
+export async function handleWorkspaceFeaturesRequest(
+  req: Request,
+  deps: FeatureAccessDeps,
+): Promise<Response> {
+  try {
+    const url = new URL(req.url);
+    const parsed = QuerySchema.safeParse({
+      workspaceId: url.searchParams.get("workspaceId") ?? undefined,
+    });
+    if (!parsed.success) {
+      return errorResponse(400, "INVALID_REQUEST", "Invalid request");
+    }
+    const { workspaceId } = parsed.data;
+
+    const supabase = await deps.createSupabaseServerClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      return errorResponse(401, "UNAUTHORIZED", "Unauthorized");
+    }
+
+    const { data: isMember, error: memberError } = await supabase.rpc(
+      "is_workspace_member",
+      { ws: workspaceId },
+    );
+    if (memberError) {
+      return errorResponse(500, "SERVER_ERROR", "Server error");
+    }
+    if (isMember !== true) {
+      return errorResponse(403, "FORBIDDEN", "Forbidden");
+    }
+
+    const { data: ownerRole, error: ownerError } = await supabase.rpc(
+      "has_workspace_role",
+      { ws: workspaceId, roles: ["owner"] },
+    );
+    if (ownerError) {
+      return errorResponse(500, "SERVER_ERROR", "Server error");
+    }
+    const isOwner = ownerRole === true;
+
+    const entries = await Promise.all(
+      PAID_FEATURE_KEYS.map(
+        async (feature): Promise<[PaidFeature, WorkspaceFeatureAccess]> => {
+          const access = await getFeatureAccess(workspaceId, feature, deps);
+          return [
+            feature,
+            {
+              entitled: access.eligible,
+              installed: access.installed,
+              enabled: access.enabled,
+              isOwner,
+            },
+          ];
+        },
+      ),
+    );
+
+    const body: WorkspaceFeaturesResponse = {
+      features: Object.fromEntries(entries) as Record<
+        PaidFeature,
+        WorkspaceFeatureAccess
+      >,
+    };
+    return NextResponse.json(body, { headers: NO_STORE });
+  } catch (err) {
+    console.error("[billing/features] error", err);
+    return errorResponse(500, "SERVER_ERROR", "Server error");
+  }
+}

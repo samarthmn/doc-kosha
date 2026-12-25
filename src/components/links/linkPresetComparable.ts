@@ -70,6 +70,9 @@ const buildComparableSettingsJson = (
     showQnA: Boolean(source.showQnA),
     showFeedback: Boolean(source.showFeedback),
     commentsEnabled: Boolean(source.commentsEnabled),
+    // Presets saved before private comments read as shared.
+    commentsVisibility:
+      source.commentsVisibility === "private" ? "private" : "shared",
     publicLanguageOverride: normalizePublicLanguageOverride(
       source.publicLanguageOverride,
     ),

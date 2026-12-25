@@ -236,6 +236,12 @@ export const replaceWithVersioning = async (params: {
     folderId: string | null;
     dataRoomId: string | null;
   };
+  /**
+   * The current file the caller worked on. When set, the replacement is made
+   * only while it is still current, in the same update that replaces it;
+   * otherwise it throws `version_changed` and saves nothing.
+   */
+  expectedStoragePath?: string;
 }) => {
   await runVersioningPreMutation(() =>
     cleanupExpiredPrunedMetadata({
@@ -249,6 +255,16 @@ export const replaceWithVersioning = async (params: {
     throw new DocumentVersioningError(
       "document_not_found",
       "Document not found",
+    );
+  }
+  const expectedStoragePath = params.expectedStoragePath;
+  if (
+    expectedStoragePath !== undefined &&
+    document.storage_path !== expectedStoragePath
+  ) {
+    throw new DocumentVersioningError(
+      "version_changed",
+      "The document's current file changed",
     );
   }
 
@@ -323,6 +339,7 @@ export const replaceWithVersioning = async (params: {
         numPages: params.uploaded.numPages,
         folderId: params.uploaded.folderId,
         dataRoomId: params.uploaded.dataRoomId,
+        expectedStoragePath,
       }),
     );
 
@@ -345,6 +362,8 @@ export const replaceWithVersioning = async (params: {
 
     return {
       document: updatedDocument,
+      /** The current file before the replacement (item 18's hooks). */
+      previousStoragePath: document.storage_path,
       createdVersionId: null,
       pruned: {
         count: retentionPlan.pruned.length,
@@ -353,25 +372,57 @@ export const replaceWithVersioning = async (params: {
     };
   }
 
-  const createdVersion = await runVersioningPreMutation(() =>
-    insertArchivedVersion(document),
-  );
+  const replaceCurrent = () =>
+    runVersioningPreMutation(() =>
+      updateDocumentCurrentFromUpload({
+        documentId: document.id,
+        workspaceId: document.workspace_id,
+        title: params.uploaded.title,
+        fileType: params.uploaded.fileType,
+        storagePath: params.uploaded.storagePath,
+        convertedStoragePath: params.uploaded.convertedStoragePath,
+        conversionStatus: params.uploaded.conversionStatus,
+        sizeBytes: params.uploaded.sizeBytes,
+        numPages: params.uploaded.numPages,
+        folderId: params.uploaded.folderId,
+        dataRoomId: params.uploaded.dataRoomId,
+        expectedStoragePath,
+      }),
+    );
 
-  const updatedDocument = await runVersioningPreMutation(() =>
-    updateDocumentCurrentFromUpload({
-      documentId: document.id,
-      workspaceId: document.workspace_id,
-      title: params.uploaded.title,
-      fileType: params.uploaded.fileType,
-      storagePath: params.uploaded.storagePath,
-      convertedStoragePath: params.uploaded.convertedStoragePath,
-      conversionStatus: params.uploaded.conversionStatus,
-      sizeBytes: params.uploaded.sizeBytes,
-      numPages: params.uploaded.numPages,
-      folderId: params.uploaded.folderId,
-      dataRoomId: params.uploaded.dataRoomId,
-    }),
-  );
+  let createdVersion: Awaited<ReturnType<typeof insertArchivedVersion>> | null;
+  let updatedDocument: Awaited<
+    ReturnType<typeof updateDocumentCurrentFromUpload>
+  >;
+  if (expectedStoragePath !== undefined) {
+    // Guarded replace (DK-82 F5): the conditional update decides first which
+    // of two replacements of the same file wins, and only the winner
+    // archives the previous file. The loser throws `version_changed` before
+    // it archives anything, so it can neither remove an archive nor make the
+    // winner's retention prune the previous version in favour of a copy
+    // that is then removed. The archive is made from the file the update
+    // replaced: the conditional update proved it was still current.
+    updatedDocument = await replaceCurrent();
+    try {
+      createdVersion = await runVersioningPreMutation(() =>
+        insertArchivedVersion(document),
+      );
+    } catch (archiveError) {
+      // The new file is saved and current; the previous one is not in the
+      // history. Its stored file is kept (nothing deletes it).
+      console.error("[versioning] previous version not archived", {
+        documentId: document.id,
+        storagePath: document.storage_path,
+        error: archiveError,
+      });
+      createdVersion = null;
+    }
+  } else {
+    createdVersion = await runVersioningPreMutation(() =>
+      insertArchivedVersion(document),
+    );
+    updatedDocument = await replaceCurrent();
+  }
 
   const currentVersions = await listAvailableVersionsForDocument(document.id);
   const retentionPlan = createVersionRetentionPlan({
@@ -389,7 +440,9 @@ export const replaceWithVersioning = async (params: {
 
   return {
     document: updatedDocument,
-    createdVersionId: createdVersion.id,
+    /** The current file before the replacement (item 18's hooks). */
+    previousStoragePath: document.storage_path,
+    createdVersionId: createdVersion?.id ?? null,
     pruned: {
       count: retentionPlan.pruned.length,
       ids: retentionPlan.pruned.map((item) => item.id),
@@ -504,6 +557,8 @@ export const restoreVersionToCurrent = async (params: {
 
   return {
     document: updatedDocument,
+    /** The current file before the restore (item 18's hooks). */
+    previousStoragePath: document.storage_path,
     pruned: {
       count: retentionPlan.pruned.length,
       ids: retentionPlan.pruned.map((item) => item.id),
