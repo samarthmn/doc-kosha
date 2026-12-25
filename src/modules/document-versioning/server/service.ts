@@ -1,6 +1,7 @@
 import { PLAN_LIMITS } from "@/modules/billing/plans";
 import type { PlanId } from "@/modules/billing/types";
-import { deleteObject } from "@/server/storage";
+import { deleteObject, type LogicalBucket } from "@/server/storage";
+import { isStoredPathInWorkspace } from "@/server/storage/storagePaths";
 import { DocumentVersioningError, runVersioningPreMutation } from "./errors";
 import {
   cleanupExpiredPrunedMetadata,
@@ -58,6 +59,26 @@ export const throwVersionHistoryUpgradeRequired = (): never => {
   throw err;
 };
 
+/** Deletes a stored file only when its path lies inside the row's workspace. */
+const deleteWorkspaceObject = async (params: {
+  workspaceId: string;
+  logicalBucket: LogicalBucket;
+  path: string;
+}): Promise<void> => {
+  if (!isStoredPathInWorkspace(params.path, params.workspaceId)) {
+    console.warn("[versioning] Kept a stored file outside its workspace", {
+      workspaceId: params.workspaceId,
+      logicalBucket: params.logicalBucket,
+    });
+    return;
+  }
+
+  await deleteObject({
+    logicalBucket: params.logicalBucket,
+    path: params.path,
+  });
+};
+
 export const deletePrunedVersionBlobs = async (
   versions: DocumentVersionRow[],
   protectedStorageObjectKeys: Set<string> = new Set(),
@@ -71,7 +92,8 @@ export const deletePrunedVersionBlobs = async (
     const convertedBucket = mapConvertedBucket(isDataRoom);
 
     if (!protectedStorageObjectKeys.has(originalStorageKey)) {
-      await deleteObject({
+      await deleteWorkspaceObject({
+        workspaceId: version.workspace_id,
         logicalBucket: originalBucket,
         path: version.storage_path,
       });
@@ -84,7 +106,8 @@ export const deletePrunedVersionBlobs = async (
       );
 
       if (!protectedStorageObjectKeys.has(convertedStorageKey)) {
-        await deleteObject({
+        await deleteWorkspaceObject({
+          workspaceId: version.workspace_id,
           logicalBucket: convertedBucket,
           path: version.converted_storage_path,
         });
@@ -96,7 +119,7 @@ export const deletePrunedVersionBlobs = async (
 const deleteUnprotectedCurrentDocumentBlobs = async (
   document: Pick<
     DocumentWithScope,
-    "data_room_id" | "storage_path" | "converted_storage_path"
+    "workspace_id" | "data_room_id" | "storage_path" | "converted_storage_path"
   >,
   protectedStorageObjectKeys: Set<string>,
 ): Promise<void> => {
@@ -109,7 +132,8 @@ const deleteUnprotectedCurrentDocumentBlobs = async (
   );
 
   if (!protectedStorageObjectKeys.has(originalStorageKey)) {
-    await deleteObject({
+    await deleteWorkspaceObject({
+      workspaceId: document.workspace_id,
       logicalBucket: originalBucket,
       path: document.storage_path,
     });
@@ -121,7 +145,8 @@ const deleteUnprotectedCurrentDocumentBlobs = async (
       document.converted_storage_path,
     );
     if (!protectedStorageObjectKeys.has(convertedStorageKey)) {
-      await deleteObject({
+      await deleteWorkspaceObject({
+        workspaceId: document.workspace_id,
         logicalBucket: convertedBucket,
         path: document.converted_storage_path,
       });
@@ -417,6 +442,18 @@ export const restoreVersionToCurrent = async (params: {
 
   const targetVersion = await getVersionById(params.versionId);
   if (!targetVersion || targetVersion.document_id !== params.documentId) {
+    throw new DocumentVersioningError("version_not_found", "Version not found");
+  }
+  const versionPaths = [
+    targetVersion.storage_path,
+    targetVersion.converted_storage_path,
+  ].filter((path): path is string => Boolean(path));
+  if (
+    targetVersion.workspace_id !== params.workspaceId ||
+    !versionPaths.every((path) =>
+      isStoredPathInWorkspace(path, params.workspaceId),
+    )
+  ) {
     throw new DocumentVersioningError("version_not_found", "Version not found");
   }
   if (targetVersion.state !== "available") {

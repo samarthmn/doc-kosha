@@ -6,6 +6,7 @@ import {
 } from "@/lib/constants";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { getMimeType, sanitizeFileName } from "@/server/storage/downloadUtils";
+import { isStoredPathInWorkspace } from "@/server/storage/storagePaths";
 import { downloadToBuffer, type LogicalBucket } from "@/server/storage";
 
 const ParamsSchema = z.object({
@@ -38,7 +39,7 @@ export async function GET(
     const { data: doc, error } = await supabase
       .from("documents")
       .select(
-        "id, title, file_type, storage_path, converted_storage_path, conversion_status, data_room_id",
+        "id, workspace_id, title, file_type, storage_path, converted_storage_path, conversion_status, data_room_id",
       )
       .eq("id", documentId)
       .maybeSingle();
@@ -48,6 +49,19 @@ export async function GET(
       return NextResponse.json(
         { error: "Document not accessible" },
         { status },
+      );
+    }
+
+    if (!isStoredPathInWorkspace(doc.storage_path, doc.workspace_id)) {
+      console.error(
+        "[Document Download] Stored file is outside its workspace",
+        {
+          documentId,
+        },
+      );
+      return NextResponse.json(
+        { error: "Document not accessible" },
+        { status: 403 },
       );
     }
 
