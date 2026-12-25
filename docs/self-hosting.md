@@ -154,11 +154,14 @@ SMTP, and HTTPS. This is an operator guide, not a one-command production install
    manager, including a server-only Supabase service-role key and independent
    cookie secrets. Browser variables are embedded at build time; rebuild when
    they change. Replace every example sender address and storage credential.
-2. Review and apply the repository migrations to your own database using the
-   Supabase CLI's linked-project workflow. Back up existing data first, verify
-   the target project, and review `supabase db push --dry-run` before
-   `supabase db push`. Do not disable RLS or copy development seed data into
-   production. Building the app does not apply migrations.
+2. Review and apply the repository migrations to your own database with the
+   Supabase CLI and your database URL (`postgresql://...`, with special
+   characters in the password percent-encoded). Back up existing data first,
+   check that the URL is for the right database, and review
+   `supabase db push --db-url "$DATABASE_URL" --dry-run` before
+   `supabase db push --db-url "$DATABASE_URL"`. Do not disable RLS or copy
+   development seed data into production. Building the app does not apply
+   migrations.
 3. Set your app origin as the Supabase Auth site URL and allow its
    `/auth/callback` URL. Configure the Google provider only if used. Configure
    Supabase Auth's own SMTP as well as application SMTP; they deliver different
