@@ -29,6 +29,8 @@ import {
 import {
   classifyPageEngineFailure,
   downloadPermittedRendition,
+  MAX_ENGINE_CRASHES_PER_READ,
+  pageBatchProblem,
   recheckPermittedRendition,
   resolvePermittedRendition,
   type DocumentRendition,
@@ -268,7 +270,10 @@ const toManifestPage = (page: EnginePageImages): DocumentPageImagesPage => {
   };
 };
 
-/** A page refused for size on its own (over 1,000 images on one page). */
+/**
+ * A page refused on its own: it is over an engine limit (such as 1,000 images
+ * on one page) or crashes the engine.
+ */
 const oversizedPage = (pageIndex: number): DocumentPageImagesPage => ({
   pageIndex,
   width: 0,
@@ -285,11 +290,6 @@ const oversizedPage = (pageIndex: number): DocumentPageImagesPage => ({
   images: [],
   leftOutImages: 0,
 });
-
-const isResourceLimit = (result: unknown): boolean => {
-  const parsed = engineFailureSchema.safeParse(result);
-  return parsed.success && parsed.data.code === "resource_limit";
-};
 
 const isInvalidInput = (result: unknown): boolean => {
   const parsed = engineFailureSchema.safeParse(result);
@@ -355,8 +355,9 @@ export const getPageImageManifest = async (
   const pageCount = counted.pageCount;
   if (pageCount <= 0) return manifestStatus("unsupported_format");
 
-  // Work list of page batches. A batch over the engine's 1,000-image limit is
-  // split in half; a single page over it is reported as too large.
+  // Work list of page batches. A batch that is over the engine's 1,000-image
+  // limit or crashes the engine is split in half; a single page that does is
+  // reported as too large.
   const pending: number[][] = [];
   for (
     let start = 0;
@@ -372,6 +373,7 @@ export const getPageImageManifest = async (
   }
   const byIndex = new Map<number, DocumentPageImagesPage>();
   let oversized = 0;
+  let crashes = 0;
 
   while (pending.length > 0) {
     const pageIndexes = pending.shift() as number[];
@@ -383,7 +385,14 @@ export const getPageImageManifest = async (
       timeoutMs: remaining(),
     });
     if (!result.ok) {
-      if (isResourceLimit(result)) {
+      const outcome = classifyPageEngineFailure(result, "page_images");
+      if (outcome.kind === "status") return manifestStatus(outcome.status);
+      const problem = pageBatchProblem(result);
+      if (problem) {
+        if (problem === "crash") {
+          crashes += 1;
+          if (crashes > MAX_ENGINE_CRASHES_PER_READ) return outcome.failure;
+        }
         if (pageIndexes.length > 1) {
           const half = Math.ceil(pageIndexes.length / 2);
           pending.unshift(pageIndexes.slice(0, half), pageIndexes.slice(half));
@@ -400,10 +409,7 @@ export const getPageImageManifest = async (
         byIndex.set(pageIndexes[0], oversizedPage(pageIndexes[0]));
         continue;
       }
-      const outcome = classifyPageEngineFailure(result, "page_images");
-      return outcome.kind === "status"
-        ? manifestStatus(outcome.status)
-        : outcome.failure;
+      return outcome.failure;
     }
     for (const page of result.pages) {
       if (pageIndexes.includes(page.pageIndex)) {

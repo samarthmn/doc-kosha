@@ -23,6 +23,8 @@ import {
 import {
   classifyPageEngineFailure,
   downloadPermittedRendition,
+  MAX_ENGINE_CRASHES_PER_READ,
+  pageBatchProblem,
   recheckPermittedRendition,
   resolvePermittedRendition,
   type DocumentRendition,
@@ -54,9 +56,10 @@ import type { VersionRef } from "@/modules/documents/server/versionRef";
 // - `not_accessible`: missing, in another workspace, being deleted, or the
 //   caller cannot read it.
 //
-// A page over an engine limit is unreadable on its own (`too_complex`) and the
-// other pages are still read. Limits of the whole document, deadlines, storage
-// and engine faults are service failures, never a partial answer.
+// A page over an engine limit, or one that crashes the engine, is unreadable on
+// its own (`too_complex`) and the other pages are still read. Limits of the
+// whole document, deadlines, storage and other engine faults are service
+// failures, never a partial answer.
 
 export const PAGE_TEXT_OPERATION_TIMEOUT_MS = 90_000;
 /** The engine reads at most 2,000 pages per call. */
@@ -183,7 +186,7 @@ const toPageText = (page: EnginePageText): DocumentPageText => {
   };
 };
 
-/** A page the engine refused for its limits, even on its own. */
+/** A page that is over an engine limit or crashes the engine, on its own. */
 const tooComplexPage = (pageIndex: number): DocumentPageText => ({
   pageIndex,
   text: "",
@@ -274,11 +277,13 @@ export const getPageText = async (
     );
   }
 
-  // Work list of page batches, in page order. A batch over an engine limit is
-  // split in half; a single page over it is reported as too complex.
+  // Work list of page batches, in page order. A batch that is over an engine
+  // limit or crashes the engine is split in half; a single page that does is
+  // reported as too complex.
   const pending = pageBatches(from, to, PAGE_TEXT_PAGES_PER_ENGINE_CALL);
   const pages: DocumentPageText[] = [];
   let tooComplex = 0;
+  let crashes = 0;
   while (pending.length > 0) {
     const pageIndexes = pending.shift() as number[];
     if (remaining() <= 0) return timedOut();
@@ -289,8 +294,11 @@ export const getPageText = async (
     if (!result.ok) {
       const outcome = classifyPageEngineFailure(result, "page_text");
       if (outcome.kind === "status") return status(outcome.status);
-      if (outcome.engineFailure.code !== "resource_limit") {
-        return outcome.failure;
+      const problem = pageBatchProblem(result);
+      if (!problem) return outcome.failure;
+      if (problem === "crash") {
+        crashes += 1;
+        if (crashes > MAX_ENGINE_CRASHES_PER_READ) return outcome.failure;
       }
       if (pageIndexes.length > 1) {
         const half = Math.ceil(pageIndexes.length / 2);

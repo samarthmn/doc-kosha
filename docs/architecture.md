@@ -67,9 +67,11 @@ offers them:
   When it is not certain what a reader sees on a page, that page gives no text.
 - `hasCommentText` says that a comment or form field on the page has text. That
   text is not returned.
-- A batch of pages over an engine limit is split in half, down to one page. A
-  page that is still over the limit ends as `too_complex`, and the others are
-  read.
+- A batch of pages that is over an engine limit, or crashes the engine, is split
+  in half, down to one page. A page that still fails ends as `too_complex`, and
+  the others are read. After 24 crashes the read gives up. A timeout is not
+  split: waiting for a busy engine counts toward it, so it says nothing about
+  the pages.
 - Page text is cached per document version under the kind `page_text_2`. The
   number goes up when the rules for visible text change, so older stored text
   is never used again.
