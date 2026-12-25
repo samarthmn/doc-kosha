@@ -1,6 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
+import { PAGE_READ_REASONS } from "@dockosha/provider-interface";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
@@ -37,6 +38,7 @@ import {
 } from "@/modules/documents/server/permittedRendition";
 import {
   getPageText,
+  type DocumentPageText,
   type PageTextAnswer,
   type PageTextDeps,
   type PageTextOptions,
@@ -93,8 +95,12 @@ const CLEANUP_BATCH_SIZE = 500;
 /** Rounds an inline cleanup runs when background jobs are switched off. */
 const INLINE_CLEANUP_MAX_ROUNDS = 4;
 
-/** Kind of the page text cache (item 16's `getPageText` answers). */
-export const PAGE_TEXT_DERIVED_KIND = "page_text";
+/**
+ * Kind of the page text cache (item 16's `getPageText` answers). Raise the
+ * number when the engine's rules for visible text change. Text stored under
+ * the old `page_text` can hold words a reader cannot see, so it is never read.
+ */
+export const PAGE_TEXT_DERIVED_KIND = "page_text_2";
 
 const KIND_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const UUID_PATTERN =
@@ -561,15 +567,34 @@ const removeBlob = async (
 // Page text, cached
 // ---------------------------------------------------------------------------
 
-const cachedPageTextSchema = z
-  .object({
-    status: z.enum(["ok", "image_only_pages"]),
-    versionRef: z.string(),
-    rendition: z.enum(["original", "converted"]),
-    pageCount: z.number().int().nonnegative(),
-    pages: z.array(z.object({ pageIndex: z.number().int() }).passthrough()),
-  })
-  .passthrough();
+const cachedPageSchema: z.ZodType<DocumentPageText> = z.object({
+  pageIndex: z.number().int().nonnegative(),
+  text: z.string(),
+  hasVisibleText: z.boolean(),
+  imageOnly: z.boolean(),
+  needsRecognition: z.boolean(),
+  reason: z.enum(PAGE_READ_REASONS).nullable(),
+  hasCommentText: z.boolean(),
+  empty: z.boolean(),
+  width: z.number(),
+  height: z.number(),
+  rotation: z.union([
+    z.literal(0),
+    z.literal(90),
+    z.literal(180),
+    z.literal(270),
+  ]),
+  omittedCharacters: z.number().int().nonnegative(),
+  failure: z.enum(["unsupported", "too_large", "unreadable"]).nullable(),
+});
+
+const cachedPageTextSchema = z.object({
+  status: z.enum(["ok", "image_only_pages"]),
+  versionRef: z.string().refine(isVersionRef),
+  rendition: z.enum(["original", "converted"]),
+  pageCount: z.number().int().nonnegative(),
+  pages: z.array(cachedPageSchema),
+});
 
 const pageTextItemKey = (options: PageTextOptions): string =>
   options.pages ? `pages:${options.pages.from}-${options.pages.to}` : "all";
@@ -608,7 +633,7 @@ export const getPageTextCached = async (
         cached.data.versionRef === rendition.versionRef &&
         cached.data.rendition === rendition.rendition
       ) {
-        return serviceOk({ text: cached.data as unknown as PageTextAnswer });
+        return serviceOk({ text: cached.data });
       }
     }
   } catch (error) {
