@@ -7,7 +7,10 @@ import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { ensureBillingManagementPortalConfiguration as ensureBillingManagementPortalConfigurationMaybe } from "@/modules/billing/server/portalConfig";
 import { getStripeConfig } from "@/modules/billing/server/stripeClient";
-import { fetchWorkspaceSubscription } from "@/modules/billing/server/subscriptionSync";
+import {
+  fetchWorkspaceSubscription,
+  findStripeCustomerByEmail,
+} from "@/modules/billing/server/subscriptionSync";
 import { StripeMode } from "@/modules/billing/stripePriceIds";
 import { sanitizeInternalReturnPath } from "@/lib/internalReturnPath";
 
@@ -156,6 +159,13 @@ export async function POST(req: NextRequest) {
           },
         );
       }
+    }
+
+    // Checkout finds the owner's customer by email, so an open payment can
+    // exist before the workspace has a stored customer.
+    if (!customerId && user.email) {
+      customerId =
+        (await findStripeCustomerByEmail(stripe, user.email))?.id ?? null;
     }
 
     if (!customerId) {
