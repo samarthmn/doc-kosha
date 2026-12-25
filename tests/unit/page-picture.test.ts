@@ -462,6 +462,120 @@ test("one page over an engine limit is too complex and the others are read", asy
   );
 });
 
+/**
+ * Reads `pageCount` pages with an engine that fails whenever one of `bad` is
+ * among the pages it is asked for. Answers both services and the engine calls.
+ */
+const readWithBadPages = async (
+  pageCount: number,
+  bad: readonly number[],
+  code: string,
+) => {
+  const { getPageText } = await import("@/modules/documents/server/pageText");
+  const { getPageImageManifest } =
+    await import("@/modules/documents/server/pageImages");
+  const calls = { page_text: 0, page_images: 0 };
+  const engine =
+    (operation: keyof typeof calls) =>
+    async (_: unknown, options: { pageIndexes: number[] }) => {
+      calls[operation] += 1;
+      return options.pageIndexes.some((index) => bad.includes(index))
+        ? { ok: false, code, message: "failed", operation, retryable: false }
+        : {
+            ok: true,
+            pageCount,
+            regions: [],
+            phrases: [],
+            pages: options.pageIndexes.map((index) =>
+              enginePage(index, {
+                text: `page ${index}`,
+                hasVisibleText: true,
+                needsRecognition: false,
+                reason: null,
+              }),
+            ),
+          };
+    };
+  const deps = {
+    ...documentDeps(Uint8Array.of(1)),
+    provider: {
+      capabilities: new Set(["page_text", "page_images"]),
+      pageCount: async () => ({ ok: true, pageCount }),
+      pageText: engine("page_text"),
+      pageImages: engine("page_images"),
+    },
+  };
+  const text = await getPageText(
+    CALLER,
+    DOCUMENT,
+    {},
+    deps as unknown as Parameters<typeof getPageText>[3],
+  );
+  const images = await getPageImageManifest(
+    CALLER,
+    DOCUMENT,
+    deps as unknown as Parameters<typeof getPageImageManifest>[2],
+  );
+  return { text, images, calls };
+};
+
+test("a page that crashes the engine is too complex and the others are read", async () => {
+  for (const [pageCount, bad] of [
+    [1, [0]],
+    [9, [5]],
+    [2_000, [1_234]],
+    [2_000, [0, 1_999]],
+  ] as const) {
+    const { text, images } = await readWithBadPages(pageCount, bad, "trap");
+    assert.ok(text.ok && "pages" in text.text);
+    assert.ok(images.ok && "pages" in images.manifest);
+    for (const pages of [text.text.pages, images.manifest.pages]) {
+      assert.deepEqual(
+        pages.map(({ pageIndex }) => pageIndex),
+        Array.from({ length: pageCount }, (_, index) => index),
+      );
+      assert.deepEqual(
+        pages
+          .filter(({ reason }) => reason === "too_complex")
+          .map(({ pageIndex }) => pageIndex),
+        [...bad],
+      );
+    }
+    assert.ok(
+      text.text.pages.every(
+        ({ pageIndex, text: words }) =>
+          words ===
+          (bad.some((b) => b === pageIndex) ? "" : `page ${pageIndex}`),
+      ),
+    );
+  }
+});
+
+test("a read gives up after 24 engine crashes", async () => {
+  const all = Array.from({ length: 2_000 }, (_, index) => index);
+  const { text, images, calls } = await readWithBadPages(2_000, all, "trap");
+  for (const result of [text, images]) {
+    assert.equal(result.ok, false);
+    assert.equal(!result.ok && result.code, "ENGINE_FAILED");
+  }
+  assert.deepEqual(calls, { page_text: 25, page_images: 25 });
+});
+
+test("a timeout, a busy engine and one that does not start fail the read at once", async () => {
+  for (const [code, expected] of [
+    ["deadline_exceeded", "TIMEOUT"],
+    ["queue_busy", "ENGINE_FAILED"],
+    ["worker_boot_failed", "ENGINE_FAILED"],
+    ["internal_error", "ENGINE_FAILED"],
+  ]) {
+    const { text, images, calls } = await readWithBadPages(9, [5], code);
+    for (const result of [text, images]) {
+      assert.equal(!result.ok && result.code, expected, code);
+    }
+    assert.deepEqual(calls, { page_text: 1, page_images: 1 }, code);
+  }
+});
+
 test("page text is stored under a new kind, so text of older rules is never read", async () => {
   const { PAGE_TEXT_DERIVED_KIND } =
     await import("@/modules/documents/server/derivedContent");
