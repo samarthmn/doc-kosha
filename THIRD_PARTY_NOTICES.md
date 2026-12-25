@@ -11,6 +11,11 @@ The dependency review currently records these decisions for maintainers:
   distribution must remain available.
 - The Sentry CLI is reviewed as an FSL-licensed build tool. It is not part of
   the application runtime and is not relicensed by DocKosha.
+- `@napi-rs/canvas` (MIT) draws pages of a document on the server, together
+  with PDF.js (`pdfjs-dist`, Apache-2.0). Its package for each platform is a
+  prebuilt program that contains Skia (BSD-3-Clause) and the libraries built
+  into Skia, such as FreeType, HarfBuzz and libjpeg-turbo, under their own
+  licenses.
 
 These notes document repository policy and review history. They are not legal
 advice, a blanket approval of every dependency combination, or a substitute
