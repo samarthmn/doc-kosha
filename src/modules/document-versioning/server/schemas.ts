@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UPLOAD_NAME_CHECK_MAX_FILES } from "@/lib/constants";
 
 const filenameSchema = z
   .string()
@@ -22,6 +23,9 @@ const storagePathSchema = z
   .max(2048)
   .refine((value) => !value.includes("\0"), { message: "Invalid path" });
 
+/** A path as the database stores it: compared exactly, so never trimmed. */
+export const storedSourcePathSchema = z.string().min(1).max(2048);
+
 const conversionStatusSchema = z
   .string()
   .trim()
@@ -43,12 +47,13 @@ export const versioningConflictsSchema = z.object({
     .array(
       z.object({
         clientFileKey: z.string().trim().min(1).max(1024),
-        relativePath: z.string().trim().max(1024).optional().default(""),
+        // Not trimmed: a folder name keeps its spaces.
+        relativePath: z.string().max(1024).optional().default(""),
         filename: filenameSchema,
       }),
     )
     .min(1)
-    .max(500),
+    .max(UPLOAD_NAME_CHECK_MAX_FILES),
 });
 
 export const versioningReplaceSchema = z.object({
@@ -68,10 +73,16 @@ export const versioningReplaceSchema = z.object({
   idempotencyKey: z.string().trim().min(8).max(255),
   /**
    * `redaction` when the redaction studio saves a redacted copy over the
-   * document. Only names the add-on hook fired (`document.redacted` instead
-   * of `document.replaced`); it grants nothing.
+   * document. It names the add-on hook fired (`document.redacted` instead of
+   * `document.replaced`), keeps the document's current name and folder, and
+   * needs `expectedStoragePath`. It grants nothing.
    */
   reason: z.enum(["replace", "redaction"]).optional(),
+  /**
+   * For a redaction: the document's file that was redacted. The new one is
+   * saved only while that file is still current.
+   */
+  expectedStoragePath: storedSourcePathSchema.optional(),
 });
 
 export const versioningRestoreSchema = z.object({

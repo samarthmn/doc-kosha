@@ -240,11 +240,25 @@ const formatCreatedAt = (value: string): string => {
       });
 };
 
+/** The question before applying: what happens to the file it replaces. */
+export const describeSuggestionsApply = (
+  keepsPreviousVersion: boolean,
+): string =>
+  [
+    "The approved regions are removed from the PDF and the redacted file replaces the current document.",
+    keepsPreviousVersion
+      ? "The previous file stays in version history."
+      : "Your plan has no version history, so the previous file is deleted and this can't be undone.",
+    "Nothing is saved if any text can still be read inside an approved region.",
+  ].join(" ");
+
 type RedactionSuggestionsPanelProps = {
   workspaceId: string;
   controller: RedactionSuggestionsController;
   focusedSuggestionId: string | null;
   onShowSuggestion: (suggestion: RedactionSuggestion) => void;
+  /** False on a plan without version history: the old file is deleted. */
+  keepsPreviousVersion: boolean;
   /** Another save of the document is running in the studio. */
   disabled?: boolean;
   onApplied: () => void;
@@ -257,6 +271,7 @@ export const RedactionSuggestionsPanel: React.FC<
   controller,
   focusedSuggestionId,
   onShowSuggestion,
+  keepsPreviousVersion,
   disabled = false,
   onApplied,
 }) => {
@@ -651,10 +666,7 @@ export const RedactionSuggestionsPanel: React.FC<
           <AlertDialogHeader>
             <AlertDialogTitle>Apply approved suggestions?</AlertDialogTitle>
             <AlertDialogDescription>
-              The approved regions are removed from the PDF and the redacted
-              file replaces the current document. The previous file stays in
-              version history. Nothing is saved if any text can still be read
-              inside an approved region.
+              {describeSuggestionsApply(keepsPreviousVersion)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

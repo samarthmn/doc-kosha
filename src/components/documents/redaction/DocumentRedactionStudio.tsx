@@ -47,10 +47,6 @@ import { PageContainer } from "@/components/ui/page-container";
 import { Separator } from "@/components/ui/separator";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
 import { cn } from "@/lib/utils";
-import {
-  isCompletedConversionEligibleExtension,
-  isPdfExtension,
-} from "@/lib/fileTypes";
 import { showError, showInfo, showSuccess } from "@/lib/toast";
 import {
   REDACTION_WARNING_CODES,
@@ -76,6 +72,12 @@ import {
   makeRedactedBaseName,
   normalizeNameForConflict,
 } from "@/modules/documents/redactionNaming";
+import {
+  getRedactionReadiness,
+  needsRedactionReload,
+  readRedactionFailure,
+  REDACTION_SOURCE_CHANGED,
+} from "@/modules/documents/redactionSource";
 import {
   RedactionSuggestionsPanel,
   useRedactionSuggestions,
@@ -119,6 +121,7 @@ type ActiveSelection = {
 };
 
 type RedactionStudioDoc = DocumentRow & {
+  conversion_fallback_reason: string | null;
   folder_id: string | null;
   workspace_id: string;
   data_room_id: string | null;
@@ -130,6 +133,9 @@ type DocumentRedactionStudioProps = {
   backHref: string;
   documentViewHref: string;
   dataRoomName?: string | null;
+  workspaceIsFree: boolean;
+  /** Whether a replaced file stays in version history on this plan. */
+  keepsPreviousVersion: boolean;
 };
 
 const MAX_REDACTION_AREAS = 800;
@@ -150,45 +156,30 @@ const formatSelectionPageLabel = (areas: RedactionArea[]): string => {
   return pages.length === 1 ? `Page ${pages[0]}` : `Pages ${pages.join(", ")}`;
 };
 
-const getPdfSource = (doc: RedactionStudioDoc) => {
-  const ext = (doc.file_type ?? "").toLowerCase();
+/** A save that failed with a reason to show, and the server's code for it. */
+class RedactionSaveError extends Error {
+  readonly code: string | null;
 
-  if (isPdfExtension(ext)) {
-    return {
-      ready: true,
-      reason: null as string | null,
-    };
+  constructor(failure: { message: string; code: string | null }) {
+    super(failure.message);
+    this.name = "RedactionSaveError";
+    this.code = failure.code;
   }
-
-  if (isCompletedConversionEligibleExtension(ext)) {
-    if (!doc.converted_storage_path || doc.conversion_status !== "completed") {
-      return {
-        ready: false,
-        reason:
-          "This file is still processing. Redaction is available after PDF conversion is complete.",
-      };
-    }
-
-    return {
-      ready: true,
-      reason: null as string | null,
-    };
-  }
-
-  return {
-    ready: false,
-    reason:
-      "Redaction is currently available only for PDF and convertible document formats.",
-  };
-};
+}
 
 const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
-  doc,
+  doc: currentDoc,
   workspaceId,
   backHref,
   documentViewHref,
   dataRoomName,
+  workspaceIsFree,
+  keepsPreviousVersion,
 }) => {
+  // The document as this page opened it. The regions are marked on this file,
+  // so it is the one shown and the one named to the server, even when the
+  // page's data is refreshed meanwhile.
+  const [doc] = useState(currentDoc);
   const router = useRouter();
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
   const [isNavigating, startTransition] = useTransition();
@@ -198,13 +189,18 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [isCommittingPendingRedaction, setIsCommittingPendingRedaction] =
     useState(false);
+  // Set once the server says that only reloading the page can help.
+  const [reloadReason, setReloadReason] = useState<string | null>(null);
   const [isSaveAsNewDialogOpen, setIsSaveAsNewDialogOpen] = useState(false);
   const [newDocumentName, setNewDocumentName] = useState("");
   const [pendingRedactedPdf, setPendingRedactedPdf] =
     useState<GeneratedRedactedPdf | null>(null);
   const warningCancelButtonRef = useRef<HTMLButtonElement>(null);
 
-  const pdfSource = useMemo(() => getPdfSource(doc), [doc]);
+  const pdfSource = useMemo(
+    () => getRedactionReadiness(doc, { workspaceIsFree }),
+    [doc, workspaceIsFree],
+  );
   const canRedact = pdfSource.ready;
 
   // Redaction suggestions (item 21): reviewed in the panel, drawn on pages.
@@ -610,6 +606,8 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
         body: JSON.stringify({
           workspaceId,
           documentId: doc.id,
+          expectedStoragePath: doc.storage_path,
+          expectedConvertedStoragePath: doc.converted_storage_path,
           redactions: redactions.flatMap((selection) =>
             selection.areas.map((area) => ({
               pageIndex: area.pageIndex,
@@ -622,10 +620,12 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
         }),
       });
       if (!redactionResponse.ok) {
-        const payload = (await redactionResponse.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        throw new Error(payload?.error ?? "Failed to process redaction");
+        throw new RedactionSaveError(
+          await readRedactionFailure(
+            redactionResponse,
+            "Failed to process redaction",
+          ),
+        );
       }
 
       const bytes = new Uint8Array(await redactionResponse.arrayBuffer());
@@ -652,8 +652,10 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
     },
     [
       canRedact,
+      doc.converted_storage_path,
       doc.id,
       doc.num_pages,
+      doc.storage_path,
       doc.title,
       getNextCopyName,
       redactions,
@@ -685,7 +687,12 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
       });
 
       if (!uploadUrlResponse.ok) {
-        throw new Error("Unable to prepare redacted file upload");
+        throw new RedactionSaveError(
+          await readRedactionFailure(
+            uploadUrlResponse,
+            "Unable to prepare redacted file upload",
+          ),
+        );
       }
 
       const uploadPayload = (await uploadUrlResponse.json()) as {
@@ -714,6 +721,9 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
         storagePath: uploadPayload.storagePath,
         intentToken: uploadPayload.intentToken,
         purpose: "redaction",
+        // The save, also of a copy, is refused when the document has another
+        // file by now.
+        expectedStoragePath: doc.storage_path,
         numPages:
           typeof pageCount === "number" && pageCount > 0 ? pageCount : null,
       });
@@ -723,13 +733,15 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
           : { documentId: serverFinish.documentId, mode: "new" as const };
       }
       if (serverFinish.kind === "failed") {
-        throw new Error(
-          serverFinish.code === "DOCUMENT_NAME_TAKEN"
-            ? "A document with this name already exists in this location."
-            : saveMode === "replace"
-              ? serverFinish.message || "Failed to replace document"
-              : serverFinish.message || "Failed to save redacted copy",
-        );
+        throw new RedactionSaveError({
+          code: serverFinish.code,
+          message:
+            serverFinish.code === "DOCUMENT_NAME_TAKEN"
+              ? "A document with this name already exists in this location."
+              : saveMode === "replace"
+                ? serverFinish.message || "Failed to replace document"
+                : serverFinish.message || "Failed to save redacted copy",
+        });
       }
 
       if (saveMode === "replace") {
@@ -758,8 +770,10 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
                 dataRoomId: doc.data_room_id,
               },
               idempotencyKey,
-              // Names the add-on hook (`document.redacted`); grants nothing.
+              // Names the add-on hook (`document.redacted`) and keeps the
+              // document's current name and folder; grants nothing.
               reason: "redaction",
+              expectedStoragePath: doc.storage_path,
             }),
           },
         );
@@ -769,10 +783,12 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
             logicalBucket: uploadPayload.logicalBucket,
             path: uploadPayload.storagePath,
           });
-          const payload = (await replaceResponse.json().catch(() => null)) as {
-            error?: string;
-          } | null;
-          throw new Error(payload?.error ?? "Failed to replace document");
+          throw new RedactionSaveError(
+            await readRedactionFailure(
+              replaceResponse,
+              "Failed to replace document",
+            ),
+          );
         }
 
         return { documentId: doc.id, mode: "replace" as const };
@@ -788,6 +804,25 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
           path: uploadPayload.storagePath,
         });
         throw new Error("Authentication expired. Please sign in again.");
+      }
+
+      // As the server finish does: a copy only of the current file.
+      const { data: source, error: sourceError } = await supabase
+        .from("documents")
+        .select("id")
+        .eq("id", doc.id)
+        .eq("storage_path", doc.storage_path)
+        .maybeSingle();
+      if (sourceError || !source) {
+        await deleteUploadedObject({
+          logicalBucket: uploadPayload.logicalBucket,
+          path: uploadPayload.storagePath,
+        });
+        if (sourceError) throw new Error("Failed to save redacted copy");
+        throw new RedactionSaveError({
+          code: REDACTION_SOURCE_CHANGED.code,
+          message: REDACTION_SOURCE_CHANGED.error,
+        });
       }
 
       const { data: inserted, error: insertError } = await supabase
@@ -830,6 +865,7 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
       doc.data_room_id,
       doc.folder_id,
       doc.id,
+      doc.storage_path,
       doc.title,
       supabase,
       workspaceId,
@@ -845,7 +881,11 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
 
       if (result.mode === "replace") {
         showSuccess("Document redacted and replaced successfully.");
-        startTransition(() => router.push(documentViewHref));
+        startTransition(() => {
+          router.push(documentViewHref);
+          // The pages kept for Back still have the replaced file.
+          router.refresh();
+        });
         return;
       }
 
@@ -860,20 +900,31 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
     [doc.data_room_id, documentViewHref, router],
   );
 
+  const showSaveFailure = useCallback((error: unknown): void => {
+    const message =
+      error instanceof Error ? error.message : "Failed to redact document";
+    if (
+      error instanceof RedactionSaveError &&
+      needsRedactionReload(error.code)
+    ) {
+      setReloadReason(message);
+      setIsSaveAsNewDialogOpen(false);
+    }
+    showError(message);
+  }, []);
+
   const commitAndFinishRedaction = useCallback(
     async (generatedPdf: GeneratedRedactedPdf): Promise<void> => {
       try {
         const result = await commitRedactedPdf(generatedPdf);
         finishRedactionCommit(result);
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Failed to redact document";
-        showError(message);
+        showSaveFailure(error);
       } finally {
         setIsSaving(false);
       }
     },
-    [commitRedactedPdf, finishRedactionCommit],
+    [commitRedactedPdf, finishRedactionCommit, showSaveFailure],
   );
 
   const handleSave = useCallback(
@@ -895,13 +946,11 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
         }
         await commitAndFinishRedaction(generatedPdf);
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Failed to redact document";
-        showError(message);
+        showSaveFailure(error);
         setIsSaving(false);
       }
     },
-    [commitAndFinishRedaction, generateRedactedPdf, isSaving],
+    [commitAndFinishRedaction, generateRedactedPdf, isSaving, showSaveFailure],
   );
 
   const discardPendingRedactedPdf = useCallback((): void => {
@@ -1003,6 +1052,9 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
             doc={doc}
             accessMode="authenticated"
             className="h-full min-h-0 w-full flex-1"
+            conversionFailure={
+              pdfSource.ready ? null : pdfSource.previewFailure
+            }
             pdfOverlays={redactionOverlays}
           />
         </div>
@@ -1027,7 +1079,7 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
                 Redacted regions are destructively removed from the PDF while
                 non-redacted text remains selectable.
               </p>
-              {!canRedact && pdfSource.reason ? (
+              {!pdfSource.ready ? (
                 <p className="text-destructive">{pdfSource.reason}</p>
               ) : null}
             </CardContent>
@@ -1039,6 +1091,7 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
               controller={suggestions}
               focusedSuggestionId={focusedSuggestionId}
               onShowSuggestion={showSuggestion}
+              keepsPreviousVersion={keepsPreviousVersion}
               disabled={isSaving || isNavigating}
               onApplied={() =>
                 finishRedactionCommit({ documentId: doc.id, mode: "replace" })
@@ -1061,6 +1114,20 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
 
                 <Separator />
 
+                {reloadReason ? (
+                  <div role="alert" className="space-y-3">
+                    <p className="text-sm text-destructive">{reloadReason}</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => window.location.reload()}
+                    >
+                      Reload page
+                    </Button>
+                  </div>
+                ) : null}
+
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
@@ -1070,7 +1137,8 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
                         isSaving ||
                         isNavigating ||
                         redactions.length === 0 ||
-                        !canRedact
+                        !canRedact ||
+                        reloadReason !== null
                       }
                     >
                       {isSaving ? (

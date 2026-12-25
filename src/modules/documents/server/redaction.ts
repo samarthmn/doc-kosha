@@ -15,6 +15,11 @@ import {
 } from "@/lib/fileTypes";
 import type { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
+  getRedactionReadiness,
+  isRedactionSourceCurrent,
+  REDACTION_SOURCE_CHANGED,
+} from "@/modules/documents/redactionSource";
+import {
   runWithinOperationDeadline,
   type OperationDeadline,
 } from "@/server/operationDeadline";
@@ -99,7 +104,13 @@ export type DocumentRedactionOutcome =
       source: { logicalBucket: RedactionBucket; path: string };
     }
   /** A refusal with the route's own status and message. */
-  | { ok: false; kind: "refused"; status: number; error: string }
+  | {
+      ok: false;
+      kind: "refused";
+      status: number;
+      error: string;
+      code?: string;
+    }
   /** The engine failed; map with `toPublicEngineErrorResponse`. */
   | {
       ok: false;
@@ -115,11 +126,13 @@ export type DocumentRedactionDeps = {
 const refused = (
   status: number,
   error: string,
+  code?: string,
 ): Extract<DocumentRedactionOutcome, { kind: "refused" }> => ({
   ok: false,
   kind: "refused",
   status,
   error,
+  ...(code ? { code } : {}),
 });
 
 /**
@@ -132,6 +145,11 @@ export const runDocumentRedaction = async (
     workspaceId: string;
     documentId: string;
     redactions: RedactionArea[];
+    /**
+     * The file the regions were marked on. When set, another current file is
+     * refused: the regions belong to the pages of this one.
+     */
+    openedSource?: { storagePath: string; convertedStoragePath: string | null };
     deadline: OperationDeadline;
     canEdit: (document: RedactionSourceDocument) => Promise<boolean>;
   },
@@ -153,34 +171,35 @@ export const runDocumentRedaction = async (
 
   if (!(await params.canEdit(doc))) return refused(403, "Forbidden");
 
+  if (
+    params.openedSource &&
+    !isRedactionSourceCurrent(doc, params.openedSource)
+  ) {
+    const { status, error, code } = REDACTION_SOURCE_CHANGED;
+    return refused(status, error, code);
+  }
+
   const ext = (doc.file_type ?? "").toLowerCase();
   let sourcePath: string | null = null;
   let sourceBucket: RedactionBucket | null = null;
 
+  const readiness = getRedactionReadiness(doc);
+  if (!readiness.ready) {
+    return refused(
+      isCompletedConversionEligibleExtension(ext) ? 409 : 400,
+      readiness.reason,
+    );
+  }
   if (isPdfExtension(ext)) {
     sourcePath = doc.storage_path ?? null;
     sourceBucket = doc.data_room_id
       ? DATA_ROOM_STORAGE_BUCKET_NAME
       : STORAGE_BUCKET_NAME;
-  } else if (isCompletedConversionEligibleExtension(ext)) {
-    if (
-      doc.conversion_status !== "completed" ||
-      !doc.converted_storage_path?.trim()
-    ) {
-      return refused(
-        409,
-        "This file is still processing. Redaction is available after PDF conversion is complete.",
-      );
-    }
+  } else {
     sourcePath = doc.converted_storage_path;
     sourceBucket = doc.data_room_id
       ? DATA_ROOM_CONVERTED_BUCKET_NAME
       : CONVERTED_STORAGE_BUCKET_NAME;
-  } else {
-    return refused(
-      400,
-      "Redaction is currently available only for PDF and convertible document formats.",
-    );
   }
 
   if (!sourcePath || !sourceBucket) {
