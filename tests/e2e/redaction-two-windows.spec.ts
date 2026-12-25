@@ -74,7 +74,10 @@ test("the second of two redactions of the same file asks for a reload @core", as
 
     await replaceCurrentDocument(second);
     await expect(
-      second.getByRole("alert").filter({ hasText: "Reload the page" }),
+      second
+        .locator("#main-content")
+        .getByRole("alert")
+        .filter({ hasText: "Reload the page" }),
     ).toBeVisible({ timeout: 45_000 });
     await expect(
       second.getByRole("button", { name: "Apply redaction", exact: true }),

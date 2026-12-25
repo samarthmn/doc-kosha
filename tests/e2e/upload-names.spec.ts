@@ -85,7 +85,11 @@ test.describe("Upload names @upload-names", () => {
     await expect(dialog).toBeHidden({ timeout: 60_000 });
     for (const title of ["NDA.pdf", "NDA (1).pdf"]) {
       await expect(
-        page.getByRole("main").getByText(title, { exact: true }).first(),
+        page
+          .getByRole("main")
+          .getByText(title, { exact: true })
+          .filter({ visible: true })
+          .first(),
       ).toBeVisible({ timeout: 90_000 });
     }
     const before = await documentsOf(workspaceId);
@@ -111,7 +115,11 @@ test.describe("Upload names @upload-names", () => {
     const after = await documentsOf(workspaceId);
     for (const row of before) expect(after).toContainEqual(row);
     await expect(
-      page.getByRole("main").getByText("Contracts", { exact: true }).first(),
+      page
+        .getByRole("main")
+        .getByText("Contracts", { exact: true })
+        .filter({ visible: true })
+        .first(),
     ).toBeVisible({ timeout: 30_000 });
 
     // A used name in the same folder: Replace is selected, and the document
@@ -216,12 +224,18 @@ test.describe("Upload names @upload-names", () => {
     await expect(page).toHaveURL(/\/documents/);
     const list = page.getByRole("main");
     await expect(
-      list.getByText("NDA.pdf", { exact: true }).first(),
+      list
+        .getByText("NDA.pdf", { exact: true })
+        .filter({ visible: true })
+        .first(),
     ).toBeVisible({ timeout: 30_000 });
     await expect(list.getByText("Late.pdf", { exact: true })).toHaveCount(0);
     release();
     await expect(
-      list.getByText("Late.pdf", { exact: true }).first(),
+      list
+        .getByText("Late.pdf", { exact: true })
+        .filter({ visible: true })
+        .first(),
     ).toBeVisible({ timeout: 90_000 });
   });
 });
