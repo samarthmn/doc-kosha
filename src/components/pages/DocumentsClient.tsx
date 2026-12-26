@@ -81,6 +81,7 @@ import {
 } from "@/modules/documents/clientCache";
 import {
   getUploadedCount,
+  getUploadedDocumentIds,
   subscribeToUploadEnd,
 } from "@/modules/documents/uploadedDocuments";
 import {
@@ -126,6 +127,9 @@ import { fetchAllRows, ROOM_LIST_MAX_ROWS } from "@/lib/pagedQuery";
 import { FileListLoadError } from "@/components/documents/FileListLoadError";
 import { LinkCountsLoadError } from "@/components/documents/LinkCountsLoadError";
 import { loadDocumentLinkCounts } from "@/components/documents/documentLinkCounts";
+import { DocumentsListActionsSlot } from "@/extensions/slotHosts";
+
+const NO_DOCUMENT_IDS: readonly string[] = [];
 
 const formatRelativeDate = (s?: string | null) => {
   if (!s) return "—";
@@ -702,6 +706,19 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
       }),
     [dataRoomId, documents, isLoading, markRowsRecentlyAdded, refresh],
   );
+
+  // New documents since this place was opened, for the add-on's controls.
+  const [uploadedDocumentIds, setUploadedDocumentIds] =
+    useState<readonly string[]>(NO_DOCUMENT_IDS);
+  useEffect(() => {
+    const alreadyUploaded = getUploadedDocumentIds(dataRoomId).length;
+    setUploadedDocumentIds(NO_DOCUMENT_IDS);
+    return subscribeToUploadEnd(dataRoomId, () => {
+      setUploadedDocumentIds(
+        getUploadedDocumentIds(dataRoomId).slice(alreadyUploaded),
+      );
+    });
+  }, [currentFolder, dataRoomId]);
 
   useEffect(() => {
     if (!documentsCacheKey) return;
@@ -1481,6 +1498,49 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   };
   const clearSelection = () => setSelected(new Set());
 
+  // What the add-on's controls above the list are told: only documents of
+  // this workspace that the list still holds.
+  const slotDocumentIds = useMemo(() => {
+    const listed = new Set<string>();
+    const chosen: string[] = [];
+    for (const document of documents) {
+      if (document.workspace_id !== resolvedWorkspaceId) continue;
+      listed.add(document.id);
+      if (selected.has(`doc:${document.id}`)) chosen.push(document.id);
+    }
+    return {
+      selected: chosen.length > 0 ? chosen : NO_DOCUMENT_IDS,
+      uploaded:
+        uploadedDocumentIds.length > 0
+          ? uploadedDocumentIds.filter((id) => listed.has(id))
+          : NO_DOCUMENT_IDS,
+    };
+  }, [documents, resolvedWorkspaceId, selected, uploadedDocumentIds]);
+  const documentsRef = React.useRef(documents);
+  useEffect(() => {
+    documentsRef.current = documents;
+  }, [documents]);
+  const refreshAfterSlotChange = useCallback((): void => {
+    const folderBefore = new Map(
+      documentsRef.current.map((doc) => [doc.id, doc.folder_id ?? null]),
+    );
+    void refresh({ silent: true }).then((nextDocs) => {
+      // As after a move in the app, a moved document is no longer chosen: it
+      // may be out of sight, where Delete would still take it.
+      const moved = nextDocs.filter(
+        (doc) =>
+          folderBefore.has(doc.id) &&
+          folderBefore.get(doc.id) !== (doc.folder_id ?? null),
+      );
+      if (moved.length === 0) return;
+      setSelected((previous) => {
+        const next = new Set(previous);
+        for (const doc of moved) next.delete(`doc:${doc.id}`);
+        return next.size === previous.size ? previous : next;
+      });
+    });
+  }, [refresh]);
+
   const folderDocCountById = useMemo(() => {
     const directCountByFolder = new Map<string, number>();
     for (const d of documents) {
@@ -2220,6 +2280,18 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                       </Button>
                     </div>
                   ) : null}
+                  {isCheckingEditPermission ? null : (
+                    <DocumentsListActionsSlot
+                      workspaceId={resolvedWorkspaceId}
+                      dataRoomId={dataRoomId}
+                      folderId={baseFolderId}
+                      selectedDocumentIds={slotDocumentIds.selected}
+                      uploadedDocumentIds={slotDocumentIds.uploaded}
+                      canEdit={canEditWorkspace}
+                      refresh={refreshAfterSlotChange}
+                      className="flex w-full flex-wrap items-center gap-2 empty:hidden sm:w-auto"
+                    />
+                  )}
                   <Button
                     type="button"
                     variant="outline"

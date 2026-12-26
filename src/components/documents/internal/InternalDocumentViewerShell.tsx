@@ -8,7 +8,7 @@ import React, {
   useState,
   useTransition,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { motion } from "motion/react";
 import { layoutTween } from "@/lib/motion";
 import { ArrowLeft, ChatCircle } from "@phosphor-icons/react";
@@ -17,7 +17,10 @@ import { Badge } from "@/components/ui/badge";
 import { PageContainer } from "@/components/ui/page-container";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Viewer from "@/components/documents/Viewer";
-import type { PdfViewerOverlay } from "@/components/documents/pdf/engine/MozillaPdfViewer";
+import type {
+  PdfPageRequest,
+  PdfViewerOverlay,
+} from "@/components/documents/pdf/engine/MozillaPdfViewer";
 import {
   areaToScreenArea,
   getAreaCssProperties,
@@ -27,8 +30,9 @@ import { useTextLayerSelection } from "@/components/documents/pdf/selection/useT
 import { isDocumentConversionProcessing } from "@/components/documents/viewerAsset";
 import { isVideoExtension } from "@/lib/fileTypes";
 import { useInternalDocumentViewer } from "@/components/documents/internal/InternalDocumentViewerContext";
+import { readDocumentPageParam } from "@/components/documents/internal/documentPageLink";
 import { cn } from "@/lib/utils";
-import { showError } from "@/lib/toast";
+import { showError, showInfo } from "@/lib/toast";
 import { prefetchLinksManagerBootstrap } from "@/modules/performance/prefetchBootstraps";
 import {
   groupCommentSelectionByPage,
@@ -81,6 +85,7 @@ const InternalDocumentViewerShell: React.FC<
   const router = useRouter();
   const [isNavigating, startTransition] = useTransition();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [reduceMotion, setReduceMotion] = useState(false);
   const [backHrefOverride, setBackHrefOverride] = useState<string | null>(null);
   const prefetchedPathsRef = useRef<Set<string>>(new Set());
@@ -134,6 +139,70 @@ const InternalDocumentViewerShell: React.FC<
       setBackHrefOverride(null);
     }
   }, [backHref]);
+
+  // `?page=7` opens the document at page 7, and so does a link to another page
+  // while the document is open. Other addresses leave the viewer where it is.
+  const requestedPage = readDocumentPageParam(searchParams);
+  const [pageRequest, setPageRequest] = useState<PdfPageRequest | null>(() =>
+    requestedPage === null ? null : { pageNumber: requestedPage },
+  );
+  useEffect(() => {
+    setPageRequest(
+      requestedPage === null ? null : { pageNumber: requestedPage },
+    );
+  }, [requestedPage]);
+
+  // Following the link the address already shows changes no address, so a
+  // reader who has scrolled away is brought back from the click itself.
+  useEffect(() => {
+    if (requestedPage === null) return;
+    const handleClick = (event: MouseEvent): void => {
+      if (event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const link =
+        event.target instanceof Element
+          ? event.target.closest("a[href]")
+          : null;
+      if (!(link instanceof HTMLAnchorElement)) return;
+      if (link.target && link.target !== "_self") return;
+      if (
+        link.origin === window.location.origin &&
+        link.pathname === window.location.pathname &&
+        readDocumentPageParam(new URLSearchParams(link.search)) ===
+          requestedPage
+      ) {
+        setPageRequest({ pageNumber: requestedPage });
+      }
+    };
+    document.addEventListener("click", handleClick, true);
+    return () => document.removeEventListener("click", handleClick, true);
+  }, [requestedPage]);
+
+  const [opened, setOpened] = useState<{
+    documentId: string;
+    pageCount: number;
+  } | null>(null);
+  const openedPageCount =
+    opened?.documentId === doc.id ? opened.pageCount : null;
+  const handlePageCountResolved = useCallback(
+    (pageCount: number): void => {
+      setOpened({ documentId: doc.id, pageCount });
+      resolvePageCount(pageCount);
+    },
+    [doc.id, resolvePageCount],
+  );
+  useEffect(() => {
+    if (!pageRequest || openedPageCount === null) return;
+    if (pageRequest.pageNumber <= openedPageCount) return;
+    showInfo(
+      `This document has no page ${pageRequest.pageNumber}. It has ${openedPageCount} ${
+        openedPageCount === 1 ? "page" : "pages"
+      }, so the last page is shown.`,
+      { toastId: "document-page-past-end" },
+    );
+  }, [openedPageCount, pageRequest]);
 
   const tabs = useMemo(
     () => ({
@@ -628,7 +697,8 @@ const InternalDocumentViewerShell: React.FC<
               accessMode="authenticated"
               onRetry={requestProcessing}
               onRefreshStatus={refreshDoc}
-              onPageCountResolved={resolvePageCount}
+              onPageCountResolved={handlePageCountResolved}
+              pageRequest={pageRequest}
               processingTimedOut={processingTimedOut}
               conversionFailure={conversionFailure}
               className={

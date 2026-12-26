@@ -27,6 +27,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
 import {
   MozillaPdfViewer,
   type MozillaPdfViewerHandle,
+  type PdfPageRequest,
   type PdfViewerOverlay,
 } from "@/components/documents/pdf/engine/MozillaPdfViewer";
 import type {
@@ -79,6 +80,7 @@ type PdfViewerWithControlsProps = {
   className?: string;
   overlays?: readonly PdfViewerOverlay[];
   initialZoom?: PdfZoomValue;
+  pageRequest?: PdfPageRequest | null;
   smoothScroll?: boolean;
   renderLoader?: () => React.ReactElement;
   renderError: (error: PdfLoadFailure) => React.ReactElement;
@@ -119,6 +121,7 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
   className,
   overlays,
   initialZoom = "fit-page",
+  pageRequest = null,
   smoothScroll,
   renderLoader,
   renderError,
@@ -632,6 +635,7 @@ const PdfViewerWithControls: React.FC<PdfViewerWithControlsProps> = ({
             file={fileUrl}
             className={theme === "dark" ? "bg-background" : undefined}
             initialZoom={initialZoom}
+            pageRequest={pageRequest}
             overlays={overlays}
             smoothScroll={smoothScroll !== false}
             loading={loadingNode}

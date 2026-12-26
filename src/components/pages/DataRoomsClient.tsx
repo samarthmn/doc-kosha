@@ -55,6 +55,7 @@ import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
+import { DataRoomsActionsSlot } from "@/extensions/slotHosts";
 import { useDataRoomMetrics } from "@/hooks/useDataRoomMetrics";
 import { usePlanLimits } from "@/hooks/usePlanLimits";
 import { useWorkspaceMembership } from "@/hooks/useWorkspaceMembership";
@@ -395,6 +396,10 @@ const DataRoomsClient: React.FC = () => {
                 New Data Room
               </Button>
             ) : null}
+            <DataRoomsActionsSlot
+              workspaceId={resolvedWorkspaceId}
+              canCreate={canCreateDataRooms}
+            />
           </>
         }
         className="mb-6"

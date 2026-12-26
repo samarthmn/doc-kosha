@@ -49,6 +49,7 @@ import PdfViewerWithControls from "@/components/documents/pdf/PdfViewerWithContr
 import { PdfViewerErrorState } from "@/components/documents/pdf/PdfViewerErrorState";
 import {
   MozillaPdfViewer,
+  type PdfPageRequest,
   type PdfViewerOverlay,
 } from "@/components/documents/pdf/engine/MozillaPdfViewer";
 import { WatermarkPageOverlay } from "@/components/documents/watermarkOverlay";
@@ -161,6 +162,11 @@ type DocumentViewerProps = {
   onDownload?: () => void;
   onPrint?: () => void;
   pdfOverlays?: readonly PdfViewerOverlay[];
+  /**
+   * The page a PDF or a converted file opens at. Other types have no pages
+   * and ignore it. Only the signed-in app sets it.
+   */
+  pageRequest?: PdfPageRequest | null;
   publicAccess?: {
     linkId: string;
     documentId: string;
@@ -196,6 +202,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
   onDownload,
   onPrint,
   pdfOverlays = [],
+  pageRequest = null,
   publicAccess,
   watermarkOverlay,
   publicTracking,
@@ -1186,6 +1193,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
           <MozillaPdfViewer
             file={signedUrl}
             initialZoom="fit-page"
+            pageRequest={pageRequest}
             overlays={viewerOverlays}
             smoothScroll={!reduceMotion}
             onPageChange={handlePageChange}
@@ -1211,6 +1219,7 @@ const Viewer: React.FC<DocumentViewerProps> = ({
         fileUrl={signedUrl}
         theme={pdfTheme}
         initialZoom="fit-page"
+        pageRequest={pageRequest}
         smoothScroll={!reduceMotion}
         overlays={viewerOverlays}
         renderLoader={loader}

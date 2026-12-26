@@ -6,6 +6,7 @@
 type Listener = () => void;
 
 const uploadedCounts = new Map<string | null, number>();
+const uploadedDocumentIds = new Map<string | null, string[]>();
 const listeners = new Map<string | null, Set<Listener>>();
 
 /** Files uploaded into the scope since the app was opened. */
@@ -18,6 +19,24 @@ export const getUploadedCount = (dataRoomId: string | null): number =>
  */
 export const recordUploadedDocument = (dataRoomId: string | null): void => {
   uploadedCounts.set(dataRoomId, getUploadedCount(dataRoomId) + 1);
+};
+
+const NO_IDS: readonly string[] = [];
+
+/** The scope's new documents since the app was opened, as they finished. */
+export const getUploadedDocumentIds = (
+  dataRoomId: string | null,
+): readonly string[] => uploadedDocumentIds.get(dataRoomId) ?? NO_IDS;
+
+/** Remembers a new document an upload made. A replaced file is not one. */
+export const recordUploadedDocumentId = (
+  dataRoomId: string | null,
+  documentId: string,
+): void => {
+  uploadedDocumentIds.set(dataRoomId, [
+    ...getUploadedDocumentIds(dataRoomId),
+    documentId,
+  ]);
 };
 
 /** Tells the open lists of the scope that an upload has ended. */
