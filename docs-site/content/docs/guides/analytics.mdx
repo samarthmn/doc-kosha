@@ -34,10 +34,21 @@ Use **Refresh** to re-fetch after new activity; recently loaded results are cach
 ## What each metric means
 
 - **Total views** — every open of the document or room through the selected links.
-- **Unique viewers** — distinct viewers. A viewer is identified by a per-link, httpOnly cookie; if the link collects verified emails, the verified email is used instead. Honest limit: the same person in a new browser, or after clearing cookies, counts as a new viewer unless their email was verified.
+- **Unique viewers** — distinct viewers. A viewer is identified by a per-link, httpOnly cookie; if the link collects verified emails, the verified email is used instead. Honest limit: the same person in a new browser, or after clearing cookies, counts as a new viewer unless their email was verified. A data room counts differently, see below.
 - **Revisits** — repeat visits from a viewer who had already opened the link.
 - **Downloads** — download events on links that allow downloading.
 - **Total time** and **Avg time / viewer** — accumulated viewing time, and that total divided by unique viewers.
+
+### Viewers of a data room
+
+A data room counts each person once, however many files they open:
+
+- **With a stored email address**, a person counts once in the whole room, over all files and all links.
+- **Without one**, a person counts once for each link and browser. Two links, or two browsers, make two viewers.
+- **Somebody who opens the room but no file** is a viewer too. So a room can have more viewers than file views.
+- **Links that were deleted** no longer count toward the viewers, but their file views stay in the totals.
+
+**Unique viewers** on the room's analytics page and the number of viewers on the room itself follow this rule and are the same for the same period. In **Document activity**, the column **Unique** counts the viewers of each file, so its sum can be higher than the room's number.
 
 Not every metric appears on every panel — downloads, the version selector and the CSV export are document-level, while a data room panel adds per-document activity for the room. If nothing has happened yet, the panel says so rather than showing zeros dressed up as data.
 
@@ -61,6 +72,8 @@ This only works when the link identifies its viewers:
 4. Save.
 
 Until a selected link has **Collect emails for analytics** enabled, the card reads _Viewer tracking disabled_. That is the honest state, not an error: links that verify an email but do not store it stay anonymous in analytics by design.
+
+If your workspace has DocKosha AI, it can put these visits into words. See [Explain visits with DocKosha AI](/docs/guides/ai-insights).
 
 ## Views by country
 

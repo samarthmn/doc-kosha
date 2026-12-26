@@ -1,14 +1,14 @@
 ---
 title: "Plans and limits"
-description: "The Cloud plan capacities enforced in code, what happens when each limit is reached, which capability is paid, and the document-processing envelope."
+description: "The Cloud plan capacities enforced in code, what happens when each limit is reached, which capabilities are paid, how to leave, and the document-processing envelope."
 ---
 
 Open-source core with optional paid add-ons. Cloud plans control hosted
-capacity and billing, and one capability, audit log export, is paid. The repository is licensed under AGPL-3.0-or-later. Enterprise licensing is available only through a separate signed agreement; see [Commercial Licensing](/COMMERCIAL-LICENSING.md).
+capacity and billing, and a few advanced capabilities are paid: audit log export, the REST API, DocKosha AI and connected assistants. The repository is licensed under AGPL-3.0-or-later. Enterprise licensing is available only through a separate signed agreement; see [Commercial Licensing](/COMMERCIAL-LICENSING.md).
 
 ## Cloud plan capacities
 
-These values come from `src/modules/billing/plans.ts`, and the audit log export row from `src/modules/billing/features.ts`. They are enforced server-side. Sizes are binary units — "250 MB" is 250 MiB, "5 GB" is 5 GiB.
+These values come from `src/modules/billing/plans.ts`, and the rows for paid capabilities from `src/modules/billing/features.ts`. They are enforced server-side. Sizes are binary units — "250 MB" is 250 MiB, "5 GB" is 5 GiB.
 
 |                              | Free           | Essential             | Plus                  | Max                   |
 | ---------------------------- | -------------- | --------------------- | --------------------- | --------------------- |
@@ -22,6 +22,11 @@ These values come from `src/modules/billing/plans.ts`, and the audit log export 
 | Remove "Powered by" branding | No             | Yes                   | Yes                   | Yes                   |
 | Trial available              | No             | Yes                   | No                    | No                    |
 | Audit log export             | No             | Yes, trial included   | Yes                   | Yes                   |
+| REST API                     | No             | Yes, not in the trial | Yes                   | Yes                   |
+| DocKosha AI                  | No             | Yes, not in the trial | Yes                   | Yes                   |
+| Connected assistants         | No             | Yes, not in the trial | Yes                   | Yes                   |
+
+DocKosha AI and connected assistants open step by step, so a workspace on one of these plans may not have them yet. See [Turn on DocKosha AI](/docs/guides/dockosha-ai).
 
 Version retention is configured by the workspace owner in Subscription and Usage, from 1 to 20 **previous versions**; the current version is not counted. On the Free plan no previous versions are kept at all. See [document versioning and restore](/docs/guides/document-versioning-and-restore).
 
@@ -43,6 +48,8 @@ Limits produce specific, checkable responses rather than silent degradation.
 
 That last row is worth reading twice: an entitlement lapse does not merely hide a billing banner, it takes shared links offline. A workspace that ends a paid plan should move to the Free plan rather than letting the subscription lapse into no plan at all.
 
+**When a renewal is confirmed late.** The message about a renewal can reach DocKosha late. An active plan therefore keeps working for 7 days after the end of its paid period. This is not extra time after a failed payment: once a payment is reported as overdue, or the subscription as ended, the paid plan stops counting at once.
+
 Billing, bandwidth metering, and plan enforcement are Cloud plumbing. They ship in the repository. If you self-host, see [Self-hosting](/docs/self-hosting).
 
 ## Core and paid capabilities
@@ -63,8 +70,15 @@ Essential trial ends on Free, export stops and audit viewing, paging, and
 filters stay. Only the workspace owner can export, and the server checks the
 plan on every export. See [Export the audit log](/docs/guides/audit-log#export-the-audit-log).
 
-A build without the add-on shows no export control, and its pricing and plan
-pages list no paid capability. Self-hosted installations get the open-source
+The REST API, DocKosha AI and connected assistants are paid too. They need an
+active, paid Essential, Plus or Max subscription. Trials do not include them.
+DocKosha AI also uses credits: each paid plan includes some every month, and the
+workspace owner can add more. See [API keys](/docs/guides/api-keys),
+[AI credits](/docs/guides/ai-credits) and
+[Connect an assistant](/docs/guides/connect-an-assistant).
+
+A build without the add-on shows none of these, and its pricing and plan pages
+list no paid capability. Self-hosted installations get the open-source
 core.
 
 ## Document processing
@@ -73,6 +87,22 @@ DocYantra is the mandatory direct `0.0.30` dependency. It provides validated PDF
 and Office conversion, merge, watermark, page count, and redaction. Work
 outside its envelope fails closed; there is no provider-selection variable or
 fallback.
+
+## Delete a workspace or account
+
+You do not need an active plan to leave. When a plan has ended, **Settings → Subscription & Usage** shows a link for this.
+
+1. Open **Settings → Profile** and find the **Danger Zone**, or follow that link.
+2. Select **Delete Workspace** (the workspace owner only) or **Delete Account**.
+3. Type the text it asks for and confirm.
+
+Deleting a workspace ends its plan, closes its links and removes its documents, data rooms, members and audit log. Text and results that [DocKosha AI](/docs/guides/dockosha-ai) stored are deleted too. Deleting your account also deletes every workspace you own. None of this can be undone.
+
+- If deleting a workspace fails, all its files are still there, and you can try again.
+- The stored files are removed after the workspace itself. With many files, this goes on in the background.
+- Nobody can open the workspace's viewer analytics any more. The daily records behind them go with the normal [365-day clean-up](/docs/how-it-works/privacy-and-analytics#storage-and-retention), not at once.
+- A data room ZIP that was [prepared in the background](/docs/guides/download-a-large-data-room) and has not expired yet is not removed with the workspace.
+- Deleting an account can fail if you created files, folders, data rooms or links in somebody else's workspace. The workspaces you own are deleted by then.
 
 ## Related
 

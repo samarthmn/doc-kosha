@@ -1,0 +1,75 @@
+---
+title: "Suggest redactions with DocKosha AI"
+description: "Let DocKosha AI mark sensitive details in a document, review each suggestion, and remove only what you approve — including the pages it does not check."
+---
+
+DocKosha AI can mark details in a document that you may want to remove before you share it, such as names, bank account numbers or birth dates. It removes nothing. You review each suggestion, and only what you approve is removed from the file.
+
+<Callout type="warn" title="No suggestion does not mean nothing sensitive">
+
+DocKosha AI can miss details, and it does not check every page. Read the document yourself before you share it.
+
+</Callout>
+
+**DocKosha AI opens step by step**, so your workspace may not have it yet. It needs an active, paid Essential, Plus or Max subscription. Trials and the Free plan do not include it. The workspace owner has to [turn it on](/docs/guides/dockosha-ai) first. [Redacting by hand](/docs/guides/redaction) works without it.
+
+## Before you start
+
+- You need edit rights on the document.
+- It has to be a PDF, or a file that DocKosha has converted to PDF.
+- **The text of the document goes to an outside provider, OpenAI, with the sensitive details in it.** OpenAI may keep it for up to 30 days to check for abuse. If that is not acceptable for this document, redact it by hand.
+- It uses the workspace's [AI credits](/docs/guides/ai-credits) and counts toward your spending limit. You pay when the suggestions are made, also for those you reject.
+
+## Get suggestions
+
+1. Open the document and select **DocKosha AI**. Then open the **Redaction** tab.
+2. Ask for suggestions.
+3. When they are ready, open the review.
+
+DocKosha AI looks for names of people, email addresses, phone numbers, private addresses, dates of birth, ID, passport and tax numbers, bank account and card numbers, passwords and access keys, pay, health information, and other details that are clearly private.
+
+## Review them
+
+The review is part of the redaction page of the document. The suggestions stand under **Suggested redactions**, marked _Suggested by DocKosha AI_, and are drawn on the pages.
+
+1. If there is a note **Not checked**, read it first. It names the pages nobody looked at.
+2. Select **Show** to see a suggestion on its page.
+3. Select **Approve** or **Reject**. **Undo** takes your decision back.
+4. Select the button that applies the approved suggestions, read the question, and select **Apply and replace**.
+5. Open the new file and check it.
+
+Approved areas are removed from the PDF by the same engine as in [redaction by hand](/docs/guides/redaction). Rejected and open suggestions stay as they are. Nothing is saved if text can still be read inside an approved area.
+
+The redacted file replaces the current document. The previous file stays in the version history if your plan keeps versions. Without version history it is deleted, and this cannot be undone. The question tells you which of the two applies.
+
+### When an area touches a picture
+
+A picture cannot be cut. If an approved area touches one, DocKosha asks **Remove whole pictures?** and names the pages. The whole picture goes, also the part outside the area. Select **Remove pictures and replace** to go on, or **Cancel** to change your decisions. Nothing is saved before you answer.
+
+## What is not checked
+
+These pages stand in the **Not checked** note. Look at them yourself:
+
+- **Scanned pages and pictures.** They get no suggestions, also if you have scanned the document with DocKosha AI.
+- **Pages with comments or form fields.** Their contents are not read.
+- **Pages whose text cannot be read completely**, and pages that were not reached because the document has too many details.
+
+## Details that cannot be placed
+
+Sometimes DocKosha AI finds a detail but cannot tell exactly where it stands on the page. You see how many there are and on which pages, so that you can redact them by hand.
+
+- **Arabic and Hebrew:** words in these scripts usually cannot be placed. Numbers and Latin letters on the same page can. Check such pages by hand.
+- One review holds at most 800 areas. More are counted, not marked.
+
+## Afterwards
+
+- Answers, summaries and search results from the old file are no longer shown. Scan the new file to use it with DocKosha AI.
+- If the document changes before you apply the suggestions, they are marked _Out of date_ and cannot be applied. Ask for new ones.
+- A copy that somebody downloaded before, or that was sent to an assistant, cannot be taken back.
+
+## Related
+
+- [Redaction](/docs/guides/redaction)
+- [Document versioning and restore](/docs/guides/document-versioning-and-restore)
+- [Scan documents and ask questions](/docs/guides/ai-scan-and-ask)
+- [AI credits](/docs/guides/ai-credits)

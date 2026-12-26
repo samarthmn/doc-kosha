@@ -1,6 +1,6 @@
 ---
 title: "FAQ"
-description: "Evaluator answers about DocKosha: supported file types and size limits, conversion failures, link gates, analytics, self-hosting versus Cloud, and providers."
+description: "Evaluator answers about DocKosha: supported file types and size limits, conversion failures, link gates, analytics, AI, self-hosting versus Cloud, and providers."
 ---
 
 Answers to the questions people ask while deciding whether DocKosha fits. Every
@@ -68,7 +68,19 @@ in [Troubleshooting](/docs/reference/troubleshooting).
 
 ### Is my document sent to a third-party conversion service?
 
-DocYantra is the mandatory direct dependency and runs the documented conversion path. It controls its own bundled dependencies and fails closed outside its validated envelope.
+No. DocYantra, the engine that comes with DocKosha, converts documents. It runs as part of DocKosha, controls its own bundled dependencies, and fails closed outside its validated envelope.
+
+DocKosha AI is different. It is off until the workspace owner turns it on. When somebody uses it, the pages it needs go to an outside provider, OpenAI. See the next question.
+
+### Is my document used by AI?
+
+Only if your workspace has DocKosha AI, its owner has turned it on, and a member or a connected assistant asks for something. The pages that are needed then go to OpenAI, as text or as pictures. OpenAI may keep them for up to 30 days to check for abuse. DocKosha AI stores the text it has read and its results until the file or the workspace is deleted, or until 30 days after the paid plan has ended.
+
+DocKosha AI opens step by step, so your workspace may not have it yet. It needs an active, paid Essential, Plus or Max subscription. People who open a shared link cannot use it. See [Turn on DocKosha AI](/docs/guides/dockosha-ai).
+
+### Can I connect ChatGPT, Claude or Codex?
+
+Yes, if this is open to your workspace and the plan is active and paid. You choose the data rooms, the rights and a credit limit, and you approve every change. Text that was already sent to an assistant cannot be taken back. See [Connect an assistant](/docs/guides/connect-an-assistant).
 
 ## Viewers and access
 
@@ -216,11 +228,14 @@ Open-source core with optional paid add-ons. DocKosha’s core is open source.
 You can inspect the code, contribute and self-host it. Optional paid add-ons
 provide advanced capabilities for teams that need them.
 
-Every existing feature is in the core, including the owner-only audit log with
+Everything else is in the core, including the owner-only audit log with
 its paging and filters, private comments, and background ZIPs for large rooms.
-Audit log export is paid: workspace owners on Essential, Plus and Max,
-including the Essential free trial, can export audit logs. Self-hosted
-installations get the open-source core. The
+Four capabilities are paid. Workspace owners on Essential, Plus and Max,
+including the Essential free trial, can export audit logs. The
+[REST API](/docs/guides/api-keys), [DocKosha AI](/docs/guides/dockosha-ai) and
+[connected assistants](/docs/guides/connect-an-assistant) need an active, paid
+subscription; trials do not include them. Self-hosted installations get the
+open-source core. The
 [capability matrix](/docs/reference/capability-matrix) has the full list.
 
 ### Can I install DocKosha and DocYantra?
