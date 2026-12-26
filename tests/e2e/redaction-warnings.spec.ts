@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import {
   countWorkspaceDocuments,
@@ -8,38 +8,7 @@ import {
 import { uploadDocumentsViaModal } from "./helpers/documents";
 import { createRotatedRedactionFixture } from "./helpers/pdf-fixtures";
 import { provisionCoreWorkspace } from "./helpers/provision";
-
-const selectTargetText = async (page: Page): Promise<void> => {
-  const layer = page.locator('[data-dk-text-layer="0"]');
-  await expect(layer).toContainText("TARGETWORD", { timeout: 45_000 });
-  const points = await layer.evaluate((element) => {
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
-      const offset = node.textContent?.indexOf("TARGETWORD") ?? -1;
-      if (offset < 0) continue;
-      node.parentElement?.scrollIntoView({ block: "center", inline: "center" });
-      const range = document.createRange();
-      range.setStart(node, offset);
-      range.setEnd(node, offset + "TARGETWORD".length);
-      const rect = range.getBoundingClientRect();
-      return {
-        x: rect.left + 1,
-        y: rect.top + rect.height / 2,
-        endX: rect.right - 1,
-      };
-    }
-    throw new Error("Missing synthetic selection target");
-  });
-  await page.mouse.move(points.x, points.y);
-  await page.mouse.down();
-  await page.mouse.move(points.endX, points.y, { steps: 12 });
-  await page.mouse.up();
-  await page
-    .getByRole("button", { name: "Add redaction", exact: true })
-    .click();
-  await expect(page.getByTestId("redaction-selection")).toHaveCount(1);
-};
+import { selectTargetText } from "./helpers/redaction";
 
 for (const mode of ["replace", "new"] as const) {
   test(`over-redaction warning gates ${mode} persistence and preserves selections on Cancel and Escape @core`, async ({

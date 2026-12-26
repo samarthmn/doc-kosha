@@ -48,7 +48,7 @@ When a link applies a watermark, the server stamps it into the PDF bytes it hand
 
 <Callout type="info" title="Conversion fails closed">
 
-DocYantra, the mandatory direct `0.0.29` dependency, converts supported non-PDF files to PDF for the viewer. Its documented capability and fidelity envelope is authoritative; work outside it returns a typed failure. If processing falls outside the
+DocYantra, the mandatory direct `0.0.30` dependency, converts supported non-PDF files to PDF for the viewer. Its documented capability and fidelity envelope is authoritative; work outside it returns a typed failure. If processing falls outside the
 validated envelope, the attempt fails and the viewer falls back to the
 original file. DocKosha never substitutes a partial or degraded rendering for
 the real document. See [Conversion envelope](/docs/how-it-works/conversion-envelope).
@@ -85,7 +85,7 @@ export is paid. Self-hosted installations get the open-source core. See the
 [capability matrix](/docs/reference/capability-matrix) and
 [Self-hosting](/docs/self-hosting).
 
-DocKosha uses the mandatory open-source DocYantra `0.0.29` dependency (AGPL-3.0-or-later) for validated PDF and Office conversion, merge,
+DocKosha uses the mandatory open-source DocYantra `0.0.30` dependency (AGPL-3.0-or-later) for validated PDF and Office conversion, merge,
 watermark burn-in, page counting, CSV conversion, and redaction. Work outside
 its documented envelope fails closed with a typed reason; there is no provider
 selection variable or fallback converter.

@@ -522,4 +522,69 @@ test.describe("Ground floor: checkout, plan changes and trials @ground-floor @bi
       ending.page.getByText(/^Showing \d+ entr(y|ies)( · No older entries)?$/),
     ).toBeVisible();
   });
+
+  test("an overdue payment leads to the billing portal, and Start Free ends the old subscription", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const owner = await newOwner(browser);
+    const { sessionId } = await checkout(owner.page, owner.workspaceId, "plus");
+    const subscription = fake.completeSession(sessionId);
+    expect(
+      (await syncCheckout(owner.page, owner.workspaceId, sessionId)).status(),
+    ).toBe(200);
+    const overdue = fake.setSubscription(String(subscription.id), {
+      status: "past_due",
+    });
+    expect(
+      (await sendWebhook(owner.page, "customer.subscription.updated", overdue))
+        .status,
+    ).toBe(200);
+    expect(await access(owner.page, owner.workspaceId)).toMatchObject({
+      plan: "free",
+      row: { status: "past_due", provider_subscription_id: subscription.id },
+    });
+
+    // The plan window names the open payment, and "Reactivate" stays on it.
+    const sessionsBefore = fake.sessions.size;
+    await owner.page.goto("/settings?tab=subscription&planPicker=1");
+    const managePlan = owner.page.getByRole("dialog", { name: "Manage Plan" });
+    const pay = managePlan.getByRole("button", { name: "Pay open invoice" });
+    await expect(pay).toBeVisible({ timeout: 30_000 });
+    await managePlan.getByRole("button", { name: "Reactivate" }).click();
+    await expect(pay).toBeFocused();
+    expect(fake.sessions.size).toBe(sessionsBefore);
+    expect(subscriptionsOf(subscription.customer)).toHaveLength(1);
+
+    await owner.page.route("https://billing.stripe.test/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "Billing portal" }),
+    );
+    await pay.click();
+    await owner.page.waitForURL("https://billing.stripe.test/**");
+
+    // Start Free ends it at Stripe, and its last message changes nothing.
+    await owner.page.goto("/settings?tab=subscription&planPicker=1");
+    await managePlan.getByRole("button", { name: "Start Free" }).click();
+    await expect(managePlan).toBeHidden({ timeout: 30_000 });
+    expect(fake.subscriptions.get(String(subscription.id))?.status).toBe(
+      "canceled",
+    );
+    expect(
+      (
+        await sendWebhook(
+          owner.page,
+          "customer.subscription.deleted",
+          fake.subscriptions.get(String(subscription.id)),
+        )
+      ).status,
+    ).toBe(200);
+    expect(await access(owner.page, owner.workspaceId)).toMatchObject({
+      plan: "free",
+      row: {
+        plan_id: "free",
+        status: "active",
+        provider_subscription_id: null,
+      },
+    });
+  });
 });

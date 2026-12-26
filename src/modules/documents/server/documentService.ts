@@ -59,8 +59,8 @@ import {
 // checked here for the caller's user with item 1's helpers on every call:
 // "doc read" is `data_room.read` on the document's room when it is in one,
 // else `workspace_documents.read`. `/api/storage/file` and the version
-// history route check membership only, so neither is reused. A document the
-// user cannot read answers NOT_FOUND exactly like a missing one.
+// history route need the member's own session, so neither is reused. A
+// document the user cannot read answers NOT_FOUND exactly like a missing one.
 //
 // The SQL side is supabase/migrations/20261222100250_room_document_services.sql.
 // The shapes are those of `ExtensionDocumentsService` in

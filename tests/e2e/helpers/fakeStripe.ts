@@ -51,6 +51,22 @@ export type FakeStripe = {
   subscriptions: Map<string, Obj>;
   sessions: Map<string, Obj>;
   calls: { method: string; path: string }[];
+  /** Adds a customer, as an earlier checkout would have. */
+  addCustomer: (fields: Obj) => Obj;
+  /** Adds a subscription in any state. */
+  addSubscription: (fields: {
+    customer: string;
+    priceId: string;
+    metadata: Obj;
+    status: string;
+    created?: number;
+  }) => Obj;
+  /** The next call with this method and path prefix answers a server error. */
+  failNext: (method: string, pathPrefix: string) => void;
+  /** Runs once, right before the next matching call is answered. */
+  beforeNext: (method: string, pathPrefix: string, run: () => void) => void;
+  /** Forgets every object, call and planned answer. */
+  reset: () => void;
   /** Completes a checkout session the way Stripe does after payment. */
   completeSession: (sessionId: string, options?: { status?: string }) => Obj;
   /** Changes a stored subscription (for example its status or period). */
@@ -66,6 +82,12 @@ export const startFakeStripe = async (args: {
   const subscriptions = new Map<string, Obj>();
   const sessions = new Map<string, Obj>();
   const calls: { method: string; path: string }[] = [];
+  const interceptors: {
+    method: string;
+    pathPrefix: string;
+    fail: boolean;
+    run?: () => void;
+  }[] = [];
 
   const price = (priceId: string) => {
     const known = args.prices[priceId];
@@ -101,9 +123,10 @@ export const startFakeStripe = async (args: {
     metadata: Obj;
     trialEnd?: number | null;
     status?: string;
+    created?: number;
   }): Obj => {
     const subscriptionId = id("sub");
-    const start = now();
+    const start = fields.created ?? now();
     const trialing = Boolean(fields.trialEnd);
     const subscription: Obj = {
       id: subscriptionId,
@@ -145,6 +168,30 @@ export const startFakeStripe = async (args: {
     url,
   });
 
+  const addCustomer = (fields: Obj): Obj => {
+    const customer: Obj = {
+      id: id("cus"),
+      object: "customer",
+      email: null,
+      name: null,
+      metadata: {},
+      deleted: false,
+      ...fields,
+    };
+    customers.set(String(customer.id), customer);
+    return customer;
+  };
+
+  const invalidRequest = (
+    res: import("node:http").ServerResponse,
+    message: string,
+  ) => {
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({ error: { type: "invalid_request_error", message } }),
+    );
+  };
+
   const server: Server = createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => {
@@ -164,18 +211,31 @@ export const startFakeStripe = async (args: {
       const match = (pattern: RegExp) => pattern.exec(path);
       let m: RegExpExecArray | null;
 
+      const at = interceptors.findIndex(
+        (i) => i.method === method && path.startsWith(i.pathPrefix),
+      );
+      if (at >= 0) {
+        const [interceptor] = interceptors.splice(at, 1);
+        interceptor.run?.();
+        if (interceptor.fail) {
+          // The SDK must not retry: one planned failure is one failed call.
+          res.setHeader("stripe-should-retry", "false");
+          return send(
+            { error: { type: "api_error", message: "simulated failure" } },
+            500,
+          );
+        }
+      }
+
       // Customers
       if (method === "POST" && path === "/v1/customers") {
-        const customer: Obj = {
-          id: id("cus"),
-          object: "customer",
-          email: body.email ?? null,
-          name: body.name ?? null,
-          metadata: (body.metadata as Obj) ?? {},
-          deleted: false,
-        };
-        customers.set(String(customer.id), customer);
-        return send(customer);
+        return send(
+          addCustomer({
+            email: body.email ?? null,
+            name: body.name ?? null,
+            metadata: (body.metadata as Obj) ?? {},
+          }),
+        );
       }
       if (method === "GET" && path === "/v1/customers/search") {
         const query = String(body.query ?? "");
@@ -239,6 +299,18 @@ export const startFakeStripe = async (args: {
       if ((m = match(/^\/v1\/subscriptions\/([^/]+)$/))) {
         const subscription = subscriptions.get(m[1]);
         if (!subscription) return missing(res, `subscription: '${m[1]}'`);
+        if (method === "DELETE") {
+          // Stripe refuses to cancel a subscription that already ended.
+          if (
+            subscription.status === "canceled" ||
+            subscription.status === "incomplete_expired"
+          ) {
+            return missing(res, `subscription: '${m[1]}'`);
+          }
+          subscription.status = "canceled";
+          subscription.canceled_at = now();
+          return send(subscription);
+        }
         if (method === "POST") {
           if (body.cancel_at_period_end !== undefined) {
             subscription.cancel_at_period_end =
@@ -280,6 +352,7 @@ export const startFakeStripe = async (args: {
           mode: "subscription",
           status: "open",
           payment_status: "unpaid",
+          created: now(),
           customer: body.customer,
           subscription: null,
           metadata: (body.metadata as Obj) ?? {},
@@ -295,6 +368,27 @@ export const startFakeStripe = async (args: {
             : null,
         };
         sessions.set(sessionId, session);
+        return send(session);
+      }
+      if (method === "GET" && path === "/v1/checkout/sessions") {
+        return send(
+          list(
+            [...sessions.values()].filter(
+              (s) =>
+                (!body.customer || s.customer === body.customer) &&
+                (!body.status || s.status === body.status),
+            ),
+            path,
+          ),
+        );
+      }
+      if ((m = match(/^\/v1\/checkout\/sessions\/([^/]+)\/expire$/))) {
+        const session = sessions.get(m[1]);
+        if (!session) return missing(res, `checkout.session: '${m[1]}'`);
+        if (session.status !== "open") {
+          return invalidRequest(res, "Only open sessions can be expired");
+        }
+        session.status = "expired";
         return send(session);
       }
       if ((m = match(/^\/v1\/checkout\/sessions\/([^/]+)$/))) {
@@ -352,6 +446,19 @@ export const startFakeStripe = async (args: {
     subscriptions,
     sessions,
     calls,
+    addCustomer,
+    addSubscription: (fields) => makeSubscription(fields),
+    failNext: (method, pathPrefix) => {
+      interceptors.push({ method, pathPrefix, fail: true });
+    },
+    beforeNext: (method, pathPrefix, run) => {
+      interceptors.push({ method, pathPrefix, fail: false, run });
+    },
+    reset: () => {
+      for (const store of [customers, subscriptions, sessions]) store.clear();
+      calls.length = 0;
+      interceptors.length = 0;
+    },
     completeSession: (sessionId, options = {}) => {
       const session = sessions.get(sessionId);
       if (!session) throw new Error(`no session ${sessionId}`);

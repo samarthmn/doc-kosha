@@ -5,6 +5,8 @@ type DocumentsClientCacheEntry = {
   documents: Tables<"documents">[];
   folders: Tables<"folders">[];
   workspaces: Tables<"workspaces">[];
+  /** `getUploadedCount` when the list was loaded. */
+  uploadedCount: number;
 };
 
 const DOCUMENTS_CLIENT_CACHE_TTL_MS = 10 * 60_000;

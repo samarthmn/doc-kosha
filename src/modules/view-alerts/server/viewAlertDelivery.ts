@@ -3,7 +3,11 @@ import { clientEnv } from "@/lib/env";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { claimEmailDelivery, sendClaimedEmail } from "@/server/emailDeliveries";
 import { buildViewAlertEmail } from "@/server/emails/templates/viewAlert";
-import { resolveLinkNotificationRecipients } from "@/server/linkNotificationRecipients";
+import {
+  resolveLinkNotificationRecipients,
+  userMayOpenLinkTarget,
+  type NotificationLink,
+} from "@/server/linkNotificationRecipients";
 import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
 import {
   decideViewAlert,
@@ -89,7 +93,10 @@ export type ViewAlertDeliveryDependencies = {
   loadWorkspace: (
     workspaceId: string,
   ) => Promise<{ name: string; createdBy: string } | null>;
-  isWorkspaceMember: (workspaceId: string, userId: string) => Promise<boolean>;
+  mayOpenLinkTarget: (
+    link: NotificationLink,
+    userId: string,
+  ) => Promise<boolean>;
   loadUserEmail: (userId: string) => Promise<string | null>;
   loadSubject: (
     link: ViewAlertLink,
@@ -178,13 +185,9 @@ export async function deliverViewAlert(
   const workspace = await deps.loadWorkspace(link.workspaceId);
   if (!workspace) return "skipped";
 
-  // The link's creator (while still a member) and the workspace's creator.
+  // The link's creator (while they may still open it) and the workspace's creator.
   const recipients = await resolveLinkNotificationRecipients(
-    {
-      workspaceId: link.workspaceId,
-      linkCreatedBy: link.createdBy,
-      workspaceCreatedBy: workspace.createdBy,
-    },
+    { link, workspaceCreatedBy: workspace.createdBy },
     deps,
   );
   if (recipients.length === 0) return "skipped";
@@ -379,16 +382,8 @@ function createViewAlertDeliveryDependencies(): ViewAlertDeliveryDependencies {
       return data ? { name: data.name, createdBy: data.created_by } : null;
     },
 
-    async isWorkspaceMember(workspaceId, userId) {
-      const { data, error } = await admin
-        .from("workspace_members")
-        .select("user_id")
-        .eq("workspace_id", workspaceId)
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (error) throw error;
-      return Boolean(data);
-    },
+    mayOpenLinkTarget: (link, userId) =>
+      userMayOpenLinkTarget(admin, link, userId),
 
     async loadUserEmail(userId) {
       const { data, error } = await admin.auth.admin.getUserById(userId);

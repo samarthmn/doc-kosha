@@ -5485,6 +5485,27 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      accessible_data_room_ids: {
+        Args: { p_workspace_id?: string }
+        Returns: {
+          id: string
+          workspace_id: string
+        }[]
+      }
+      accessible_document_ids: {
+        Args: { p_workspace_id?: string }
+        Returns: {
+          id: string
+          workspace_id: string
+        }[]
+      }
+      accessible_link_ids: {
+        Args: { p_workspace_id?: string }
+        Returns: {
+          id: string
+          workspace_id: string
+        }[]
+      }
       acknowledge_document_artifact_cleanup: {
         Args: { p_candidate_token: string }
         Returns: Json
@@ -5537,9 +5558,22 @@ export type Database = {
         Args: { room_id: string; ws: string }
         Returns: boolean
       }
+      can_access_document: {
+        Args: { doc_id: string; ws: string }
+        Returns: boolean
+      }
+      can_access_whole_workspace: { Args: { ws: string }; Returns: boolean }
       can_access_workspace_documents: { Args: { ws: string }; Returns: boolean }
       can_create_data_room: { Args: { ws: string }; Returns: boolean }
       can_edit_data_room: {
+        Args: { room_id: string; ws: string }
+        Returns: boolean
+      }
+      can_edit_document: {
+        Args: { doc_id: string; ws: string }
+        Returns: boolean
+      }
+      can_edit_workspace_data_room: {
         Args: { room_id: string; ws: string }
         Returns: boolean
       }
@@ -5996,6 +6030,7 @@ export type Database = {
       }
       invoke_lifecycle_email_worker: { Args: never; Returns: number }
       is_workspace_member: { Args: { ws: string }; Returns: boolean }
+      link_editor_workspace_ids: { Args: never; Returns: string[] }
       list_audit_actors: {
         Args: {
           p_data_room_id?: string
@@ -6366,6 +6401,7 @@ export type Database = {
           name: string
         }[]
       }
+      whole_access_workspace_ids: { Args: never; Returns: string[] }
       workspace_allows_new_member: { Args: { ws: string }; Returns: boolean }
       workspace_effective_plan_id: { Args: { ws: string }; Returns: string }
       workspace_has_entitlement: { Args: { ws: string }; Returns: boolean }

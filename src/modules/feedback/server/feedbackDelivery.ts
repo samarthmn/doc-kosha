@@ -2,7 +2,11 @@ import { clientEnv } from "@/lib/env";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { claimEmailDelivery, sendClaimedEmail } from "@/server/emailDeliveries";
 import { buildFeedbackReceivedEmail } from "@/server/emails/templates/feedbackReceived";
-import { resolveLinkNotificationRecipients } from "@/server/linkNotificationRecipients";
+import {
+  resolveLinkNotificationRecipients,
+  userMayOpenLinkTarget,
+  type NotificationLink,
+} from "@/server/linkNotificationRecipients";
 import { hasWorkspaceEntitlement } from "@/server/workspaceEntitlement";
 import type { Database } from "@/types/generated/supabase";
 import { readFeedbackMessage } from "../feedbackMessage";
@@ -71,7 +75,10 @@ export type FeedbackDeliveryDependencies = {
   loadWorkspace: (
     workspaceId: string,
   ) => Promise<{ name: string; createdBy: string } | null>;
-  isWorkspaceMember: (workspaceId: string, userId: string) => Promise<boolean>;
+  mayOpenLinkTarget: (
+    link: NotificationLink,
+    userId: string,
+  ) => Promise<boolean>;
   loadUserEmail: (userId: string) => Promise<string | null>;
   loadSubject: (
     link: FeedbackEmailLink,
@@ -130,11 +137,7 @@ export async function deliverFeedbackEmail(
   if (!workspace) return "skipped";
 
   const recipients = await resolveLinkNotificationRecipients(
-    {
-      workspaceId: link.workspaceId,
-      linkCreatedBy: link.createdBy,
-      workspaceCreatedBy: workspace.createdBy,
-    },
+    { link, workspaceCreatedBy: workspace.createdBy },
     deps,
   );
   if (recipients.length === 0) return "skipped";
@@ -282,16 +285,8 @@ function createFeedbackDeliveryDependencies(): FeedbackDeliveryDependencies {
       return data ? { name: data.name, createdBy: data.created_by } : null;
     },
 
-    async isWorkspaceMember(workspaceId, userId) {
-      const { data, error } = await admin
-        .from("workspace_members")
-        .select("user_id")
-        .eq("workspace_id", workspaceId)
-        .eq("user_id", userId)
-        .maybeSingle();
-      if (error) throw error;
-      return Boolean(data);
-    },
+    mayOpenLinkTarget: (link, userId) =>
+      userMayOpenLinkTarget(admin, link, userId),
 
     async loadUserEmail(userId) {
       const { data, error } = await admin.auth.admin.getUserById(userId);

@@ -844,6 +844,12 @@ const mapReplaceError = (error: unknown): ServiceFailure | null => {
   ) {
     return serviceNotFound();
   }
+  if (isDocumentVersioningError(error) && error.code === "document_moved") {
+    return serviceConflict(
+      "The document was moved to another folder in the meantime. Try again.",
+      "DOCUMENT_MOVED",
+    );
+  }
   // The document's version changed after the check (DK-82 N4).
   if (isDocumentVersioningError(error) && error.code === "version_changed") {
     return REFUSALS.VERSION_CHANGED();
@@ -1088,6 +1094,8 @@ export const applyRedactionSuggestions = async (
         // Saved only while the checked version is still current: a change
         // after the check fails as out of date (DK-82 N4).
         expectedStoragePath: claim.storagePath,
+        // A rename or a move made meanwhile stays.
+        nameFromCurrent: ensurePdfFileName,
         uploaded: {
           storagePath,
           convertedStoragePath: null,

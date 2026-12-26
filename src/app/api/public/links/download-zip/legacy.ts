@@ -189,7 +189,11 @@ export const legacyZipDownloadGate: ZipDownloadGate = async ({
   }
 
   // Room status (Sprint 3): a disabled room returns no ZIP.
-  const roomUnavailable = await refuseUnavailableRoom(supabase, dataRoomId);
+  const roomUnavailable = await refuseUnavailableRoom(
+    supabase,
+    dataRoomId,
+    link.workspace_id,
+  );
   if (roomUnavailable) return roomUnavailable;
 
   // Fetch the room's whole folder and file lists. A ZIP is never built from
@@ -215,6 +219,7 @@ export const legacyZipDownloadGate: ZipDownloadGate = async ({
               "id, title, file_type, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id, folder_id",
             )
             .eq("data_room_id", dataRoomId)
+            .eq("workspace_id", link.workspace_id)
             .order("id", { ascending: true })
             .range(from, to),
         { maxRows: ROOM_LIST_MAX_ROWS },

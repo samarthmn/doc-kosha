@@ -16,7 +16,10 @@ import {
   isLinkAlcActive,
 } from "@/server/linkAlc";
 import { fetchAllRows, loadWholeLists } from "@/lib/pagedQuery";
-import { refuseUnavailableRoom } from "@/modules/public-links/server/accessDecision";
+import {
+  documentBelongsToLink,
+  refuseUnavailableRoom,
+} from "@/modules/public-links/server/accessDecision";
 import type { WatermarkGate } from "./handler";
 
 /**
@@ -49,7 +52,7 @@ export const legacyWatermarkGate: WatermarkGate = async ({
   const { data: linkRow, error: linkError } = await supabase
     .from("links" as never)
     .select(
-      "workspace_id, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, email_verification, watermark_id, open_once, revoked_at, expires_at, password_hash",
+      "workspace_id, data_room_id, apply_watermark, dynamic_watermark_email, dynamic_watermark_ip, dynamic_watermark_datetime, email_verification, watermark_id, open_once, revoked_at, expires_at, password_hash",
     )
     .eq("id", linkId)
     .eq(resourceColumn, resourceId)
@@ -59,6 +62,7 @@ export const legacyWatermarkGate: WatermarkGate = async ({
     (linkRow as
       | {
           workspace_id: string;
+          data_room_id: string | null;
           apply_watermark: boolean;
           dynamic_watermark_email?: boolean | null;
           dynamic_watermark_ip?: boolean | null;
@@ -101,7 +105,11 @@ export const legacyWatermarkGate: WatermarkGate = async ({
 
   // Room status (Sprint 3): a disabled room gets no watermark definition.
   if (dataRoomId) {
-    const roomUnavailable = await refuseUnavailableRoom(supabase, dataRoomId);
+    const roomUnavailable = await refuseUnavailableRoom(
+      supabase,
+      dataRoomId,
+      link.workspace_id,
+    );
     if (roomUnavailable) return roomUnavailable;
   }
 
@@ -109,19 +117,21 @@ export const legacyWatermarkGate: WatermarkGate = async ({
     return NextResponse.json({ apply: false }, { status: 200 });
   }
 
-  if (dataRoomId) {
-    const { data: doc } = await supabase
-      .from("documents")
-      .select("id, data_room_id, folder_id")
-      .eq("id", documentId)
-      .maybeSingle();
-    if (!doc || doc.data_room_id !== dataRoomId) {
-      return NextResponse.json(
-        { error: "Document not part of data room" },
-        { status: 403 },
-      );
-    }
+  const { data: doc } = await supabase
+    .from("documents")
+    .select("id, workspace_id, data_room_id, folder_id")
+    .eq("id", documentId)
+    .maybeSingle();
+  if (!doc || !documentBelongsToLink(link, doc)) {
+    return dataRoomId
+      ? NextResponse.json(
+          { error: "Document not part of data room" },
+          { status: 403 },
+        )
+      : NextResponse.json({ error: "Document not found" }, { status: 404 });
+  }
 
+  if (dataRoomId) {
     const alcActive = await isLinkAlcActive(supabase, linkId);
     if (alcActive) {
       const emailCookieName = getEmailCookieKey(

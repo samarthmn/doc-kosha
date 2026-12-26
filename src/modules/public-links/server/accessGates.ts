@@ -141,6 +141,20 @@ export const findNdaSignature = async (
   return data ?? null;
 };
 
+// --- Link and document ------------------------------------------------------
+
+/**
+ * Whether a link may serve this document: it is in the link's workspace and,
+ * when the link names a room, in that room. `resolve_public_link` applies the
+ * same rule in the database.
+ */
+export const documentBelongsToLink = (
+  link: { workspace_id: string; data_room_id: string | null },
+  document: { workspace_id: string | null; data_room_id: string | null },
+): boolean =>
+  document.workspace_id === link.workspace_id &&
+  (!link.data_room_id || document.data_room_id === link.data_room_id);
+
 // --- Room status ------------------------------------------------------------
 // The answers `resolve` gives for a missing and for a disabled room. Every
 // operation that returns bytes, URLs or content gives the same answers, on
@@ -209,15 +223,16 @@ export const roomStatusStatus = (reason: "missing" | "disabled"): number =>
 /**
  * The room-status gate for the legacy paths. It answers like the shared
  * decision: 404 for a missing room, 410 `ROOM_DISABLED` for a disabled one,
- * and null when the room is enabled. A rollback to `legacy` keeps the
- * restriction this way.
+ * and null when the room is enabled. A room of another workspace than the
+ * link's is missing. A rollback to `legacy` keeps the restriction this way.
  */
 export const refuseUnavailableRoom = async (
   supabase: ServiceClient,
   dataRoomId: string,
+  linkWorkspaceId: string,
   options: { publicLanguage?: PublicLanguage } = {},
 ): Promise<NextResponse | null> => {
-  const status = await loadRoomStatus(supabase, dataRoomId);
+  const status = await loadRoomStatus(supabase, dataRoomId, linkWorkspaceId);
   if (status.ok) return null;
   return NextResponse.json(
     roomStatusBody(status.reason, options.publicLanguage),

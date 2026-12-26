@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, SpinnerGap } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { BillingIntervalToggle } from "@/components/billing/BillingIntervalToggle";
+import { OverduePaymentNotice } from "@/components/billing/OverduePaymentNotice";
 import { PlanCard } from "@/components/billing/PlanCard";
 import { listedPaidFeatures } from "@/components/billing/paidFeatureListing";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,6 +17,7 @@ import { useGlobalStore } from "@/providers/globalStoreProvider";
 import { useInstalledPaidFeatures } from "@/hooks/useInstalledPaidFeatures";
 import { mapWorkspaceSubscriptionRow } from "@/modules/billing/subscriptionMapper";
 import { hasEntitlementNow } from "@/modules/billing/entitlements";
+import { SUBSCRIPTION_PAYMENT_OVERDUE_CODE } from "@/modules/billing/overduePayment";
 import {
   type DisplayPrices,
   getSharedDiscountPercent,
@@ -142,6 +144,19 @@ export const PlanPickerSection: React.FC<PlanPickerSectionProps> = ({
   const [savingPlanId, setSavingPlanId] = useState<PlanId | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  // How often Stripe's open payment stopped a plan choice.
+  const [overdueRefusals, setOverdueRefusals] = useState(0);
+  const isPaymentOverdue =
+    overdueRefusals > 0 ||
+    (activeSubscription?.provider === "stripe" &&
+      activeSubscription.status === "past_due");
+
+  /** True when the notice about the open payment answers this refusal. */
+  const handleOverduePayment = (code: string | undefined): boolean => {
+    if (code !== SUBSCRIPTION_PAYMENT_OVERDUE_CODE) return false;
+    setOverdueRefusals((count) => count + 1);
+    return true;
+  };
 
   useEffect(() => {
     if (currentBillingInterval) {
@@ -195,9 +210,11 @@ export const PlanPickerSection: React.FC<PlanPickerSectionProps> = ({
       const payload = (await res.json().catch(() => null)) as {
         subscription?: Tables<"workspace_subscriptions"> | null;
         error?: string;
+        code?: string;
       } | null;
 
       if (!res.ok) {
+        if (handleOverduePayment(payload?.code)) return false;
         const message =
           payload?.error ||
           "Unable to start your trial. Please try again in a moment.";
@@ -334,6 +351,7 @@ export const PlanPickerSection: React.FC<PlanPickerSectionProps> = ({
       const payload = (await res.json().catch(() => null)) as {
         url?: string;
         error?: string;
+        code?: string;
         message?: string;
         subscriptionRestored?: boolean;
         subscriptionUpdated?: boolean;
@@ -342,6 +360,7 @@ export const PlanPickerSection: React.FC<PlanPickerSectionProps> = ({
 
       if (!res.ok) {
         setCheckoutPending(false);
+        if (handleOverduePayment(payload?.code)) return;
         const message =
           payload?.error ||
           "Unable to start checkout. Please try again in a moment.";
@@ -537,6 +556,13 @@ export const PlanPickerSection: React.FC<PlanPickerSectionProps> = ({
           />
         </div>
       )}
+
+      {isPaymentOverdue ? (
+        <OverduePaymentNotice
+          workspaceId={workspaceId}
+          focusRequest={overdueRefusals}
+        />
+      ) : null}
 
       {isLoadingPlans ? (
         <div className={cn(isSettingsContext ? "space-y-4" : "space-y-6")}>

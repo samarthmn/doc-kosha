@@ -6,7 +6,18 @@ import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import type { TablesInsert } from "@/types/generated/supabase";
 import { syncWorkspaceDataRoomLimits } from "@/modules/billing/workspaceLimitEnforcer";
 import { getStripeConfig } from "@/modules/billing/server/stripeClient";
-import { getOrCreateStripeCustomerForWorkspace } from "@/modules/billing/server/subscriptionSync";
+import {
+  getOrCreateStripeCustomerForWorkspace,
+  readWorkspaceSubscription,
+} from "@/modules/billing/server/subscriptionSync";
+import {
+  endWorkspaceSubscriptions,
+  findOpenSubscriptions,
+} from "@/modules/billing/server/openSubscriptions";
+import {
+  SUBSCRIPTION_PAYMENT_OVERDUE_CODE,
+  SUBSCRIPTION_PAYMENT_OVERDUE_MESSAGE,
+} from "@/modules/billing/overduePayment";
 import {
   persistTrialMetadataToCustomer,
   resolveTrialEligibility,
@@ -73,6 +84,8 @@ export async function POST(req: NextRequest) {
     }
 
     const admin = createSupabaseServiceClient();
+    const stored = await readWorkspaceSubscription(workspaceId);
+    const storedSubscriptionId = stored?.provider_subscription_id ?? null;
 
     if (planId === "free") {
       if (shouldStartTrial) {
@@ -172,6 +185,43 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      // The old subscription ends at Stripe before the workspace moves to
+      // Free, so nothing is charged later. If that fails, nothing changes.
+      const storedCustomerId = stored?.provider_customer_id ?? null;
+      if (storedSubscriptionId || storedCustomerId) {
+        let outcome: Awaited<ReturnType<typeof endWorkspaceSubscriptions>>;
+        try {
+          outcome = await endWorkspaceSubscriptions(getStripeConfig().stripe, {
+            workspaceId,
+            customerId: storedCustomerId,
+            storedSubscriptionId,
+          });
+        } catch (err) {
+          console.error(
+            "[subscription] could not end the subscription before Free",
+            { workspaceId, subscriptionId: storedSubscriptionId, err },
+          );
+          return NextResponse.json(
+            {
+              error:
+                "We couldn't cancel your current subscription, so the Free plan was not started. Please try again in a moment.",
+              code: "SUBSCRIPTION_CANCEL_FAILED",
+            },
+            { status: 502 },
+          );
+        }
+        if (outcome === "active") {
+          return NextResponse.json(
+            {
+              error:
+                "This workspace has a paid subscription. Choose the same plan again to restore access.",
+              code: "SUBSCRIPTION_ACTIVE",
+            },
+            { status: 409 },
+          );
+        }
+      }
+
       const nowIso = new Date().toISOString();
       const payload: TablesInsert<"workspace_subscriptions"> = {
         workspace_id: workspaceId,
@@ -245,6 +295,20 @@ export async function POST(req: NextRequest) {
         user.email,
       );
       providerCustomerId = customerId;
+
+      const { live, overdue } = await findOpenSubscriptions(stripe, {
+        customerId,
+        storedSubscriptionId,
+      });
+      if (overdue && !live) {
+        return NextResponse.json(
+          {
+            error: SUBSCRIPTION_PAYMENT_OVERDUE_MESSAGE,
+            code: SUBSCRIPTION_PAYMENT_OVERDUE_CODE,
+          },
+          { status: 409 },
+        );
+      }
 
       const eligibility = await resolveTrialEligibility(stripe, customerId);
       if (!eligibility.eligible) {

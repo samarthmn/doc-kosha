@@ -465,6 +465,7 @@ const planRun = async (
   const supabase = createSupabaseServiceClient();
   const selected = await loadRoomZipSelection({
     supabase,
+    workspaceId: payload.workspaceId,
     dataRoomId: payload.dataRoomId,
     roomName: access.roomName,
     scope: payload.scope,

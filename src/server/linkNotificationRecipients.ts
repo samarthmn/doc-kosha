@@ -1,3 +1,5 @@
+import type { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+
 /** Why this person gets a link's email; the email says so in words. */
 export type LinkNotificationRecipientRole =
   "link_creator" | "workspace_creator" | "link_and_workspace_creator";
@@ -8,20 +10,62 @@ type LinkNotificationRecipient = {
   role: LinkNotificationRecipientRole;
 };
 
+/** The link and what it shares. */
+export type NotificationLink = {
+  workspaceId: string;
+  documentId: string | null;
+  dataRoomId: string | null;
+  createdBy: string | null;
+};
+
 type LinkNotificationRecipientLookups = {
-  isWorkspaceMember: (workspaceId: string, userId: string) => Promise<boolean>;
+  /** Whether the person may open the link's document or room now. */
+  mayOpenLinkTarget: (
+    link: NotificationLink,
+    userId: string,
+  ) => Promise<boolean>;
   loadUserEmail: (userId: string) => Promise<string | null>;
+};
+
+type LinkTargetRightsClient = {
+  rpc: (
+    fn: "user_can_read_link_target",
+    args: {
+      p_user_id: string;
+      p_workspace_id: string;
+      p_document_id: string | null;
+      p_data_room_id: string | null;
+    },
+  ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+};
+
+/** `mayOpenLinkTarget` read with the service client: a job has no session. */
+export const userMayOpenLinkTarget = async (
+  admin: ReturnType<typeof createSupabaseServiceClient>,
+  link: NotificationLink,
+  userId: string,
+): Promise<boolean> => {
+  const { data, error } = await (
+    admin as unknown as LinkTargetRightsClient
+  ).rpc("user_can_read_link_target", {
+    p_user_id: userId,
+    p_workspace_id: link.workspaceId,
+    p_document_id: link.documentId,
+    p_data_room_id: link.dataRoomId,
+  });
+  if (error) throw error;
+  return data === true;
 };
 
 /**
  * Who gets a link's view alerts and feedback emails: the link's creator
- * (while still a member) and the workspace's creator, one email each; one
- * email when they are the same person. People without an email are left out.
+ * (while they may open its document or room) and the workspace's creator, one
+ * email each; one email when they are the same person. People without an email
+ * are left out.
  */
 export const resolveLinkNotificationRecipients = async (
   args: {
-    workspaceId: string;
-    linkCreatedBy: string | null;
+    link: NotificationLink;
     workspaceCreatedBy: string;
   },
   lookups: LinkNotificationRecipientLookups,
@@ -30,17 +74,18 @@ export const resolveLinkNotificationRecipients = async (
     userId: string;
     role: LinkNotificationRecipientRole;
   }> = [];
-  if (args.linkCreatedBy && args.linkCreatedBy === args.workspaceCreatedBy) {
+  const linkCreatedBy = args.link.createdBy;
+  if (linkCreatedBy && linkCreatedBy === args.workspaceCreatedBy) {
     candidates.push({
-      userId: args.linkCreatedBy,
+      userId: linkCreatedBy,
       role: "link_and_workspace_creator",
     });
   } else {
     if (
-      args.linkCreatedBy &&
-      (await lookups.isWorkspaceMember(args.workspaceId, args.linkCreatedBy))
+      linkCreatedBy &&
+      (await lookups.mayOpenLinkTarget(args.link, linkCreatedBy))
     ) {
-      candidates.push({ userId: args.linkCreatedBy, role: "link_creator" });
+      candidates.push({ userId: linkCreatedBy, role: "link_creator" });
     }
     candidates.push({
       userId: args.workspaceCreatedBy,

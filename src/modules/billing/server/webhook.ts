@@ -2,11 +2,8 @@ import type { ExtensionBillingEvent } from "@dockosha/extension-api";
 import Stripe from "stripe";
 
 import { getStripeConfig } from "./stripeClient";
-import {
-  buildWorkspaceSubscriptionPayload,
-  findWorkspaceIdByCustomerId,
-  upsertWorkspaceSubscription,
-} from "./subscriptionSync";
+import { applyReportedSubscription } from "./applySubscription";
+import { findWorkspaceIdByCustomerId } from "./subscriptionSync";
 import {
   persistTrialMetadataToCustomer,
   markCustomerHadSubscription,
@@ -183,11 +180,15 @@ const maybeSendSubscriptionActivatedEmail = async (args: {
   }
 };
 
+/**
+ * Returns the workspace that uses the subscription, or null when the message
+ * changed no workspace (for example one about a replaced subscription).
+ */
 const handleSubscriptionLike = async (
   subscription: Stripe.Subscription,
   mode: StripeMode,
   stripe: Stripe,
-) => {
+): Promise<string | null> => {
   // Always persist billing metadata to customer (even if workspace doesn't exist)
   // This ensures trial tracking survives workspace deletion
   await persistBillingMetadataToCustomer(stripe, subscription);
@@ -198,7 +199,7 @@ const handleSubscriptionLike = async (
       "[stripe-webhook] missing workspace_id for subscription",
       subscription.id,
     );
-    return;
+    return null;
   }
 
   const workspace = await getWorkspaceSummary(workspaceId);
@@ -207,22 +208,26 @@ const handleSubscriptionLike = async (
       "[stripe-webhook] workspace no longer exists, skipping subscription upsert",
       { workspaceId, subscriptionId: subscription.id },
     );
-    return;
+    return null;
   }
 
-  const admin = createSupabaseServiceClient();
-  const { data: previousSubscription } = await admin
-    .from("workspace_subscriptions")
-    .select("status, plan_id, billing_interval, provider_subscription_id")
-    .eq("workspace_id", workspaceId)
-    .maybeSingle();
-
-  const payload = buildWorkspaceSubscriptionPayload(
+  const {
+    applied,
+    previous: previousSubscription,
+    saved: payload,
+  } = await applyReportedSubscription({
+    stripe,
+    mode,
     workspaceId,
     subscription,
-    mode,
-  );
-  await upsertWorkspaceSubscription(payload);
+  });
+  if (!applied || !payload) {
+    console.info(
+      "[stripe-webhook] subscription is not the workspace's current one, skipping",
+      { workspaceId, subscriptionId: subscription.id },
+    );
+    return null;
+  }
 
   if (
     payload.status === "active" &&
@@ -262,6 +267,8 @@ const handleSubscriptionLike = async (
       dedupeSuffix: payload.updated_at ?? new Date().toISOString(),
     });
   }
+
+  return workspaceId;
 };
 
 /**
@@ -304,8 +311,11 @@ export const processStripeWebhookEvent = async (event: Stripe.Event) => {
       if (subscriptionId) {
         const subscription =
           await stripe.subscriptions.retrieve(subscriptionId);
-        const workspaceId = await resolveWorkspaceId(subscription);
-        await handleSubscriptionLike(subscription, mode, stripe);
+        const workspaceId = await handleSubscriptionLike(
+          subscription,
+          mode,
+          stripe,
+        );
         if (event.type === "invoice.payment_failed" && workspaceId) {
           await sendPaymentFailedLifecycleEmail({
             workspaceId,

@@ -53,6 +53,18 @@ export const resolveEffectivePreviousVersionLimit = (
   return typeof planLimit === "number" ? planLimit : configuredPreviousVersions;
 };
 
+/** What the workspace's plan means for a file that is replaced now. */
+export const getWorkspaceVersionPolicy = async (
+  workspaceId: string,
+): Promise<{ workspaceIsFree: boolean; keepsPreviousVersion: boolean }> => {
+  const planId = await getWorkspacePlanId(workspaceId);
+  return {
+    workspaceIsFree: (planId ?? "free") === "free",
+    // One is the lowest number a workspace can configure.
+    keepsPreviousVersion: resolveEffectivePreviousVersionLimit(planId, 1) > 0,
+  };
+};
+
 export const throwVersionHistoryUpgradeRequired = (): never => {
   const err = new Error("Version history requires a paid plan");
   err.name = "PLAN_UPGRADE_REQUIRED";
@@ -222,6 +234,10 @@ export const getConflictResolution = async (params: {
   });
 };
 
+/** Leaves the folder and room alone, and an unchanged name too. */
+const nameInPlace = (currentTitle: string, title: string) =>
+  title === currentTitle ? {} : { title, expectedTitle: currentTitle };
+
 export const replaceWithVersioning = async (params: {
   workspaceId: string;
   documentId: string;
@@ -242,6 +258,12 @@ export const replaceWithVersioning = async (params: {
    * otherwise it throws `version_changed` and saves nothing.
    */
   expectedStoragePath?: string;
+  /**
+   * Set when the new file is made from the current one (a redaction): the
+   * document stays where it is, and its name is this function of the name it
+   * has when the file is saved. `uploaded.title` and `folderId` are not used.
+   */
+  nameFromCurrent?: (currentTitle: string) => string;
 }) => {
   await runVersioningPreMutation(() =>
     cleanupExpiredPrunedMetadata({
@@ -274,6 +296,18 @@ export const replaceWithVersioning = async (params: {
     throw new DocumentVersioningError(
       "document_scope_mismatch",
       "Document scope mismatch",
+    );
+  }
+  // A replacement never moves a document: the new file must have been
+  // uploaded to the folder the document is in now. A file made from the
+  // current one stays with its document and names no folder.
+  if (
+    !params.nameFromCurrent &&
+    (document.folder_id ?? null) !== (params.uploaded.folderId ?? null)
+  ) {
+    throw new DocumentVersioningError(
+      "document_moved",
+      "The document is not in the destination folder",
     );
   }
 
@@ -325,20 +359,26 @@ export const replaceWithVersioning = async (params: {
     throw err;
   }
 
+  const placement = params.nameFromCurrent
+    ? nameInPlace(document.title, params.nameFromCurrent(document.title))
+    : {
+        title: params.uploaded.title,
+        folderId: params.uploaded.folderId,
+        dataRoomId: params.uploaded.dataRoomId,
+      };
+
   if (effectiveMaxPreviousVersions === 0) {
     const updatedDocument = await runVersioningPreMutation(() =>
       updateDocumentCurrentFromUpload({
         documentId: document.id,
         workspaceId: document.workspace_id,
-        title: params.uploaded.title,
+        ...placement,
         fileType: params.uploaded.fileType,
         storagePath: params.uploaded.storagePath,
         convertedStoragePath: params.uploaded.convertedStoragePath,
         conversionStatus: params.uploaded.conversionStatus,
         sizeBytes: params.uploaded.sizeBytes,
         numPages: params.uploaded.numPages,
-        folderId: params.uploaded.folderId,
-        dataRoomId: params.uploaded.dataRoomId,
         expectedStoragePath,
       }),
     );
@@ -377,15 +417,13 @@ export const replaceWithVersioning = async (params: {
       updateDocumentCurrentFromUpload({
         documentId: document.id,
         workspaceId: document.workspace_id,
-        title: params.uploaded.title,
+        ...placement,
         fileType: params.uploaded.fileType,
         storagePath: params.uploaded.storagePath,
         convertedStoragePath: params.uploaded.convertedStoragePath,
         conversionStatus: params.uploaded.conversionStatus,
         sizeBytes: params.uploaded.sizeBytes,
         numPages: params.uploaded.numPages,
-        folderId: params.uploaded.folderId,
-        dataRoomId: params.uploaded.dataRoomId,
         expectedStoragePath,
       }),
     );

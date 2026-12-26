@@ -9,12 +9,19 @@ import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { assertDocumentUploadAllowed } from "@/modules/billing/server/planGuards";
 import { replaceWithVersioning } from "@/modules/document-versioning";
+import {
+  REDACTION_SOURCE_CHANGED,
+  REDACTION_SOURCE_REQUIRED,
+} from "@/modules/documents/redactionSource";
+import { ensurePdfFileName } from "@/modules/documents/redactionNaming";
+import { storedSourcePathSchema } from "@/modules/document-versioning/server/schemas";
 import { recordDocumentFileChange } from "@/modules/documents/server/documentLifecycle";
 import {
   isDocumentVersioningError,
   VersioningPreMutationConflictError,
 } from "@/modules/document-versioning/server/errors";
 import { runExtensionHook } from "@/extensions/server";
+import { findSiblingTitleConflict } from "@/server/documentMetadataMutation";
 import { admitDocumentProcessingJob } from "@/server/documentProcessingQueue";
 import { resolveMultipartAccessWithRetry } from "@/server/storage/multipartAccess";
 import {
@@ -92,6 +99,12 @@ const finishUploadRequestSchema = z.object({
    */
   purpose: z.enum(["upload", "redaction"]).optional().default("upload"),
   numPages: z.number().int().positive().max(100_000).nullable().optional(),
+  /**
+   * The document's file that was redacted. Required for `redaction`: the
+   * result, over its document or as a copy, is saved only while that file is
+   * still current.
+   */
+  expectedStoragePath: storedSourcePathSchema.optional(),
 });
 
 type FinishUploadRequest = z.infer<typeof finishUploadRequestSchema>;
@@ -642,10 +655,23 @@ const finishClaimedUpload = async (params: {
     );
   }
 
+  // A redaction is made from one exact file. Saved over its document, the
+  // document keeps the folder it is in, which may no longer be the one in the
+  // storage path.
+  const redactsInPlace = replacing && request.purpose === "redaction";
+  if (request.purpose === "redaction" && !request.expectedStoragePath) {
+    const { status, code, error } = REDACTION_SOURCE_REQUIRED;
+    return refuse(failure(status, code, error));
+  }
+
   // Destination folder or room in this workspace.
   const destinationCheck =
     access.kind === "session"
-      ? await checkDestination(access.supabase, workspaceId, destination)
+      ? await checkDestination(
+          access.supabase,
+          workspaceId,
+          redactsInPlace ? { ...destination, folderId: null } : destination,
+        )
       : await checkCallerDestination(access.caller, destination);
   if (!destinationCheck.ok) {
     return destinationCheck.unavailable
@@ -736,6 +762,23 @@ const finishClaimedUpload = async (params: {
       : refuse(response);
   }
 
+  // A redacted copy is saved only while its source is still a document's
+  // current file. A replacement is checked by its own update.
+  if (
+    request.purpose === "redaction" &&
+    request.expectedStoragePath &&
+    !replacing
+  ) {
+    const sourceDocumentId = await findDocumentByStoragePath({
+      workspaceId,
+      storagePath: request.expectedStoragePath,
+    });
+    if (!sourceDocumentId) {
+      const { status, code, error } = REDACTION_SOURCE_CHANGED;
+      return refuse(failure(status, code, error));
+    }
+  }
+
   // Record the document.
   const shouldProcess =
     request.purpose === "upload" &&
@@ -802,6 +845,12 @@ const finishClaimedUpload = async (params: {
       title: intent.filename,
       fileType: extension,
       destination,
+      ...(redactsInPlace
+        ? {
+            expectedStoragePath: request.expectedStoragePath,
+            nameFromCurrent: ensurePdfFileName,
+          }
+        : {}),
     });
     if (!replaced.ok) {
       if (replaced.kind === "refused") return refuse(replaced.response);
@@ -827,6 +876,27 @@ const finishClaimedUpload = async (params: {
       replacedFile = { previousStoragePath: replaced.previousStoragePath };
     }
   } else {
+    // One document per name in a folder. A replacement carries its document's
+    // id; everything else needs a free name.
+    const sibling = await findSiblingTitleConflict({
+      client: access.supabase,
+      workspaceId,
+      dataRoomId: destination.dataRoomId,
+      folderId: destination.folderId,
+      excludeDocumentId: "00000000-0000-0000-0000-000000000000",
+      title: intent.filename,
+    });
+    if (!sibling.ok) return unavailable();
+    if (sibling.hasConflict) {
+      return refuse(
+        failure(
+          409,
+          "DOCUMENT_NAME_TAKEN",
+          "A document with this name already exists in this location.",
+        ),
+      );
+    }
+
     const { data: inserted, error: insertError } = await access.supabase
       .from("documents")
       .insert({
@@ -1201,11 +1271,16 @@ const recordReplacement = async (params: {
   title: string;
   fileType: string;
   destination: UploadDestination;
+  /** See `replaceWithVersioning`. */
+  expectedStoragePath?: string;
+  nameFromCurrent?: (currentTitle: string) => string;
 }): Promise<ReplacementResult> => {
   try {
     const result = await replaceWithVersioning({
       workspaceId: params.workspaceId,
       documentId: params.documentId,
+      expectedStoragePath: params.expectedStoragePath,
+      nameFromCurrent: params.nameFromCurrent,
       uploaded: {
         storagePath: params.storagePath,
         convertedStoragePath: null,
@@ -1228,7 +1303,9 @@ const recordReplacement = async (params: {
       ok: true,
       document: {
         id: updated?.id ?? params.documentId,
-        folderId: updated?.folder_id ?? params.destination.folderId,
+        folderId: updated
+          ? (updated.folder_id ?? null)
+          : params.destination.folderId,
         dataRoomId: updated?.data_room_id ?? params.destination.dataRoomId,
         conversionStatus: updated?.conversion_status ?? params.conversionStatus,
       },
@@ -1262,6 +1339,25 @@ const recordReplacement = async (params: {
           "DOCUMENT_DELETION_IN_PROGRESS",
           "This document is currently being deleted.",
         ),
+      };
+    }
+    if (isDocumentVersioningError(error) && error.code === "document_moved") {
+      return {
+        ok: false,
+        kind: "refused",
+        response: failure(
+          409,
+          "REPLACEMENT_MOVED",
+          "The file to replace is no longer in this folder.",
+        ),
+      };
+    }
+    if (isDocumentVersioningError(error) && error.code === "version_changed") {
+      const refusal = REDACTION_SOURCE_CHANGED;
+      return {
+        ok: false,
+        kind: "refused",
+        response: failure(refusal.status, refusal.code, refusal.error),
       };
     }
     if (

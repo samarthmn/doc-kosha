@@ -9,19 +9,19 @@ import { getEngineProvider } from "./provider";
 const ADAPTER = "@samarthmn/dockosha-provider-docyantra";
 const FONTS = "@samarthmn/doc-yantra-fonts";
 const ENGINES = ["@samarthmn/doc-yantra", "@samarthmn/doc-yantra-office"];
-const VERSION = "0.0.29";
-// The four 0.0.29 integrity values, each equal to
-// `npm view <package>@0.0.29 dist.integrity` on npmjs.com for the package it
+const VERSION = "0.0.30";
+// The four 0.0.30 integrity values, each equal to
+// `npm view <package>@0.0.30 dist.integrity` on npmjs.com for the package it
 // is keyed by, so a lockfile change can never swap the released bytes.
 const LOCKED_INTEGRITY: Record<string, string> = {
   [ADAPTER]:
-    "sha512-Uzy50B7qvBQ9XNirx3MMgg0yhuVYijPeqKoKRaHhOU18rKxKRGigtS96855/4LtqIGrseYJEYuABhs66y59E/g==",
+    "sha512-HQK4NS8astoKBFbD+YqdsH4dckMXx5YDUehrg0GhChkvXIoLyL9c0fLwTbXv4iOm7+Tu+b0+7iD4Toh9auFWOQ==",
   [FONTS]:
-    "sha512-S5GWxCpsg5NXjmgYktN4PEVho/izS51HHQ6tQGoWUwgFPv2dNw1eo9DUv0JI/qX30rieqpEbZo4IZXf6RfsGdQ==",
+    "sha512-0Px4sD427XfiOOnrcFB5DdXOm4iaYdS1G+Vvs21wMXJ+WevQX722JSpSk9JwPcpcJ96mVrKF+IkiZyxOdYXXLw==",
   [ENGINES[0]]:
-    "sha512-6i8qkwhnO/PCKEsmYCGfKlmtmgsO5gZTXOGtWuVM1aUJHX5k3KJ3BVpL2wwXnyZIJlerzKoklkLAZErSnf1DAQ==",
+    "sha512-fzJf8wb5smnGcgjUy7TZYj+HAakJKMkd+YWbI0uSErn+eTR5/ZiISK6shXji+JKFSxICiIYDnM7Mz78D4B7yfw==",
   [ENGINES[1]]:
-    "sha512-aN5Cd0aTLVddcni1yNTq9gGd92tds7bCtSKFN8NkK5pvM9IzOk5CDzeEbSGIwuYe3cdZuS8ZAheOItpSIMKuDw==",
+    "sha512-87HuQ/hdfeDkO/b1FB8a1SCt95W24EONho9sRbtr0j6GlnX9brkDPw4STbz0WZAhF1JyW0utD1MH5n65um4iug==",
 };
 const NPMJS_REGISTRY = "https://registry.npmjs.org/";
 // Built from parts so that this file never names the retired registry or its

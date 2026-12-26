@@ -80,6 +80,10 @@ import {
   writeDocumentsClientCache,
 } from "@/modules/documents/clientCache";
 import {
+  getUploadedCount,
+  subscribeToUploadEnd,
+} from "@/modules/documents/uploadedDocuments";
+import {
   parseDeleteDocumentSelectionResponse,
   type DeleteDocumentSelectionSuccess,
 } from "@/modules/documents/deleteSelectionClient";
@@ -223,6 +227,11 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   const [listLoadFailed, setListLoadFailed] = useState<boolean>(false);
   // The latest list load; a newer load or leaving the page aborts it.
   const listLoadRef = React.useRef<AbortController | null>(null);
+  // The scope's uploaded count when the shown list was loaded; a higher count
+  // now means files were added since.
+  const loadedUploadedCountRef = React.useRef<number>(
+    cachedDocumentsState?.uploadedCount ?? 0,
+  );
   const [documents, setDocuments] = useState<DocumentType[]>(
     () => cachedDocumentsState?.documents ?? [],
   );
@@ -569,6 +578,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
         setIsLoading(true);
         setListLoadFailed(false);
       }
+      const uploadedCount = getUploadedCount(dataRoomId);
       // A room's lists, or the workspace's lists outside any room.
       const roomOperator = dataRoomId ? "eq" : "is";
       const roomValue = dataRoomId ?? null;
@@ -607,51 +617,22 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
           workspacesPromise,
         ]);
         if (!isLatestLoad()) return [];
-        const normalizeTitle = (value: string): string =>
-          (value ?? "").trim().toLowerCase();
-        const dedupeDocs = (
-          rows: Tables<"documents">[],
-        ): Tables<"documents">[] => {
-          const byKey = new Map<string, Tables<"documents">>();
-          for (const row of rows) {
-            const scopeKey = row.data_room_id ?? "workspace";
-            const folderKey = row.folder_id ?? "root";
-            const titleKey = normalizeTitle(row.title);
-            const key = `${scopeKey}|${folderKey}|${titleKey}`;
-            const existing = byKey.get(key);
-            if (!existing) {
-              byKey.set(key, row);
-              continue;
-            }
-            const existingTime = new Date(
-              existing.updated_at ?? existing.created_at,
-            ).getTime();
-            const rowTime = new Date(
-              row.updated_at ?? row.created_at,
-            ).getTime();
-            if (Number.isFinite(rowTime) && rowTime >= existingTime) {
-              byKey.set(key, row);
-            }
-          }
-          return Array.from(byKey.values());
-        };
-
-        const nextDocs = dedupeDocs(docs);
-        const nextFolders = folders;
         const nextWorkspaces = scopeKind === "workspace" ? wss || [] : [];
+        loadedUploadedCountRef.current = uploadedCount;
         setListLoadFailed(false);
-        setDocuments(nextDocs);
-        setFolderList(nextFolders);
+        setDocuments(docs);
+        setFolderList(folders);
         setWorkspaces(nextWorkspaces);
         if (documentsCacheKey) {
           writeDocumentsClientCache(documentsCacheKey, {
-            documents: nextDocs,
-            folders: nextFolders,
+            documents: docs,
+            folders,
             workspaces: nextWorkspaces,
+            uploadedCount,
           });
         }
         void refetchUsage();
-        return nextDocs;
+        return docs;
       } catch (error) {
         // A load replaced by a newer one, or abandoned on leaving the page,
         // changes nothing.
@@ -694,9 +675,33 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   } = useRecentlyAddedRows();
 
   useEffect(() => {
-    if (hasCachedDocumentsState) return;
+    if (hasCachedDocumentsState) {
+      // Files that finished uploading while this room was closed.
+      if (loadedUploadedCountRef.current !== getUploadedCount(dataRoomId)) {
+        void refresh({ silent: true });
+      }
+      return;
+    }
     void refresh();
-  }, [hasCachedDocumentsState, refresh]);
+  }, [dataRoomId, hasCachedDocumentsState, refresh]);
+
+  // The upload may have been started before this page was opened, so the page
+  // listens to the queue and not to its own upload dialog.
+  useEffect(
+    () =>
+      subscribeToUploadEnd(dataRoomId, () => {
+        const shownIds = new Set(documents.map((doc) => doc.id));
+        void refresh({ silent: true }).then((nextDocs) => {
+          if (isLoading) return;
+          markRowsRecentlyAdded(
+            nextDocs
+              .filter((doc) => !shownIds.has(doc.id))
+              .map((doc) => doc.id),
+          );
+        });
+      }),
+    [dataRoomId, documents, isLoading, markRowsRecentlyAdded, refresh],
+  );
 
   useEffect(() => {
     if (!documentsCacheKey) return;
@@ -705,6 +710,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
       documents,
       folders: folderList,
       workspaces,
+      uploadedCount: loadedUploadedCountRef.current,
     });
   }, [
     documents,
@@ -1788,18 +1794,17 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
     const { data: userRes } = await supabase.auth.getUser();
     const userId = userRes.user?.id;
     if (!userId || !resolvedWorkspaceId) return;
-    // optional client-side duplicate check within current parent
     const dup = folderList.some(
       (f) =>
         (f.parent_folder_id || null) === (baseFolderId || null) &&
-        f.name === name,
+        f.name.toLowerCase() === name.toLowerCase(),
     );
+    // The line stays open with the name in it, so the person can change it.
     if (dup) {
-      setIsCreatingFolder(false);
-      setNewFolderName("");
+      showError("A folder with this name already exists in this location.");
       return;
     }
-    const { data: inserted } = await supabase
+    const { data: inserted, error } = await supabase
       .from("folders")
       .insert({
         workspace_id: resolvedWorkspaceId,
@@ -1812,9 +1817,15 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
         "id, workspace_id, parent_folder_id, name, created_by, created_at",
       )
       .single();
-    if (inserted) {
-      setFolderList((prev) => [inserted as unknown as FolderType, ...prev]);
+    if (error || !inserted) {
+      showError(
+        error?.code === "23505"
+          ? "A folder with this name already exists in this location."
+          : "Unable to create folder",
+      );
+      return;
     }
+    setFolderList((prev) => [inserted as unknown as FolderType, ...prev]);
     setIsCreatingFolder(false);
     setNewFolderName("");
   };
@@ -3944,15 +3955,6 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
         workspaceId={resolvedWorkspaceId}
         initialFiles={stagedUploadFiles}
         defaultFolderId={currentFolder === "root" ? null : currentFolder}
-        onUploaded={() => {
-          const prevIds = new Set(documents.map((doc) => doc.id));
-          void refresh({ silent: true }).then((nextDocs) => {
-            const added = nextDocs
-              .filter((doc) => !prevIds.has(doc.id))
-              .map((doc) => doc.id);
-            markRowsRecentlyAdded(added);
-          });
-        }}
         dataRoomId={dataRoomId}
         rootLabel={rootBreadcrumbLabel}
         canUpload={!isStorageAtOrAboveLimit}

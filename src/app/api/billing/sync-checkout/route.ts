@@ -3,10 +3,7 @@ import { z } from "zod";
 
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { getStripeConfig } from "@/modules/billing/server/stripeClient";
-import {
-  buildWorkspaceSubscriptionPayload,
-  upsertWorkspaceSubscription,
-} from "@/modules/billing/server/subscriptionSync";
+import { applyReportedSubscription } from "@/modules/billing/server/applySubscription";
 import { buildGoogleAdsPurchaseConversion } from "@/modules/billing/googleAdsPurchase";
 
 const RequestSchema = z.object({
@@ -97,12 +94,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const payload = buildWorkspaceSubscriptionPayload(
+    const { saved } = await applyReportedSubscription({
+      stripe,
+      mode,
       workspaceId,
       subscription,
-      mode,
-    );
-    const upserted = await upsertWorkspaceSubscription(payload);
+    });
     const googleAdsPurchase = buildGoogleAdsPurchaseConversion({
       id: session.id,
       mode: session.mode,
@@ -111,7 +108,7 @@ export async function POST(req: NextRequest) {
       currency: session.currency,
     });
 
-    return NextResponse.json({ subscription: upserted, googleAdsPurchase });
+    return NextResponse.json({ subscription: saved, googleAdsPurchase });
   } catch (err) {
     console.error("[billing/sync-checkout] error", err);
     return NextResponse.json({ error: "Server error" }, { status: 500 });

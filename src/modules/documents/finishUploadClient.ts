@@ -64,6 +64,8 @@ export const requestServerUploadFinish = async (params: {
   intentToken: string | null | undefined;
   purpose?: "upload" | "redaction";
   numPages?: number | null;
+  /** The file a redaction was made from. Required for `redaction`. */
+  expectedStoragePath?: string;
   signal?: AbortSignal;
 }): Promise<ServerUploadFinish> => {
   const body = JSON.stringify({
@@ -72,6 +74,7 @@ export const requestServerUploadFinish = async (params: {
     intentToken: params.intentToken ?? "",
     purpose: params.purpose ?? "upload",
     numPages: params.numPages ?? null,
+    expectedStoragePath: params.expectedStoragePath,
   });
 
   let last: ServerUploadFinish = {

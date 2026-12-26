@@ -23,6 +23,7 @@ import {
   ROOM_LIST_MAX_ROWS,
 } from "@/lib/pagedQuery";
 import {
+  documentBelongsToLink,
   filterRoomLinkContent,
   type ResolveAccess,
   type ResolveDocumentAccess,
@@ -330,11 +331,11 @@ const serveDocument = async (
       const { data: doc, error: docError } = await supabase
         .from("documents")
         .select(
-          "id, title, file_type, num_pages, storage_path, converted_storage_path, conversion_status, workspace_id",
+          "id, title, file_type, num_pages, storage_path, converted_storage_path, conversion_status, workspace_id, data_room_id",
         )
         .eq("id", documentId)
         .maybeSingle();
-      if (docError || !doc) {
+      if (docError || !doc || !documentBelongsToLink(link, doc)) {
         return NextResponse.json(
           { error: "Document not found", code: "NOT_FOUND" },
           { status: 404 },
@@ -453,7 +454,7 @@ const serveDocument = async (
         const { data: currentDocument, error: currentDocumentError } =
           await supabase
             .from("documents")
-            .select("id")
+            .select("id, workspace_id, data_room_id")
             .eq("id", documentId)
             .maybeSingle();
         if (currentDocumentError) {
@@ -465,6 +466,15 @@ const serveDocument = async (
           return NextResponse.json(
             {
               error: "Document not found",
+              code: "NOT_FOUND",
+              public_language: publicLanguage,
+            },
+            { status: 404 },
+          );
+        } else if (!documentBelongsToLink(link, currentDocument)) {
+          return NextResponse.json(
+            {
+              error: "Link not found",
               code: "NOT_FOUND",
               public_language: publicLanguage,
             },
@@ -611,6 +621,7 @@ const serveDataRoom = async (
               .from("documents")
               .select("id, title, file_type, size_bytes, folder_id")
               .eq("data_room_id", resolvedDataRoomId)
+              .eq("workspace_id", link.workspace_id)
               .order("id", { ascending: true })
               .range(from, to),
           { maxRows: ROOM_LIST_MAX_ROWS },

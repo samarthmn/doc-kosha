@@ -2,8 +2,8 @@
 // same version are applied at the same moment, with the workspace keeping its
 // default one previous version. One apply wins and saves a new current file;
 // the other is refused as out of date. The file both started from must stay
-// in the version history, once. Applying checks the redacted text, which needs a
-// DocYantra build newer than the locked release, so this is tagged @engine.
+// in the version history, once. Applying checks the redacted text with the
+// engine's page reading (DocYantra 0.0.30 or later).
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -77,7 +77,7 @@ const approvedSet = async (
   return body.setId;
 };
 
-test("two redaction applies on one version at the same moment keep the previous version once (DK-82 F5) @engine", async ({
+test("two redaction applies on one version at the same moment keep the previous version once (DK-82 F5)", async ({
   page,
 }) => {
   test.setTimeout(420_000);

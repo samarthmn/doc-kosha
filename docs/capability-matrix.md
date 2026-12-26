@@ -11,7 +11,7 @@ Public License, version 3 (AGPL-3.0-or-later)**, and it builds and runs on its
 own, without any add-on. Enterprise licensing is available only through a
 separate signed agreement; see [Commercial Licensing](../COMMERCIAL-LICENSING.md).
 DocKosha Cloud is the supported managed product. Self-hosting is available at
-your own risk without official support. DocYantra, the mandatory direct `0.0.29`
+your own risk without official support. DocYantra, the mandatory direct `0.0.30`
 dependency, is open source under AGPL-3.0-or-later and installs from npmjs.com.
 
 ## Core capabilities

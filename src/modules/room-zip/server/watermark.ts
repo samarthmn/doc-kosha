@@ -90,6 +90,7 @@ export const resolveRoomZipWatermark = async (params: {
       .from("watermarks")
       .select("*")
       .eq("id", link.watermark_id)
+      .eq("workspace_id", link.workspace_id)
       .maybeSingle();
     const materialized = template
       ? materializeWatermark(template as WatermarkTemplateRow)

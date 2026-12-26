@@ -89,6 +89,7 @@ export {
   type RoomLinkPermissions,
 } from "./roomLinkDocuments";
 export {
+  documentBelongsToLink,
   loadRoomStatus,
   refuseUnavailableRoom,
   ROOM_DISABLED_CODE,

@@ -429,13 +429,35 @@ const UNREADABLE_DOCUMENT_CODES: ReadonlySet<EngineFailure["code"]> = new Set([
 /**
  * Classifies a failed page text or page images call:
  *
- * - `unsupported_feature` (an engine without the operation, such as the
- *   pinned 0.0.29 release): status `engine_unsupported`;
+ * - `unsupported_feature` (an engine without the operation): status
+ *   `engine_unsupported`;
  * - a PDF the engine cannot open (unsupported, password-protected or
  *   malformed): status `unsupported_format`;
  * - limits, deadlines and engine faults: a service failure with the engine's
  *   public message, never its detail.
  */
+/**
+ * Engine crashes one read may cause before it gives up: each one can fill
+ * about 4 GB of memory first. Halving finds one bad page among 2,000 in at most
+ * 12 crashes, so this is enough for two.
+ */
+export const MAX_ENGINE_CRASHES_PER_READ = 24;
+
+/**
+ * Whether a call that failed may work with fewer pages: the pages are over an
+ * engine limit, or one of them crashed the engine. Every other failure says
+ * nothing about the pages. That includes a timeout, because waiting for a busy
+ * engine counts toward it.
+ */
+export const pageBatchProblem = (
+  result: unknown,
+): "over_limit" | "crash" | null => {
+  const parsed = engineFailureSchema.safeParse(result);
+  if (!parsed.success) return null;
+  if (parsed.data.code === "resource_limit") return "over_limit";
+  return parsed.data.code === "trap" ? "crash" : null;
+};
+
 export const classifyPageEngineFailure = (
   result: unknown,
   operation: "page_text" | "page_images",

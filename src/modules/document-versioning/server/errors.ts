@@ -7,6 +7,8 @@ type DocumentVersioningErrorCode =
   | "unauthorized"
   | "document_not_found"
   | "document_scope_mismatch"
+  /** The document is not in the folder the new file was uploaded to. */
+  | "document_moved"
   | "version_not_found"
   | "version_pruned"
   /** The current file is no longer the one the caller expected. */

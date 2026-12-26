@@ -20,6 +20,7 @@ import {
 import { isLinkAlcActive } from "@/server/linkAlc";
 import type { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
+  documentBelongsToLink,
   loadRoomStatus,
   ROOM_DISABLED_CODE,
   ROOM_DISABLED_ERROR,
@@ -58,8 +59,9 @@ type ServiceClient = ReturnType<typeof createSupabaseServiceClient>;
 const roomStatusError = async (
   supabase: ServiceClient,
   dataRoomId: string,
+  linkWorkspaceId: string,
 ): Promise<{ error: AccessError } | null> => {
-  const status = await loadRoomStatus(supabase, dataRoomId);
+  const status = await loadRoomStatus(supabase, dataRoomId, linkWorkspaceId);
   if (status.ok) return null;
   return status.reason === "disabled"
     ? accessError(ROOM_DISABLED_STATUS, ROOM_DISABLED_CODE, ROOM_DISABLED_ERROR)
@@ -142,7 +144,10 @@ async function ensureDocumentAccess(
   const matchesDataRoomLink =
     Boolean(link.data_room_id) && link.data_room_id === doc.data_room_id;
 
-  if (!isDocumentLink && !matchesDataRoomLink) {
+  if (
+    (!isDocumentLink && !matchesDataRoomLink) ||
+    !documentBelongsToLink(link, doc)
+  ) {
     return accessError(404, "LINK_NOT_FOUND", "Link not found");
   }
 
@@ -242,7 +247,11 @@ async function ensureDocumentAccess(
 
   // Room status (Sprint 3): no events are recorded in a disabled room.
   if (isDataRoomLinkContext && link.data_room_id) {
-    const roomUnavailable = await roomStatusError(supabase, link.data_room_id);
+    const roomUnavailable = await roomStatusError(
+      supabase,
+      link.data_room_id,
+      link.workspace_id,
+    );
     if (roomUnavailable) return roomUnavailable;
   }
 
@@ -366,7 +375,11 @@ async function ensureDataRoomAccess(
   }
 
   // Room status (Sprint 3): no events are recorded in a disabled room.
-  const roomUnavailable = await roomStatusError(supabase, resourceId);
+  const roomUnavailable = await roomStatusError(
+    supabase,
+    resourceId,
+    link.workspace_id,
+  );
   if (roomUnavailable) return roomUnavailable;
 
   const collectEmailForAnalytics = shouldPersistViewerEmail({

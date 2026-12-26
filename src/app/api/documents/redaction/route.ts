@@ -16,6 +16,8 @@ import {
   requireAuthenticatedUser,
 } from "@/modules/document-versioning/server/access";
 import { isDocumentVersioningError } from "@/modules/document-versioning/server/errors";
+import { storedSourcePathSchema } from "@/modules/document-versioning/server/schemas";
+import { REDACTION_SOURCE_REQUIRED } from "@/modules/documents/redactionSource";
 import {
   redactionAreasSchema,
   runDocumentRedaction,
@@ -25,6 +27,12 @@ const BodySchema = z.object({
   workspaceId: z.string().uuid(),
   documentId: z.string().uuid(),
   redactions: redactionAreasSchema,
+  /**
+   * The file the regions were marked on, as the page opened it. Without it
+   * nothing is redacted: the regions may belong to another file.
+   */
+  expectedStoragePath: storedSourcePathSchema.optional(),
+  expectedConvertedStoragePath: storedSourcePathSchema.nullable().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -38,7 +46,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid request" }, { status: 400 });
     }
 
-    const { workspaceId, documentId, redactions } = parsed.data;
+    const { workspaceId, documentId, redactions, expectedStoragePath } =
+      parsed.data;
+    if (!expectedStoragePath) {
+      const { status, code, error } = REDACTION_SOURCE_REQUIRED;
+      return NextResponse.json({ error, code }, { status });
+    }
     const supabase = await createSupabaseServerClient();
 
     // The shared server logic (also used by redaction suggestions, item 21):
@@ -49,6 +62,10 @@ export async function POST(req: NextRequest) {
       workspaceId,
       documentId,
       redactions,
+      openedSource: {
+        storagePath: expectedStoragePath,
+        convertedStoragePath: parsed.data.expectedConvertedStoragePath ?? null,
+      },
       deadline,
       canEdit: (doc) =>
         canEditDocumentsScope({
@@ -60,7 +77,10 @@ export async function POST(req: NextRequest) {
     if (!redacted.ok) {
       if (redacted.kind === "refused") {
         return NextResponse.json(
-          { error: redacted.error },
+          {
+            error: redacted.error,
+            ...(redacted.code ? { code: redacted.code } : {}),
+          },
           { status: redacted.status },
         );
       }

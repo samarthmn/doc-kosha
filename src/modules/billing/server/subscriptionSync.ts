@@ -1,7 +1,11 @@
 import Stripe from "stripe";
 
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
-import type { TablesInsert, TablesUpdate } from "@/types/generated/supabase";
+import type {
+  Tables,
+  TablesInsert,
+  TablesUpdate,
+} from "@/types/generated/supabase";
 import {
   BillingInterval,
   PaidPlanId,
@@ -122,6 +126,51 @@ export const upsertWorkspaceSubscription = async (
     throw error;
   }
   if (data?.workspace_id && data?.plan_id) {
+    await syncWorkspaceDataRoomLimits(
+      data.workspace_id,
+      data.plan_id as PlanId,
+    );
+  }
+  return data;
+};
+
+/** The stored subscription row. Throws when it cannot be read. */
+export const readWorkspaceSubscription = async (
+  workspaceId: string,
+): Promise<Tables<"workspace_subscriptions"> | null> => {
+  const { data, error } = await createSupabaseServiceClient()
+    .from("workspace_subscriptions")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+};
+
+/**
+ * Saves the payload only if the row is still the one that was read (null: no
+ * row yet). Returns null when it changed meanwhile, so the caller can decide
+ * again.
+ */
+export const saveWorkspaceSubscriptionIfUnchanged = async (
+  payload: TablesInsert<"workspace_subscriptions">,
+  previous: Tables<"workspace_subscriptions"> | null,
+): Promise<Tables<"workspace_subscriptions"> | null> => {
+  const table = createSupabaseServiceClient().from("workspace_subscriptions");
+  const { data, error } = previous
+    ? await table
+        .update(payload)
+        .eq("workspace_id", previous.workspace_id)
+        .eq("updated_at", previous.updated_at)
+        .select("*")
+        .maybeSingle()
+    : await table.insert(payload).select("*").maybeSingle();
+  if (error) {
+    const UNIQUE_VIOLATION = "23505";
+    if (!previous && error.code === UNIQUE_VIOLATION) return null;
+    throw error;
+  }
+  if (data) {
     await syncWorkspaceDataRoomLimits(
       data.workspace_id,
       data.plan_id as PlanId,

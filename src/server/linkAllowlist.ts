@@ -135,6 +135,7 @@ export const fetchLinkAllowlistStatus = async (
       .from("link_allowed_emails")
       .select("id")
       .eq("link_id", linkId)
+      .eq("workspace_id", linkRow?.workspace_id ?? "")
       .eq("email", normalizedEmail)
       .limit(1),
     supabase

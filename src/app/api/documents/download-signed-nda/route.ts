@@ -30,7 +30,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    // 2. Fetch NDA Signature metadata to check permissions
+    // 2. Fetch NDA Signature metadata. The user's own session decides: RLS
+    // returns a signature only to who may open its document or room.
     const { data: signature, error: sigError } = await supabase
       .from("nda_signatures")
       .select("id, workspace_id, signed_pdf_path, full_name")
