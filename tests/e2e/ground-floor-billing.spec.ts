@@ -280,7 +280,10 @@ test.describe("Ground floor: checkout, plan changes and trials @ground-floor @bi
     const ended = fake.setSubscription(String(subscription.id), {
       status: "canceled",
       canceled_at: Math.floor(Date.now() / 1000),
-      current_period_end: Math.floor(Date.now() / 1000) - 60,
+      period: {
+        start: Math.floor(Date.now() / 1000) - 30 * 24 * 60 * 60,
+        end: Math.floor(Date.now() / 1000) - 60,
+      },
     });
     for (let i = 0; i < 2; i += 1) {
       expect(
@@ -410,8 +413,7 @@ test.describe("Ground floor: checkout, plan changes and trials @ground-floor @bi
     const paid = fake.setSubscription(String(trialing.id), {
       status: "active",
       trial_end: now - 60,
-      current_period_start: now - 60,
-      current_period_end: now + 30 * 24 * 60 * 60,
+      period: { start: now - 60, end: now + 30 * 24 * 60 * 60 },
     });
     expect(
       (
@@ -521,6 +523,101 @@ test.describe("Ground floor: checkout, plan changes and trials @ground-floor @bi
     await expect(
       ending.page.getByText(/^Showing \d+ entr(y|ies)( · No older entries)?$/),
     ).toBeVisible();
+  });
+
+  test("the paid period is stored from the subscription item, and a late renewal message keeps access", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const DAY = 24 * 60 * 60;
+    const owner = await newOwner(browser);
+    const { sessionId } = await checkout(owner.page, owner.workspaceId, "plus");
+    const subscription = fake.completeSession(sessionId);
+    const subscriptionId = String(subscription.id);
+    expect(
+      (await syncCheckout(owner.page, owner.workspaceId, sessionId)).status(),
+    ).toBe(200);
+
+    /** The stored dates in Unix seconds. */
+    const stored = async () => {
+      const { data, error } = await db()
+        .from("workspace_subscriptions")
+        .select("*")
+        .eq("workspace_id", owner.workspaceId)
+        .single();
+      if (error) throw new Error(error.message);
+      const row = data as unknown as Record<string, string | null>;
+      const seconds = (name: string) =>
+        row[name] ? Date.parse(row[name]) / 1000 : null;
+      return {
+        start: seconds("current_period_started_at"),
+        end: seconds("current_period_ends_at"),
+        paidStart: seconds("paid_period_started_at"),
+        paidEnd: seconds("paid_period_ends_at"),
+      };
+    };
+    const now = Math.floor(Date.now() / 1000);
+    const update = (object: unknown) =>
+      sendWebhook(owner.page, "customer.subscription.updated", object);
+
+    // The period ended two days ago and no renewal message has come: the
+    // plan stays, in the app and in the database.
+    const past = { start: now - 32 * DAY, end: now - 2 * DAY };
+    fake.setSubscription(subscriptionId, { period: past });
+    fake.payPeriod(subscriptionId);
+    expect((await update(fake.subscriptions.get(subscriptionId))).status).toBe(
+      200,
+    );
+    expect(await stored()).toEqual({
+      start: past.start,
+      end: past.end,
+      paidStart: past.start,
+      paidEnd: past.end,
+    });
+    expect(await access(owner.page, owner.workspaceId)).toMatchObject({
+      plan: "plus",
+      api: true,
+      sql: true,
+    });
+
+    // The new period is stored at once, but counts as paid only with its
+    // invoice. The same payment message twice gives the same period.
+    const next = { start: past.end, end: past.end + 30 * DAY };
+    fake.setSubscription(subscriptionId, { period: next });
+    expect((await update(fake.subscriptions.get(subscriptionId))).status).toBe(
+      200,
+    );
+    expect(await stored()).toEqual({
+      start: next.start,
+      end: next.end,
+      paidStart: past.start,
+      paidEnd: past.end,
+    });
+    const invoice = fake.payPeriod(subscriptionId);
+    for (let i = 0; i < 2; i += 1) {
+      expect(
+        (await sendWebhook(owner.page, "invoice.paid", invoice)).status,
+      ).toBe(200);
+      expect(await stored()).toEqual({
+        start: next.start,
+        end: next.end,
+        paidStart: next.start,
+        paidEnd: next.end,
+      });
+    }
+
+    // Eight days after the stored end, the grace is over.
+    await db()
+      .from("workspace_subscriptions")
+      .update({
+        current_period_ends_at: new Date((now - 8 * DAY) * 1000).toISOString(),
+      })
+      .eq("workspace_id", owner.workspaceId);
+    expect(await access(owner.page, owner.workspaceId)).toMatchObject({
+      plan: "free",
+      api: false,
+      sql: false,
+    });
   });
 
   test("an overdue payment leads to the billing portal, and Start Free ends the old subscription", async ({
