@@ -14,6 +14,7 @@ import {
   endWorkspaceSubscriptions,
   findOpenSubscriptions,
 } from "@/modules/billing/server/openSubscriptions";
+import { announceSubscriptionChange } from "@/modules/billing/server/subscriptionChange";
 import {
   SUBSCRIPTION_PAYMENT_OVERDUE_CODE,
   SUBSCRIPTION_PAYMENT_OVERDUE_MESSAGE,
@@ -250,6 +251,7 @@ export async function POST(req: NextRequest) {
           { status: 500 },
         );
       }
+      if (data) announceSubscriptionChange(stored, data);
 
       await syncWorkspaceDataRoomLimits(workspaceId, "free");
 
@@ -380,6 +382,7 @@ export async function POST(req: NextRequest) {
         { status: 500 },
       );
     }
+    if (data) announceSubscriptionChange(stored, data);
 
     await syncWorkspaceDataRoomLimits(workspaceId, planId);
 
