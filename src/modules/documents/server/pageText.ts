@@ -4,13 +4,16 @@ import type {
   DocumentProcessingProvider,
   PageReadReason,
   PageText as EnginePageText,
+  PhraseResult,
 } from "@dockosha/provider-interface";
 import { z } from "zod";
 
 import { documentProcessingProvider } from "@/server/documentProcessing/provider";
+import type { EngineFailure } from "@/server/engineErrors";
 import {
   createOperationDeadline,
   remainingOperationTimeMs,
+  type OperationDeadline,
 } from "@/server/operationDeadline";
 import {
   serviceConflict,
@@ -18,6 +21,7 @@ import {
   serviceInvalidInput,
   serviceOk,
   type ServiceCaller,
+  type ServiceFailure,
   type ServiceResult,
 } from "@/server/serviceCaller";
 import {
@@ -28,9 +32,19 @@ import {
   recheckPermittedRendition,
   resolvePermittedRendition,
   type DocumentRendition,
+  type PermittedRendition,
   type PermittedRenditionDeps,
 } from "@/modules/documents/server/permittedRendition";
-import type { VersionRef } from "@/modules/documents/server/versionRef";
+import {
+  hasRightToLeftLetters,
+  isSearchablePhrase,
+  putInReadingOrder,
+  type AskPlaces,
+} from "@/modules/documents/server/readingOrder";
+import {
+  isVersionRef,
+  type VersionRef,
+} from "@/modules/documents/server/versionRef";
 
 // Native text of a document's current version (Pre-AI item 16).
 //
@@ -41,15 +55,19 @@ import type { VersionRef } from "@/modules/documents/server/versionRef";
 // is not certain what a reader sees gives no text at all. Redacted content
 // is gone because redaction replaces the file. Text and page images are
 // optional engine capabilities: an engine without them answers
-// `engine_unsupported`.
+// `engine_unsupported`. Arabic and Hebrew are put into reading order
+// (readingOrder.ts).
+//
+// A picture file has one page without text, whose reason is `scan`. The file is
+// not opened for that.
 //
 // One status per document:
 // - `ok`: every returned page has visible text or is blank;
 // - `image_only_pages`: at least one returned page has no visible text but
 //   draws something (a scan, outlined text) or could not be read: recognition
 //   would be needed to read it. Each such page carries one `reason`;
-// - `unsupported_format`: no readable PDF rendition (an image, audio or video
-//   file, or a PDF the engine cannot open);
+// - `unsupported_format`: no readable PDF rendition (an audio or video file, or
+//   a PDF the engine cannot open);
 // - `not_converted`: an Office file whose conversion has not completed or
 //   failed;
 // - `engine_unsupported`: the engine does not offer page text;
@@ -60,12 +78,16 @@ import type { VersionRef } from "@/modules/documents/server/versionRef";
 // its own (`too_complex`) and the other pages are still read. Limits of the
 // whole document, deadlines, storage and other engine faults are service
 // failures, never a partial answer.
+//
+// `findPhrases` says where words stand on their pages, from the same file and
+// with the same checks.
 
 export const PAGE_TEXT_OPERATION_TIMEOUT_MS = 90_000;
 /** The engine reads at most 2,000 pages per call. */
 export const PAGE_TEXT_PAGES_PER_ENGINE_CALL = 2_000;
 /** Single pages over an engine limit before the whole document gives up. */
 const MAX_TOO_COMPLEX_PAGES = 64;
+const MAX_PHRASES = 200;
 
 export type DocumentReadStatus =
   | "ok"
@@ -86,11 +108,11 @@ export type DocumentPageText = {
   /** No visible text, but at least one visible image. */
   imageOnly: boolean;
   /**
-   * No visible text, and the page draws something (images, outlined text)
-   * or could not be read. Never true for a blank page.
+   * `text` is not all there is to read: the page draws something without text
+   * (images, outlined text) or could not be read. Never true for a blank page.
    */
   needsRecognition: boolean;
-  /** Why the page has no usable text; set exactly when `needsRecognition` is. */
+  /** Why `text` is not everything; set exactly when `needsRecognition` is. */
   reason: PageReadReason | null;
   /** A comment or form field a reader can see has text; it is not in `text`. */
   hasCommentText: boolean;
@@ -161,16 +183,47 @@ const timedOut = () =>
     "Reading the document took too long. Please try again.",
   );
 
-const toPageText = (page: EnginePageText): DocumentPageText => {
+const invalidResult = () =>
+  serviceFailure(
+    502,
+    "ENGINE_FAILED",
+    "The document processor returned an invalid result.",
+  );
+
+/**
+ * The reason to look at the page as a picture.
+ *
+ * The app's own converter draws some scripts, such as Arabic, Hebrew and Hindi,
+ * as shapes and puts their letters under them as invisible text. The engine
+ * leaves invisible text out, rightly, and gives no reason as long as the page
+ * has other text. Without one, those words would be missing without a sign. In
+ * a converted file such a page counts as one whose letters are not all known.
+ */
+const reasonOf = (
+  page: Pick<EnginePageText, "reason" | "leftOut">,
+  rendition: DocumentRendition,
+): PageReadReason | null =>
+  page.reason ??
+  (rendition === "converted" && page.leftOut.invisible > 0
+    ? "unknown_letters"
+    : null);
+
+const toPageText = (
+  page: EnginePageText,
+  rendition: DocumentRendition,
+): DocumentPageText => {
   const leftOut = page.leftOut;
+  const reason = reasonOf(page, rendition);
   return {
     pageIndex: page.pageIndex,
     // A page the engine could not read carries no text at all.
     text: page.failure ? "" : page.text,
     hasVisibleText: page.failure ? false : page.hasVisibleText,
     imageOnly: page.failure ? false : page.imageOnly,
-    needsRecognition: page.failure ? true : page.needsRecognition,
-    reason: page.reason,
+    needsRecognition: page.failure
+      ? true
+      : page.needsRecognition || reason !== null,
+    reason,
     hasCommentText: page.hasCommentText,
     empty: page.failure ? false : page.empty,
     width: page.page?.box.width ?? 0,
@@ -203,23 +256,323 @@ const tooComplexPage = (pageIndex: number): DocumentPageText => ({
   failure: "too_large",
 });
 
-const pageBatches = (from: number, to: number, size: number): number[][] => {
-  const batches: number[][] = [];
-  for (let start = from; start <= to; start += size) {
-    const end = Math.min(to, start + size - 1);
-    batches.push(
-      Array.from({ length: end - start + 1 }, (_, offset) => start + offset),
-    );
+/** The one page of a picture file. Its size is not known here. */
+const picturePage = (): DocumentPageText => ({
+  pageIndex: 0,
+  text: "",
+  hasVisibleText: false,
+  imageOnly: true,
+  needsRecognition: true,
+  reason: "scan",
+  hasCommentText: false,
+  empty: false,
+  width: 0,
+  height: 0,
+  rotation: 0,
+  omittedCharacters: 0,
+  failure: null,
+});
+
+/** The text of a picture file. */
+export const pictureText = (): DocumentTextProgress => ({
+  pageCount: 1,
+  pages: [picturePage()],
+  unordered: new Set(),
+});
+
+/** `ok` when nothing on these pages is left to recognize. */
+export const statusOfPages = (
+  pages: readonly DocumentPageText[],
+): "ok" | "image_only_pages" =>
+  pages.some((page) => page.needsRecognition) ? "image_only_pages" : "ok";
+
+export const pageOutsideDocument = (pageCount: number) =>
+  serviceInvalidInput(
+    `The page range is outside the document (pages 0 to ${pageCount - 1}).`,
+  );
+
+export const documentChanged = () =>
+  serviceConflict(
+    "The document changed while it was being read. Please try again.",
+    "VERSION_CHANGED",
+  );
+
+const pageNumbers = (from: number, to: number): number[] =>
+  Array.from({ length: to - from + 1 }, (_, offset) => from + offset);
+
+// ---------------------------------------------------------------------------
+// Reading pages
+// ---------------------------------------------------------------------------
+
+/** What was read of a document so far. */
+export type DocumentTextProgress = {
+  pageCount: number;
+  /** In page order. */
+  pages: DocumentPageText[];
+  /** Pages whose words are not in reading order yet; empty when finished. */
+  unordered: Set<number>;
+};
+
+type UnreadStatus = Exclude<DocumentReadStatus, "ok" | "image_only_pages">;
+
+/** A step's result, the document's one status, or a service failure. */
+type Step<Value> =
+  | { kind: "done"; value: Value }
+  | { kind: "status"; status: UnreadStatus }
+  | { kind: "failed"; failure: ServiceFailure };
+
+const done = <Value>(value: Value): Step<Value> => ({ kind: "done", value });
+const failed = (failure: ServiceFailure): Step<never> => ({
+  kind: "failed",
+  failure,
+});
+
+type OpenedPdf = {
+  bytes: Uint8Array;
+  pageCount: number;
+  provider: PageTextProvider;
+  remaining: () => number;
+};
+
+const openPdf = async (
+  rendition: PermittedRendition,
+  deadline: OperationDeadline,
+  deps: PageTextDeps,
+): Promise<Step<OpenedPdf>> => {
+  const provider: PageTextProvider =
+    deps.provider ?? documentProcessingProvider;
+  // Checked before the download so an engine without the operation costs
+  // no storage read.
+  if (!provider.capabilities.has("page_text")) {
+    return { kind: "status", status: "engine_unsupported" };
   }
-  return batches;
+  const downloaded = await downloadPermittedRendition(
+    rendition,
+    { deadline, operation: "page_text" },
+    deps,
+  );
+  if (!downloaded.ok) return failed(downloaded);
+
+  const remaining = () => remainingOperationTimeMs(deadline);
+  if (remaining() <= 0) return failed(timedOut());
+  const counted = await provider.pageCount(downloaded.bytes, remaining());
+  if (!counted.ok) {
+    const outcome = classifyPageEngineFailure(counted, "page_text");
+    return outcome.kind === "status" ? outcome : failed(outcome.failure);
+  }
+  if (counted.pageCount <= 0) {
+    return { kind: "status", status: "unsupported_format" };
+  }
+  return done({
+    bytes: downloaded.bytes,
+    pageCount: counted.pageCount,
+    provider,
+    remaining,
+  });
+};
+
+/**
+ * Reads the pages, in the order given. A batch that is over an engine limit or
+ * crashes the engine is split in half; a single page that does is reported as
+ * too complex.
+ */
+const readPages = async (
+  pdf: OpenedPdf,
+  rendition: DocumentRendition,
+  wanted: readonly number[],
+): Promise<Step<DocumentPageText[]>> => {
+  const pending: number[][] = [];
+  for (
+    let start = 0;
+    start < wanted.length;
+    start += PAGE_TEXT_PAGES_PER_ENGINE_CALL
+  ) {
+    pending.push(wanted.slice(start, start + PAGE_TEXT_PAGES_PER_ENGINE_CALL));
+  }
+  const pages: DocumentPageText[] = [];
+  let tooComplex = 0;
+  let crashes = 0;
+  while (pending.length > 0) {
+    const pageIndexes = pending.shift() as number[];
+    if (pdf.remaining() <= 0) return failed(timedOut());
+    const result = await pdf.provider.pageText(pdf.bytes, {
+      pageIndexes,
+      timeoutMs: pdf.remaining(),
+    });
+    if (!result.ok) {
+      const outcome = classifyPageEngineFailure(result, "page_text");
+      if (outcome.kind === "status") return outcome;
+      const problem = pageBatchProblem(result);
+      if (!problem) return failed(outcome.failure);
+      if (problem === "crash") {
+        crashes += 1;
+        if (crashes > MAX_ENGINE_CRASHES_PER_READ) {
+          return failed(outcome.failure);
+        }
+      }
+      if (pageIndexes.length > 1) {
+        const half = Math.ceil(pageIndexes.length / 2);
+        pending.unshift(pageIndexes.slice(0, half), pageIndexes.slice(half));
+        continue;
+      }
+      tooComplex += 1;
+      if (tooComplex > MAX_TOO_COMPLEX_PAGES) return failed(outcome.failure);
+      pages.push(tooComplexPage(pageIndexes[0]));
+      continue;
+    }
+    const byIndex = new Map(result.pages.map((page) => [page.pageIndex, page]));
+    for (const pageIndex of pageIndexes) {
+      const page = byIndex.get(pageIndex);
+      if (!page) return failed(invalidResult());
+      pages.push(toPageText(page, rendition));
+    }
+  }
+  return done(pages);
+};
+
+/** These say nothing about the document; the same call may work later. */
+const PASSING_FAILURES: ReadonlySet<EngineFailure["code"]> = new Set([
+  "deadline_exceeded",
+  "queue_busy",
+  "worker_boot_failed",
+  "engine_unavailable",
+]);
+
+/**
+ * Puts the words of the unordered pages into reading order. When it ends
+ * early, the finished pages keep their order and the others stay unordered.
+ */
+const orderPages = async (
+  pdf: OpenedPdf,
+  progress: DocumentTextProgress,
+): Promise<ServiceFailure | null> => {
+  let failure: ServiceFailure | null = null;
+  const ask: AskPlaces = async (options) => {
+    if (pdf.remaining() <= 0) {
+      failure = timedOut();
+      return { kind: "stop" };
+    }
+    const result = await pdf.provider.pageText(pdf.bytes, {
+      ...options,
+      timeoutMs: pdf.remaining(),
+    });
+    if (result.ok) {
+      return { kind: "ok", phrases: result.phrases, regions: result.regions };
+    }
+    if (pageBatchProblem(result) === "over_limit") return { kind: "smaller" };
+    const outcome = classifyPageEngineFailure(result, "page_text");
+    if (
+      outcome.kind === "failure" &&
+      PASSING_FAILURES.has(outcome.engineFailure.code)
+    ) {
+      failure = outcome.failure;
+      return { kind: "stop" };
+    }
+    // The page itself was read. Without places its lines are read in the order
+    // in which they are drawn, so one crash here does not cost the document.
+    return { kind: "ok", phrases: [], regions: [] };
+  };
+
+  const positions = new Map(
+    progress.pages.map((page, position) => [page.pageIndex, position]),
+  );
+  await putInReadingOrder(
+    progress.pages.filter((page) => progress.unordered.has(page.pageIndex)),
+    ask,
+    (pageIndex, text) => {
+      const position = positions.get(pageIndex);
+      if (position !== undefined) {
+        progress.pages[position] = { ...progress.pages[position], text };
+      }
+      progress.unordered.delete(pageIndex);
+    },
+  );
+  return failure;
+};
+
+const unorderedPages = (pages: readonly DocumentPageText[]): Set<number> =>
+  new Set(
+    pages
+      .filter((page) => hasRightToLeftLetters(page.text))
+      .map((page) => page.pageIndex),
+  );
+
+/**
+ * Reads the text of a rendition the caller may read: every page, or those that
+ * `choosePages` names. The caller of this function checks access again before
+ * it answers.
+ *
+ * `goOn` is what an earlier read left unfinished. `onUnfinished` gets that
+ * when time runs out after the text was read: only the order is missing then.
+ */
+export const readRenditionText = async (
+  rendition: PermittedRendition,
+  options: {
+    choosePages?: (
+      pageCount: number,
+    ) => ServiceResult<{ pageIndexes: number[] }>;
+    goOn?: DocumentTextProgress;
+    onUnfinished?: (progress: DocumentTextProgress) => void;
+  },
+  deps: PageTextDeps = {},
+): Promise<Step<DocumentTextProgress>> => {
+  const opened = await openPdf(
+    rendition,
+    createOperationDeadline(deps.timeoutMs ?? PAGE_TEXT_OPERATION_TIMEOUT_MS),
+    deps,
+  );
+  if (opened.kind !== "done") return opened;
+  const pdf = opened.value;
+
+  let progress = options.goOn;
+  if (!progress) {
+    let wanted: number[];
+    if (options.choosePages) {
+      const chosen = options.choosePages(pdf.pageCount);
+      if (!chosen.ok) return failed(chosen);
+      wanted = chosen.pageIndexes;
+    } else {
+      wanted = pageNumbers(0, pdf.pageCount - 1);
+    }
+    const read = await readPages(pdf, rendition.rendition, wanted);
+    if (read.kind !== "done") return read;
+    progress = {
+      pageCount: pdf.pageCount,
+      pages: read.value,
+      unordered: unorderedPages(read.value),
+    };
+  }
+  const stopped = await orderPages(pdf, progress);
+  if (stopped) {
+    options.onUnfinished?.(progress);
+    return failed(stopped);
+  }
+  return done(progress);
+};
+
+/** Access and version once more, after slow work and before an answer. */
+export const checkBeforeAnswer = async <Value extends object>(
+  caller: ServiceCaller,
+  rendition: PermittedRendition,
+  answer: ServiceResult<Value>,
+  unavailable: (status: UnreadStatus) => ServiceResult<Value>,
+  deps: PermittedRenditionDeps,
+): Promise<ServiceResult<Value>> => {
+  const recheck = await recheckPermittedRendition(caller, rendition, deps);
+  if (!recheck.ok) return recheck;
+  if (recheck.recheck.kind === "unavailable") {
+    return unavailable(recheck.recheck.status);
+  }
+  if (recheck.recheck.kind === "changed") return documentChanged();
+  return answer;
 };
 
 /**
  * The visible text of the current version's permitted rendition, for the
  * caller's user. Answers `{ ok: true, text }` with one status per document;
  * `ok: false` for an invalid caller or input, a document over the limits, a
- * timeout, a storage or engine fault, or a document that changed while it was
- * read (409 `VERSION_CHANGED`).
+ * timeout, a missing file, a storage or engine fault, or a document that
+ * changed while it was read (409 `VERSION_CHANGED`).
  */
 export const getPageText = async (
   caller: ServiceCaller,
@@ -232,121 +585,228 @@ export const getPageText = async (
     return serviceInvalidInput("The page range is not valid.");
   }
   const range = parsedOptions.data.pages;
-  const provider: PageTextProvider =
-    deps.provider ?? documentProcessingProvider;
-  const deadline = createOperationDeadline(
-    deps.timeoutMs ?? PAGE_TEXT_OPERATION_TIMEOUT_MS,
-  );
 
-  const resolved = await resolvePermittedRendition(caller, documentId, deps);
+  const resolved = await resolvePermittedRendition(caller, documentId, deps, {
+    pictures: true,
+  });
   if (!resolved.ok) return resolved;
   if (resolved.lookup.kind === "unavailable") {
     return status(resolved.lookup.status);
   }
   const rendition = resolved.lookup.rendition;
+  const answer = (progress: DocumentTextProgress) =>
+    serviceOk({
+      text: {
+        status: statusOfPages(progress.pages),
+        versionRef: rendition.versionRef,
+        rendition: rendition.rendition,
+        pageCount: progress.pageCount,
+        pages: progress.pages,
+      },
+    });
 
-  // Checked before the download so an engine without the operation costs
-  // no storage read.
-  if (!provider.capabilities.has("page_text")) {
-    return status("engine_unsupported");
+  if (rendition.content === "picture") {
+    if (range && range.to > 0) return pageOutsideDocument(1);
+    return answer(pictureText());
   }
 
-  const downloaded = await downloadPermittedRendition(
+  const read = await readRenditionText(
     rendition,
-    { deadline, operation: "page_text" },
+    {
+      choosePages: (pageCount) => {
+        const from = range?.from ?? 0;
+        const to = range?.to ?? pageCount - 1;
+        if (from >= pageCount || to >= pageCount) {
+          return pageOutsideDocument(pageCount);
+        }
+        return serviceOk({ pageIndexes: pageNumbers(from, to) });
+      },
+    },
     deps,
   );
-  if (!downloaded.ok) return downloaded;
-  const bytes = downloaded.bytes;
+  if (read.kind === "status") return status(read.status);
+  if (read.kind === "failed") return read.failure;
+  return checkBeforeAnswer(caller, rendition, answer(read.value), status, deps);
+};
 
-  const remaining = () => remainingOperationTimeMs(deadline);
-  if (remaining() <= 0) return timedOut();
-  const counted = await provider.pageCount(bytes, remaining());
-  if (!counted.ok) {
-    const outcome = classifyPageEngineFailure(counted, "page_text");
-    return outcome.kind === "status" ? status(outcome.status) : outcome.failure;
-  }
-  const pageCount = counted.pageCount;
-  if (pageCount <= 0) return status("unsupported_format");
+// ---------------------------------------------------------------------------
+// Finding phrases
+// ---------------------------------------------------------------------------
 
-  const from = range?.from ?? 0;
-  const to = range?.to ?? pageCount - 1;
-  if (from >= pageCount || to >= pageCount) {
-    return serviceInvalidInput(
-      `The page range is outside the document (pages 0 to ${pageCount - 1}).`,
-    );
-  }
+export type DocumentPhrase = {
+  /** Zero-based. */
+  pageIndex: number;
+  /** 1 to 500 characters. */
+  text: string;
+};
 
-  // Work list of page batches, in page order. A batch that is over an engine
-  // limit or crashes the engine is split in half; a single page that does is
-  // reported as too complex.
-  const pending = pageBatches(from, to, PAGE_TEXT_PAGES_PER_ENGINE_CALL);
-  const pages: DocumentPageText[] = [];
-  let tooComplex = 0;
+export type FoundPhrases =
+  | {
+      status: "ok";
+      versionRef: VersionRef;
+      /** One entry for each phrase, in the order asked for. */
+      phrases: PhraseResult[];
+    }
+  | { status: UnreadStatus };
+
+const phrasesSchema = z
+  .object({
+    versionRef: z.string().refine(isVersionRef),
+    phrases: z
+      .array(
+        z
+          .object({
+            pageIndex: z.number().int().min(0).max(1_000_000),
+            text: z.string().refine(isSearchablePhrase),
+          })
+          .strict(),
+      )
+      .max(MAX_PHRASES),
+  })
+  .strict();
+
+type NumberedPhrase = DocumentPhrase & { index: number };
+
+/** A phrase on a page that could not be searched to the end. */
+const notSearched = (
+  { index, pageIndex }: NumberedPhrase,
+  reason: PageReadReason,
+): PhraseResult => ({ index, pageIndex, reason, places: [] });
+
+/**
+ * Looks for the phrases in one engine call, and in smaller ones when that is
+ * over a limit or crashes. A single phrase that still fails is answered as not
+ * searched, so it is never mistaken for one that is not on the page.
+ */
+const searchPhrases = async (
+  pdf: OpenedPdf,
+  rendition: DocumentRendition,
+  phrases: readonly NumberedPhrase[],
+): Promise<Step<PhraseResult[]>> => {
+  const pending: NumberedPhrase[][] = phrases.length > 0 ? [[...phrases]] : [];
+  const found: PhraseResult[] = [];
   let crashes = 0;
   while (pending.length > 0) {
-    const pageIndexes = pending.shift() as number[];
-    if (remaining() <= 0) return timedOut();
-    const result = await provider.pageText(bytes, {
-      pageIndexes,
-      timeoutMs: remaining(),
+    const batch = pending.shift() as NumberedPhrase[];
+    if (pdf.remaining() <= 0) return failed(timedOut());
+    const result = await pdf.provider.pageText(pdf.bytes, {
+      pageIndexes: [...new Set(batch.map(({ pageIndex }) => pageIndex))].sort(
+        (a, b) => a - b,
+      ),
+      phrases: batch.map(({ pageIndex, text }) => ({ pageIndex, text })),
+      timeoutMs: pdf.remaining(),
     });
     if (!result.ok) {
       const outcome = classifyPageEngineFailure(result, "page_text");
-      if (outcome.kind === "status") return status(outcome.status);
+      if (outcome.kind === "status") return outcome;
       const problem = pageBatchProblem(result);
-      if (!problem) return outcome.failure;
+      if (!problem) return failed(outcome.failure);
       if (problem === "crash") {
         crashes += 1;
-        if (crashes > MAX_ENGINE_CRASHES_PER_READ) return outcome.failure;
+        if (crashes > MAX_ENGINE_CRASHES_PER_READ) {
+          return failed(outcome.failure);
+        }
       }
-      if (pageIndexes.length > 1) {
-        const half = Math.ceil(pageIndexes.length / 2);
-        pending.unshift(pageIndexes.slice(0, half), pageIndexes.slice(half));
-        continue;
+      if (batch.length > 1) {
+        const half = Math.ceil(batch.length / 2);
+        pending.unshift(batch.slice(0, half), batch.slice(half));
+      } else {
+        found.push(notSearched(batch[0], "too_complex"));
       }
-      tooComplex += 1;
-      if (tooComplex > MAX_TOO_COMPLEX_PAGES) return outcome.failure;
-      pages.push(tooComplexPage(pageIndexes[0]));
       continue;
     }
-    const byIndex = new Map(result.pages.map((page) => [page.pageIndex, page]));
-    for (const pageIndex of pageIndexes) {
-      const page = byIndex.get(pageIndex);
-      if (!page) {
-        return serviceFailure(
-          502,
-          "ENGINE_FAILED",
-          "The document processor returned an invalid result.",
-        );
+    const pages = new Map(result.pages.map((page) => [page.pageIndex, page]));
+    const matches = new Map(
+      result.phrases.map((match) => [match.index, match]),
+    );
+    for (const [position, phrase] of batch.entries()) {
+      const page = pages.get(phrase.pageIndex);
+      const match = matches.get(position);
+      if (!page || match?.pageIndex !== phrase.pageIndex) {
+        return failed(invalidResult());
       }
-      pages.push(toPageText(page));
+      found.push({
+        index: phrase.index,
+        pageIndex: phrase.pageIndex,
+        reason: match.reason ?? reasonOf(page, rendition),
+        places: match.places,
+      });
     }
   }
+  return done(found.sort((a, b) => a.index - b.index));
+};
 
-  // Before answering: the caller still has access and the file read is still
-  // the document's current one.
-  const recheck = await recheckPermittedRendition(caller, rendition, deps);
-  if (!recheck.ok) return recheck;
-  if (recheck.recheck.kind === "unavailable") {
-    return status(recheck.recheck.status);
-  }
-  if (recheck.recheck.kind === "changed") {
-    return serviceConflict(
-      "The document changed while it was being read. Please try again.",
-      "VERSION_CHANGED",
+/**
+ * Where up to 200 phrases stand on their pages, for the caller's user. Refuses
+ * another version than the current one (409 `VERSION_CHANGED`) and a page past
+ * the end. On a picture file nothing can be found.
+ */
+export const findPhrases = async (
+  caller: ServiceCaller,
+  documentId: string,
+  options: { versionRef: string; phrases: readonly DocumentPhrase[] },
+  deps: PageTextDeps = {},
+): Promise<ServiceResult<{ found: FoundPhrases }>> => {
+  const parsed = phrasesSchema.safeParse(options);
+  if (!parsed.success) {
+    return serviceInvalidInput(
+      `Name the version and at most ${MAX_PHRASES} phrases of 1 to 500 characters.`,
     );
   }
+  const phrases = parsed.data.phrases.map((phrase, index) => ({
+    ...phrase,
+    index,
+  }));
+  const unread = (
+    value: UnreadStatus,
+  ): ServiceResult<{ found: FoundPhrases }> =>
+    serviceOk({ found: { status: value } });
 
-  return serviceOk({
-    text: {
-      status: pages.some((page) => page.needsRecognition)
-        ? "image_only_pages"
-        : "ok",
-      versionRef: rendition.versionRef,
-      rendition: rendition.rendition,
-      pageCount,
-      pages,
-    },
+  const resolved = await resolvePermittedRendition(caller, documentId, deps, {
+    pictures: true,
   });
+  if (!resolved.ok) return resolved;
+  if (resolved.lookup.kind === "unavailable") {
+    return unread(resolved.lookup.status);
+  }
+  const rendition = resolved.lookup.rendition;
+  if (parsed.data.versionRef !== rendition.versionRef) return documentChanged();
+  const answer = (
+    found: PhraseResult[],
+  ): ServiceResult<{ found: FoundPhrases }> =>
+    serviceOk({
+      found: {
+        status: "ok",
+        versionRef: rendition.versionRef,
+        phrases: found,
+      },
+    });
+  const isOutside = (pageCount: number) =>
+    phrases.some(({ pageIndex }) => pageIndex >= pageCount);
+
+  if (rendition.content === "picture") {
+    if (isOutside(1)) return pageOutsideDocument(1);
+    return answer(phrases.map((phrase) => notSearched(phrase, "scan")));
+  }
+
+  const opened = await openPdf(
+    rendition,
+    createOperationDeadline(deps.timeoutMs ?? PAGE_TEXT_OPERATION_TIMEOUT_MS),
+    deps,
+  );
+  if (opened.kind === "status") return unread(opened.status);
+  if (opened.kind === "failed") return opened.failure;
+  if (isOutside(opened.value.pageCount)) {
+    return pageOutsideDocument(opened.value.pageCount);
+  }
+  const found = await searchPhrases(opened.value, rendition.rendition, phrases);
+  if (found.kind === "status") return unread(found.status);
+  if (found.kind === "failed") return found.failure;
+  return checkBeforeAnswer(
+    caller,
+    rendition,
+    answer(found.value),
+    unread,
+    deps,
+  );
 };
