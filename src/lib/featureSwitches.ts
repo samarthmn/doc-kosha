@@ -171,7 +171,7 @@ const isNamedWorkspace = (workspaceId: string | null | undefined): boolean => {
 };
 
 /**
- * `MCP_ACCESS`: `off` (default) refuses MCP access for every workspace;
+ * `MCP_ACCESS`: `off` (default) refuses connected assistants for every workspace;
  * `named` allows it only for the workspaces in `AI_NAMED_WORKSPACES`; `on`
  * allows it for every workspace. The workspace must also be eligible and the
  * add-on installed.
@@ -190,7 +190,7 @@ export const mcpAccessEnabledFor = (
   (mcpAccessMode() === "named" && isNamedWorkspace(workspaceId));
 
 /**
- * `AI_PROCESSING`: `off` (default) refuses AI document processing for every
+ * `AI_PROCESSING`: `off` (default) refuses DocKosha AI for every
  * workspace; `named` allows it only for the workspaces in
  * `AI_NAMED_WORKSPACES`; `on` allows it for every workspace. The workspace
  * must also be eligible and the add-on installed. It does not affect the REST

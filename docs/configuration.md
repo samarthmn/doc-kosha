@@ -79,8 +79,8 @@ typo never turns on a feature that is off by default.
 | Variable        | Values               | Default | Effect when off                                                                |
 | --------------- | -------------------- | ------- | ------------------------------------------------------------------------------ |
 | `REST_API`      | `on`, `off`          | `on`    | Every REST API request is refused for every workspace, existing keys included. |
-| `MCP_ACCESS`    | `off`, `named`, `on` | `off`   | MCP access is refused for every workspace.                                     |
-| `AI_PROCESSING` | `off`, `named`, `on` | `off`   | AI document processing is refused for every workspace.                         |
+| `MCP_ACCESS`    | `off`, `named`, `on` | `off`   | Connected assistants are refused for every workspace.                          |
+| `AI_PROCESSING` | `off`, `named`, `on` | `off`   | DocKosha AI is refused for every workspace.                                    |
 
 ### Named workspaces
 
