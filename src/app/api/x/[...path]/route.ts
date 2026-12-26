@@ -4,6 +4,8 @@ import { handleExtensionRouteRequest } from "@/extensions/server";
 // request answers 404.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+// Reading a large document's text or drawing a page takes up to 90 seconds.
+export const maxDuration = 120;
 
 type Context = RouteContext<"/api/x/[...path]">;
 

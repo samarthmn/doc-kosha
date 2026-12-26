@@ -11,13 +11,20 @@
  * the host; routes under `/api/v1/`; three slots; seven hooks; and billing
  * event handlers. Every version-1 member is unchanged.
  *
+ * Version 3 adds what AI features and connected assistants need: the files of
+ * a folder, room or library in pages, one call that renames and moves a file,
+ * drawn pages, phrase places, visits by day, rights checks, the billing
+ * period, a name for the `agent` actor, audit entries for a whole workspace
+ * with the add-on's own names, `/.well-known` answers, the hook
+ * `workspace.deleted`, two slots, and `hiddenUntilEnabled` for every slot.
+ *
  * This package holds types only, apart from `EXTENSION_API_VERSION`.
  */
 import type { ComponentType } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** Raise this on any change an existing add-on could break on. */
-export const EXTENSION_API_VERSION = 2;
+export const EXTENSION_API_VERSION = 3;
 
 export type ExtensionApiVersion = typeof EXTENSION_API_VERSION;
 
@@ -101,11 +108,14 @@ export type ExtensionTextHelpers = {
  * `key:<keyId>` or `grant:<grantId>`, never a credential. A key's `name` is
  * its display name (1 to 200 characters), saved with every audit entry the
  * call writes; without it the entry shows only the reference.
+ *
+ * Version 3: an agent has a `name` too, by the same rules, for example the
+ * connected assistant's name. Its `ref` is `grant:<grantId>`.
  */
 export type ServiceCallerActor =
   | { type: "member"; userId: string }
   | { type: "key"; ref: string; name?: string }
-  | { type: "agent"; ref: string };
+  | { type: "agent"; ref: string; name?: string };
 
 /** Extra rights the add-on grants the call. Each one defaults to false. */
 export type ServiceCallerCapabilities = {
@@ -196,7 +206,14 @@ export type ExtensionJsonObject = {
  * A workspace's access to a paid feature. `eligible`: the plan includes it
  * (and, for features that need a paid subscription, the subscription is
  * active and inside its period, never a trial). `installed`: the add-on's
- * manifest lists it. `enabled`: the server switch is on. `allowed`: all three.
+ * manifest lists it. `enabled`: the server switch is on for this workspace.
+ * `allowed`: all three.
+ *
+ * Version 3: a switch can be off, on, or open to named workspaces only. So
+ * `enabled` can differ from one workspace to the next, and it is false for a
+ * workspace that is not named. Ask for each workspace, on every request, and
+ * never keep the answer. `enabled: false` means "not open here"; the answer
+ * does not say whether other workspaces have the feature.
  */
 export type ExtensionFeatureAccess = {
   eligible: boolean;
@@ -211,6 +228,29 @@ export type ExtensionFeaturesHost = {
     workspaceId: string,
     feature: string,
   ) => Promise<ExtensionFeatureAccess>;
+};
+
+// --- Rights (version 3) ----------------------------------------------------
+
+/** One right of a member. `library` is the workspace's documents outside rooms. */
+export type ExtensionRight =
+  | { kind: "workspace.member" }
+  | { kind: "workspace.owner" }
+  | { kind: "library.read" }
+  | { kind: "library.edit" }
+  | { kind: "data_room.create" }
+  | { kind: "data_room.read"; dataRoomId: string }
+  | { kind: "data_room.edit"; dataRoomId: string };
+
+export type ExtensionRightsService = {
+  /**
+   * Whether the caller's user has the right now. For deciding what to offer
+   * or what to accept before any work; every other service checks the rights
+   * it needs itself. A read right covers analytics, an edit right covers
+   * renaming, moving and redacting. A room of another workspace, a missing
+   * room and any error answer `allowed: false`.
+   */
+  check: ServiceOperation<{ right: ExtensionRight }, { allowed: boolean }>;
 };
 
 // --- Data rooms and folders ------------------------------------------------
@@ -447,7 +487,166 @@ export type ExtensionUploadFinishInput = {
   intentToken: string;
 };
 
+/**
+ * Version 3. The files one piece of work covers.
+ * - `document`: one file.
+ * - `documents`: up to 200 chosen files, from any place in the workspace.
+ * - `folder`: a folder and every folder below it, in a room or the library.
+ * - `data_room`: every file of a room.
+ * - `library`: every file of the workspace outside rooms.
+ */
+export type ExtensionDocumentScope =
+  | { kind: "document"; documentId: string }
+  | { kind: "documents"; documentIds: readonly string[] }
+  | { kind: "folder"; folderId: string }
+  | { kind: "data_room"; dataRoomId: string }
+  | { kind: "library" };
+
+/**
+ * Why a file has no pages to read.
+ * - `type_not_read`: a type without pages, such as a video or a ZIP.
+ * - `not_converted`: an Office, CSV or Markdown file without its PDF: still
+ *   being converted, or the conversion failed.
+ * - `too_large`: over the 100 MB reading limit (larger files can exist).
+ * - `file_missing`: the database has no stored file for it.
+ */
+export type ExtensionScopeDocumentReason =
+  "type_not_read" | "not_converted" | "too_large" | "file_missing";
+
+/** One file of a scope, as it is now. */
+export type ExtensionScopeDocument = {
+  documentId: string;
+  versionRef: ExtensionVersionRef;
+  /** The file's name, with its ending. */
+  title: string;
+  /** The ending in lower case, without a dot, for example `pdf` or `docx`. */
+  fileType: string;
+  sizeBytes: number;
+  /** Null for a file in the library. */
+  dataRoomId: string | null;
+  /** Null at the top level of its room or of the library. */
+  folderId: string | null;
+  /** Folder names from the top level down to the file; empty at the top. */
+  folderPath: readonly string[];
+  /** `readable`: text or a drawn page can be asked for. */
+  status: "readable" | "not_readable";
+  /** Set exactly when `status` is `not_readable`. */
+  reason: ExtensionScopeDocumentReason | null;
+  /**
+   * Null when it is not known yet; the first `text.pageText` answer gives it.
+   * A picture file (PNG, JPG, WebP) has one page.
+   */
+  pageCount: number | null;
+};
+
+/** Where a scope is, for a check before any file is read. */
+export type ExtensionResolvedScope = {
+  /** The scope's room; null for the library and for `documents`. */
+  dataRoomId: string | null;
+  /** The file's, folder's or room's name; null for the other two kinds. */
+  name: string | null;
+};
+
+export type ExtensionListScopeInput = {
+  scope: ExtensionDocumentScope;
+  /** 1 to 500; defaults to 100. */
+  limit?: number;
+  /**
+   * The `nextCursor` of the previous page of the same scope. A cursor of
+   * another scope is refused (400 `INVALID_INPUT`).
+   */
+  cursor?: string | null;
+};
+
+/**
+ * Version 3. One reviewed line: a new name, a new place, or both. The
+ * expected values are the ones the person saw.
+ */
+export type ExtensionOrganizeDocumentInput = {
+  documentId: string;
+  versionRef: ExtensionVersionRef;
+  /** The name with its ending, exactly as it was shown. */
+  expectedTitle: string;
+  /** Null for the top level. */
+  expectedFolderId: string | null;
+  /**
+   * The new name, 1 to 200 characters. The file type's ending is kept, with
+   * or without it here. Omitted: the name stays.
+   */
+  title?: string;
+  /**
+   * The new place, in the same room or in the library. Omitted: it stays.
+   * - `folderId`: an existing folder; null for the top level.
+   * - `newPath`: folder names from the top level down, 1 to 10 names of 1 to
+   *   120 characters. A folder that already has the name there (ignoring
+   *   case) is used, and only the missing ones are made.
+   */
+  folder?: { folderId: string | null } | { newPath: readonly string[] };
+};
+
+/**
+ * Refusals of `documents.organize`. Nothing was changed and no folder was made.
+ * - 400 `INVALID_INPUT` (also when neither `title` nor `folder` is given),
+ *   400 `INVALID_NAME`.
+ * - 403 `FORBIDDEN`: the caller may see the file but not edit there.
+ * - 404 `NOT_FOUND`: the file or the target folder is missing, elsewhere, or
+ *   not visible to the caller.
+ * - 409 `VERSION_CHANGED`: the file was replaced or redacted.
+ * - 409 `NAME_CHANGED`, `FOLDER_CHANGED`: it was renamed or moved since.
+ * - 409 `DOCUMENT_NAME_TAKEN`: another file there has the name.
+ * - 409 `DOCUMENT_PROCESSING`, `DELETION_IN_PROGRESS`.
+ */
+export type ExtensionOrganizeErrorCode =
+  | "INVALID_INPUT"
+  | "INVALID_NAME"
+  | "FORBIDDEN"
+  | "NOT_FOUND"
+  | "VERSION_CHANGED"
+  | "NAME_CHANGED"
+  | "FOLDER_CHANGED"
+  | "DOCUMENT_NAME_TAKEN"
+  | "DOCUMENT_PROCESSING"
+  | "DELETION_IN_PROGRESS"
+  | "SERVER_ERROR";
+
 export type ExtensionDocumentsService = {
+  /**
+   * Version 3. The files of a scope that the caller may read now, in pages
+   * ordered by document id. Access is checked again for every page, and files
+   * that are being deleted are left out.
+   *
+   * A `document`, `folder` or `data_room` that is missing or closed to the
+   * caller answers 404 `NOT_FOUND`. In `documents`, such files are left out
+   * without a word, so compare the ids. `library` needs the read right for
+   * the workspace's documents (else 403 `FORBIDDEN`). An empty scope answers
+   * an empty page. Every page repeats `scope`; ask with `limit: 1` to learn a
+   * folder's room first. The list reads the database only, no file.
+   */
+  listScope: ServiceOperation<
+    ExtensionListScopeInput,
+    {
+      scope: ExtensionResolvedScope;
+      page: ServicePage<ExtensionScopeDocument>;
+    }
+  >;
+  /**
+   * Version 3. Renames and moves one file in one step: both changes or none.
+   * Needs the edit right for the file's room or for the library. New folders
+   * are made in the same step. Refusals: `ExtensionOrganizeErrorCode`.
+   *
+   * Safe to repeat: when the file already has the new name and place, the
+   * answer is `changed: false`, before the expected name and folder are
+   * compared.
+   */
+  organize: ServiceOperation<
+    ExtensionOrganizeDocumentInput,
+    {
+      document: ExtensionDocument;
+      changed: boolean;
+      /** The folders this call made, from the top down. */
+      createdFolders: readonly ExtensionFolder[];
+    }
+  >;
   list: ServiceOperation<
     ExtensionDocumentListInput,
     { page: ServicePage<ExtensionDocument> }
@@ -881,7 +1080,100 @@ export type ExtensionAnalyticsService = {
   >;
 };
 
+// --- Visits by day (version 3) ----------------------------------------------
+
+export type ExtensionAnalyticsVisitPage = {
+  /** One-based, as the analytics screen shows pages. */
+  pageNumber: number;
+  views: number;
+  timeMs: number;
+};
+
+/** What one visitor did with one file on one day. */
+export type ExtensionAnalyticsVisit = {
+  /** The UTC day, `YYYY-MM-DD`. */
+  day: string;
+  /**
+   * The same id as in `visitors`: one person (one email) has one id on every
+   * link, file and day of the workspace.
+   */
+  viewerKey: string;
+  /** Shown to members only. Never pass it to a model or to an assistant. */
+  email: string;
+  documentId: string;
+  views: number;
+  downloads: number;
+  /** Time on the whole file that day. */
+  timeMs: number;
+  /** The pages seen, ascending; empty for a file without pages. */
+  pages: readonly ExtensionAnalyticsVisitPage[];
+};
+
+export type ExtensionAnalyticsVisitsInput = ExtensionAnalyticsPeriod & {
+  scope:
+    | {
+        kind: "document";
+        documentId: string;
+        /** As in `ExtensionDocumentAnalyticsInput`; `current` by default. */
+        versions?: "current" | "all" | null;
+      }
+    /** Every file of the room, every version, as the room's screen counts. */
+    | { kind: "data_room"; dataRoomId: string };
+  /** 1 to 500 visits; defaults to 100. */
+  limit?: number;
+  cursor?: string | null;
+};
+
+export type ExtensionAnalyticsVisitsData = {
+  /** Ordered by day (oldest first), then visitor, then file. */
+  page: ServicePage<ExtensionAnalyticsVisit>;
+  /**
+   * Visitors in the period whose identity the screen does not show. They are
+   * in no visit. One without an email counts once for each link and browser.
+   */
+  hiddenVisitors: number;
+  /**
+   * Days of the period (`YYYY-MM-DD`, ascending) with nothing recorded. That
+   * is no sign of missing interest: the app cannot tell "nobody came" from
+   * "not recorded".
+   */
+  daysWithoutData: readonly string[];
+};
+
+export type ExtensionAnalyticsVisitsService = {
+  /**
+   * Who read what on which day, only for visitors the analytics screen shows
+   * by email; the numbers add up to the screen's. Needs the read right for
+   * the file or room (else 404 `NOT_FOUND`). Bots are never recorded.
+   * `hiddenVisitors` and `daysWithoutData` are the same on every page. With
+   * nothing recorded at all, `dataAvailable` is false; with hidden visitors
+   * only, it is true and the page is empty.
+   */
+  visits: ServiceOperation<
+    ExtensionAnalyticsVisitsInput,
+    { analytics: ExtensionAnalyticsAnswer<ExtensionAnalyticsVisitsData> }
+  >;
+};
+
 // --- Page text and page images ---------------------------------------------
+
+/**
+ * Refusals of a call that opens a document's file (`text`, `pagePicture`,
+ * `pageImages`), next to the general ones.
+ * - 409 `VERSION_CHANGED`: the file is no longer the version asked for, or it
+ *   changed while it was read.
+ * - 410 `FILE_MISSING`: the stored file is gone. Trying again does not help.
+ * - 413 `DOCUMENT_TOO_LARGE`: over 100 MB.
+ * - 502 `ENGINE_FAILED`, 503 `RENDITION_UNAVAILABLE` (storage does not
+ *   answer), 504 `TIMEOUT` (after 90 seconds): worth another try.
+ */
+export type ExtensionReadErrorCode =
+  | "VERSION_CHANGED"
+  | "FILE_MISSING"
+  | "DOCUMENT_TOO_LARGE"
+  | "ENGINE_FAILED"
+  | "RENDITION_UNAVAILABLE"
+  | "TIMEOUT";
 
 /**
  * A rectangle on a page, in percent (0 to 100) of the page as displayed,
@@ -908,7 +1200,10 @@ export type ExtensionDocumentReadStatus =
 export type ExtensionPageText = {
   /** Zero-based. */
   pageIndex: number;
-  /** Visible text only: invisible text and text outside the page are left out. */
+  /**
+   * Visible text only: invisible text and text outside the page are left out.
+   * Lines end in "\n". Version 3: Arabic and Hebrew stand in reading order.
+   */
   text: string;
   hasVisibleText: boolean;
   imageOnly: boolean;
@@ -962,22 +1257,158 @@ export type ExtensionPageTextAnswer =
       status: "ok" | "image_only_pages";
       versionRef: ExtensionVersionRef;
       rendition: ExtensionRendition;
+      /** Pages in the document, not only in this answer. */
       pageCount: number;
       pages: readonly ExtensionPageText[];
+      /**
+       * Version 3. The page to go on from when `maxBytes` cut the answer
+       * short; null when every page asked for is here.
+       */
+      nextPage: number | null;
+    }
+  | {
+      status: Exclude<ExtensionDocumentReadStatus, "ok" | "image_only_pages">;
+    };
+
+export type ExtensionPageTextInput = {
+  documentId: string;
+  /** Version 3. Refuse (409 `VERSION_CHANGED`) when it is not the current one. */
+  versionRef?: ExtensionVersionRef;
+  /**
+   * Zero-based, inclusive. Omitted: every page. Version 3: without `to`,
+   * through the last page. A page past the end is refused (400).
+   */
+  pages?: { from: number; to?: number };
+  /**
+   * Version 3. The most bytes `pages` may take as JSON in UTF-8: 65,536 to
+   * 4,194,304. The answer holds as many whole pages as fit, at least one, and
+   * `nextPage`. A single page over the limit comes without text and with the
+   * reason `too_complex`. Omitted: no limit.
+   */
+  maxBytes?: number;
+  /**
+   * Version 3. Read those of the pages again that failed before (`damaged`,
+   * `too_complex`) instead of answering the stored failure. Default false.
+   */
+  retry?: boolean;
+};
+
+/** Version 3. A phrase to find in the visible text of one page. */
+export type ExtensionPhraseQuery = {
+  /** Zero-based. */
+  pageIndex: number;
+  /** 1 to 500 characters, on one line or over several. */
+  text: string;
+};
+
+/** The part of a found phrase on one line. */
+export type ExtensionPhraseLine = {
+  /** The full letters, for showing. */
+  area: ExtensionPageRegion;
+  /** Narrower: redacts this phrase and not the lines around it. */
+  redactArea: ExtensionPageRegion;
+};
+
+export type ExtensionPhraseMatch = {
+  /** Position in the request's `phrases`. */
+  index: number;
+  pageIndex: number;
+  /**
+   * The page's own reason. When set, the phrase may be on the page although
+   * `places` is empty.
+   */
+  reason: ExtensionPageReadReason | null;
+  /** Every place it stands, with one entry for each line; empty if not found. */
+  places: ReadonlyArray<{ lines: readonly ExtensionPhraseLine[] }>;
+};
+
+export type ExtensionPhrasesAnswer =
+  | {
+      status: "ok";
+      versionRef: ExtensionVersionRef;
+      /** One entry for each phrase, in the order asked for. */
+      phrases: readonly ExtensionPhraseMatch[];
     }
   | {
       status: Exclude<ExtensionDocumentReadStatus, "ok" | "image_only_pages">;
     };
 
 export type ExtensionTextService = {
-  /** Text of the current version's permitted rendition. */
+  /**
+   * Text of the current version's permitted rendition: a PDF itself, or the
+   * PDF made from an Office file. Access is checked before and after reading.
+   * The text is stored for the version, so a second call opens no file.
+   * Refusals: `ExtensionReadErrorCode`.
+   *
+   * Version 3: a picture file (PNG, JPG, WebP) answers `image_only_pages`
+   * with one page without text, reason `scan`.
+   */
   pageText: ServiceOperation<
+    ExtensionPageTextInput,
+    { text: ExtensionPageTextAnswer }
+  >;
+  /**
+   * Version 3. Where up to 200 phrases stand on their pages. Opens the file on
+   * every call. A page past the end is refused (400). Arabic and Hebrew words
+   * are not found, only numbers and Latin letters between them. Refusals:
+   * `ExtensionReadErrorCode`.
+   */
+  findPhrases: ServiceOperation<
     {
       documentId: string;
-      /** Zero-based, inclusive. Omitted: every page. */
-      pages?: { from: number; to: number };
+      versionRef: ExtensionVersionRef;
+      phrases: readonly ExtensionPhraseQuery[];
     },
-    { text: ExtensionPageTextAnswer }
+    { found: ExtensionPhrasesAnswer }
+  >;
+};
+
+// --- Page pictures (version 3) ----------------------------------------------
+
+/** Why no complete picture of a page can be made. */
+export type ExtensionPagePictureRefusal =
+  "damaged" | "too_complex" | "unsupported";
+
+export type ExtensionPagePictureAnswer =
+  | {
+      status: "ok";
+      contentType: "image/jpeg";
+      /** At most 3 MiB (3,145,728 bytes), so under 4.5 MB as base64 too. */
+      bytes: Uint8Array;
+      versionRef: ExtensionVersionRef;
+      pageIndex: number;
+    }
+  | { status: "refused"; reason: ExtensionPagePictureRefusal }
+  | {
+      status:
+        | "not_accessible"
+        | "stale_version"
+        | "engine_unsupported"
+        | "unsupported_format"
+        | "not_converted";
+    };
+
+export type ExtensionPagePictureService = {
+  /**
+   * One page drawn as a reader sees it, at 200 dpi and at most 3,400 pixels
+   * on the long side. What is covered, cut off or outside the page is not in
+   * the picture. Works for the permitted rendition and for picture files (PNG,
+   * JPG, WebP; page 0, up to 50 million pixels, turned as the camera held it).
+   *
+   * Access and `versionRef` are checked before and after drawing. A page that
+   * takes over 20 seconds or crashes the engine is `refused` with
+   * `too_complex`. The app draws two pages at a time; more wait inside the
+   * call's 90 seconds, so ask for at most two at once. Refusals:
+   * `ExtensionReadErrorCode`, 404 `PAGE_NOT_FOUND`, 500 `DRAWING_FAILED`.
+   */
+  read: ServiceOperation<
+    {
+      documentId: string;
+      versionRef: ExtensionVersionRef;
+      /** Zero-based. */
+      pageIndex: number;
+    },
+    { picture: ExtensionPagePictureAnswer }
   >;
 };
 
@@ -1137,17 +1568,38 @@ export type ExtensionRedactionSuggestion = ExtensionRedactionSuggestionInput & {
   state: "pending" | "approved" | "rejected";
 };
 
+/**
+ * Version 3. What made the suggestions; the review names it. `ai`: DocKosha
+ * AI. `synthetic`: test data.
+ */
+export type ExtensionRedactionSuggestionSource = "ai" | "synthetic";
+
 export type ExtensionRedactionService = {
   /**
    * Stores suggestions for a person to review in the redaction studio.
-   * Nothing is removed until they approve it there. Refused when
-   * `versionRef` is not the document's current one.
+   * Nothing is removed until they approve it there. Needs the edit right.
+   *
+   * Refusals: 409 `VERSION_CHANGED` when `versionRef` is not the document's
+   * current one; version 3: 400 `PAGE_OUT_OF_RANGE` when a suggestion or an
+   * unchecked page is past the end. Then nothing is stored.
+   *
+   * An add-on cannot apply suggestions. When an approved area touches a
+   * picture, the app asks the reviewer to confirm that the whole picture goes.
    */
   submitSuggestions: ServiceOperation<
     {
       documentId: string;
       versionRef: ExtensionVersionRef;
+      /** Version 3. */
+      source: ExtensionRedactionSuggestionSource;
+      /** At most 800. May be empty only with `uncheckedPages`. */
       suggestions: readonly ExtensionRedactionSuggestionInput[];
+      /**
+       * Version 3. Zero-based pages nothing was looked for on, such as scans.
+       * The review lists them first, so nobody takes them for clean.
+       */
+      uncheckedPages?: readonly number[];
+      /** 1 to 200 characters; the same key returns the first set. */
       requestKey?: string;
     },
     {
@@ -1160,16 +1612,50 @@ export type ExtensionRedactionService = {
 
 /** Core's services, each checking the caller's rights on every call. */
 export type ExtensionCoreServices = {
+  /** Version 3. */
+  readonly rights: ExtensionRightsService;
   readonly rooms: ExtensionRoomsService;
   readonly folders: ExtensionFoldersService;
   readonly documents: ExtensionDocumentsService;
   readonly links: ExtensionLinksService;
   readonly linkAccess: ExtensionLinkAccessService;
-  readonly analytics: ExtensionAnalyticsService;
+  readonly analytics: ExtensionAnalyticsService &
+    ExtensionAnalyticsVisitsService;
   readonly text: ExtensionTextService;
+  /** Version 3. */
+  readonly pagePicture: ExtensionPagePictureService;
   readonly pageImages: ExtensionPageImagesService;
   readonly inventory: ExtensionInventoryService;
   readonly redaction: ExtensionRedactionService;
+};
+
+// --- Current versions (version 3) -------------------------------------------
+
+/**
+ * For cleaning up data an add-on derived from documents. It has no caller and
+ * says nothing about access: use it only for documents the add-on already
+ * holds data of, and never to decide what somebody may see.
+ */
+export type ExtensionDocumentVersionsHost = {
+  /**
+   * The current version of up to 1,000 documents of one workspace. A document
+   * that is deleted, being deleted or elsewhere is left out of `documents`.
+   * `workspaceExists: false` means that the workspace is gone.
+   *
+   * On `ok: false` nothing is known. Never delete anything because of it.
+   */
+  current: (input: {
+    workspaceId: string;
+    documentIds: readonly string[];
+  }) => Promise<
+    ServiceResult<{
+      workspaceExists: boolean;
+      documents: ReadonlyArray<{
+        documentId: string;
+        versionRef: ExtensionVersionRef;
+      }>;
+    }>
+  >;
 };
 
 // --- Jobs ------------------------------------------------------------------
@@ -1266,9 +1752,11 @@ export type ExtensionRateLimitHost = {
  * and resource types that are Core's (`insert`, `update`, `delete`,
  * `comment_*`, `link_access_*`, the viewer events; the resources
  * `documents`, `data_rooms`, `folders`, `links`, `link_*`, comments, room
- * members, user groups, workspaces). The audit screen lists only Core's own
- * actions, so an add-on row never shows there as a Core action. Core adds
- * `addon: <add-on id>` to the metadata.
+ * members, user groups, workspaces). An add-on row therefore never shows as a
+ * Core action. Core adds `addon: <add-on id>` to the metadata.
+ *
+ * Version 3: the audit log of the whole workspace lists these rows too, under
+ * the names the manifest gives them in `auditActions`.
  */
 export type ExtensionAuditRecordInput = {
   /** Lowercase snake_case, for example `api_key_created`. */
@@ -1278,8 +1766,31 @@ export type ExtensionAuditRecordInput = {
   resourceId?: string | null;
   documentId?: string | null;
   dataRoomId?: string | null;
+  /**
+   * Version 3. The name of the thing the entry is about, for example a
+   * connection's name; the log shows it and keeps it. At most 200 characters;
+   * a longer one is cut. Never a file's name: every reader of the log sees it.
+   */
+  resourceName?: string | null;
   /** Never secrets, passwords or document content. At most 16 KiB of JSON. */
   metadata?: ExtensionJsonObject;
+};
+
+/**
+ * Version 3. An entry about the workspace itself. It names no file and no
+ * room, so nothing about them is checked or shown.
+ */
+export type ExtensionWorkspaceAuditInput = Omit<
+  ExtensionAuditRecordInput,
+  "documentId" | "dataRoomId"
+> & {
+  workspaceId: string;
+  /**
+   * Who did it. The `name` of a key, an agent or a system part is saved with
+   * the entry. `ref` of a system part names it in the add-on, for example
+   * `daily_check`: letters, digits, ".", "_" and "-", at most 64 characters.
+   */
+  actor: ServiceCallerActor | { type: "system"; ref: string; name: string };
 };
 
 export type ExtensionAuditHost = {
@@ -1289,6 +1800,32 @@ export type ExtensionAuditHost = {
    * `documentId` must be one the user may read.
    */
   record: ServiceOperation<ExtensionAuditRecordInput, object>;
+  /**
+   * Version 3. Records one row for a workspace, without a file or a room.
+   * The actor need not be a member any more: an entry about work that ended
+   * because somebody left can still name them. It grants nothing and shows
+   * nothing. 404 `NOT_FOUND` when the workspace is gone.
+   */
+  recordForWorkspace: (
+    input: ExtensionWorkspaceAuditInput,
+  ) => Promise<ServiceResult>;
+};
+
+/**
+ * Version 3. The name of one kind of audit entry the add-on writes, for the
+ * audit log and its export. Listed in the manifest, so the app itself holds
+ * no text about an add-on's features. An entry without a name here shows its
+ * event type in plain words.
+ */
+export type ExtensionAuditAction = {
+  /** The entry's `eventType`. */
+  eventType: string;
+  /** What happened, in the past tense: "Exported the report". 1 to 80 characters. */
+  label: string;
+  /** The entry's `resourceType`. */
+  resourceType: string;
+  /** What it is about: "Report". 1 to 80 characters. */
+  resourceLabel: string;
 };
 
 // --- Billing ---------------------------------------------------------------
@@ -1305,6 +1842,21 @@ export type ExtensionSubscriptionStatus =
   | "incomplete";
 
 /**
+ * Version 3. Where a workspace stands with its paid plan.
+ * - `none`: never paid (the Free plan, a trial that ended, a first payment
+ *   that was not finished).
+ * - `trial`: a trial that has not ended.
+ * - `active`: paid and inside its period, or up to 7 days after its stored
+ *   end while the message about the renewal is late.
+ * - `late`: a payment is overdue, or those 7 days are over without news. It
+ *   can still become `active` again.
+ * - `ended`: a paid plan that is over for good. Only a new one brings the
+ *   workspace back.
+ */
+export type ExtensionPlanStanding =
+  "none" | "trial" | "active" | "late" | "ended";
+
+/**
  * A workspace's subscription, read-only. `planId` is the subscription's plan
  * even when the subscription no longer gives access to it (`free` without a
  * subscription); decide with `paidActive` or `trialActive`.
@@ -1314,13 +1866,43 @@ export type ExtensionWorkspaceBilling = {
   planId: ExtensionPlanId;
   billingInterval: "month" | "year";
   status: ExtensionSubscriptionStatus;
-  /** Active, paid and inside its period. A trial is never paid. */
+  /**
+   * Active, paid and inside its period, with 7 days of grace after the stored
+   * end (version 3). A trial is never paid. Same as `standing: "active"`.
+   */
   paidActive: boolean;
   /** A trial that has not ended yet. */
   trialActive: boolean;
   trialEndsAt: string | null;
   currentPeriodEndsAt: string | null;
   cancelAtPeriodEnd: boolean;
+  /** Version 3. */
+  standing: ExtensionPlanStanding;
+  /**
+   * Version 3. The paid period as the payment provider has it: a month or, on
+   * a yearly plan, a year. ISO timestamps, both set or both null. Null without
+   * a paid plan, and while the dates are not known: then nothing that counts
+   * by period may start. During the 7 days of grace `periodEndsAt` is past.
+   */
+  periodStartedAt: string | null;
+  periodEndsAt: string | null;
+  /**
+   * Version 3. The invoice of exactly this period is paid, or nothing was
+   * due. False while it is open or not known, and when the dates are null.
+   */
+  periodPaid: boolean;
+  /**
+   * Version 3. The plan's normal price for one month in whole US cents: on a
+   * yearly plan the discounted yearly price divided by 12. Without discount
+   * codes and tax. Null for the Free plan.
+   */
+  monthlyPriceCents: number | null;
+  /**
+   * Version 3. The plan can buy extras with a one-time checkout now. The
+   * buyer must also be the workspace's owner, which `createOneTimeCheckout`
+   * checks.
+   */
+  canPurchase: boolean;
 };
 
 export type ExtensionOneTimeCheckoutInput = {
@@ -1347,6 +1929,15 @@ export type ExtensionBillingHost = {
    */
   workspaceBilling: (
     caller: ServiceCaller,
+  ) => Promise<ServiceResult<{ billing: ExtensionWorkspaceBilling }>>;
+  /**
+   * Version 3. The same without a caller, for work no member asked for (a
+   * daily check, a hook). Never show it to somebody without checking who they
+   * are. 503 `SERVICE_UNAVAILABLE` when it cannot be read: then nothing is
+   * known, so do not treat the plan as ended.
+   */
+  readForWorkspace: (
+    workspaceId: string,
   ) => Promise<ServiceResult<{ billing: ExtensionWorkspaceBilling }>>;
   /**
    * A one-time payment checkout for the workspace. Core refuses a caller
@@ -1389,6 +1980,8 @@ export type ExtensionBackgroundHost = {
   readonly jobs: ExtensionJobsHost;
   /** Version 2: fixed-window limits on Core's limiter. Fails closed. */
   readonly rateLimit: ExtensionRateLimitHost;
+  /** Version 3: current versions of documents the add-on holds data of. */
+  readonly documentVersions: ExtensionDocumentVersionsHost;
   /** Version 2: audit rows under the caller's actor. */
   readonly audit: ExtensionAuditHost;
   /** Version 2: the workspace's plan and one-time checkouts. */
@@ -1449,6 +2042,28 @@ export type ExtensionRoute = {
   /** Version 2. Omitted means `x`. */
   prefix?: ExtensionRoutePrefix;
 };
+
+/**
+ * Version 3. Public documents under `/.well-known/`, which other programs
+ * fetch by a fixed name. The host has no session members: the answer must be
+ * the same for everybody. Build addresses from the app's configured address,
+ * never from the request, because a workspace's own domain can reach it too.
+ */
+export type ExtensionWellKnownContext = {
+  /** The segments after /.well-known/. */
+  path: readonly string[];
+  host: ExtensionBackgroundHost;
+};
+
+/**
+ * Answers a GET (and HEAD). The app answers OPTIONS itself and lets any
+ * website read the answer (`Access-Control-Allow-Origin: *`). Answer 404
+ * while the feature behind it is off.
+ */
+export type ExtensionWellKnownHandler = (
+  request: Request,
+  context: ExtensionWellKnownContext,
+) => Response | Promise<Response>;
 
 // ---------------------------------------------------------------------------
 // 2. Screens, shown to signed-in members under /x/<path>
@@ -1543,12 +2158,49 @@ export type DocumentActionsSlotContext = {
   canEdit: boolean;
 };
 
-/** Every slot id and the context its host screen passes in. */
+/** Version 3. Controls on the list of data rooms. */
+export type DataRoomsActionsSlotContext = {
+  workspaceId: string;
+  /** Whether the member may create rooms, as the screen knows it. */
+  canCreate: boolean;
+};
+
+/**
+ * Version 3. Controls above a list of documents: one folder (or the top
+ * level) of a room or of the library.
+ */
+export type DocumentsListActionsSlotContext = {
+  workspaceId: string;
+  /** Null for the library. */
+  dataRoomId: string | null;
+  /** The open folder; null at the top level. */
+  folderId: string | null;
+  /** The documents the person has chosen in the list; never folders. */
+  selectedDocumentIds: readonly string[];
+  /**
+   * Documents whose upload finished in this tab since this place was opened,
+   * in the order they finished. Empty again in another folder or after a
+   * reload.
+   */
+  uploadedDocumentIds: readonly string[];
+  /** Whether the member may edit here, as the screen knows it. */
+  canEdit: boolean;
+  /** Reads the list again; call it after the control changed files or folders. */
+  refresh: () => void;
+};
+
+/**
+ * Every slot id and the context its host screen passes in. Every context has
+ * the `workspaceId`. The other values only shape what a control shows: the
+ * routes it calls check the member's rights again.
+ */
 export type ExtensionSlotContexts = {
   "audit-log.actions": AuditLogActionsSlotContext;
   "settings.tabs": SettingsTabsSlotContext;
   "data-room.actions": DataRoomActionsSlotContext;
   "document.actions": DocumentActionsSlotContext;
+  "data-rooms.actions": DataRoomsActionsSlotContext;
+  "documents.list-actions": DocumentsListActionsSlotContext;
 };
 
 export type ExtensionSlotId = keyof ExtensionSlotContexts;
@@ -1558,7 +2210,11 @@ export type ExtensionSlotProps<Id extends ExtensionSlotId> = {
 };
 
 export type ExtensionSlotEntry<Id extends ExtensionSlotId> = {
-  /** Paid feature the control belongs to; the host screen may gate on it. */
+  /**
+   * Paid feature the control belongs to; the host screen may gate on it. The
+   * gate shows a member who is not the owner a note instead of the control,
+   * so leave it out for a control every member may use.
+   */
   feature?: string;
   component: ComponentType<ExtensionSlotProps<Id>>;
   /**
@@ -1570,9 +2226,11 @@ export type ExtensionSlotEntry<Id extends ExtensionSlotId> = {
   /** Version 2. A tab's or button's text. Needed for `settings.tabs`. */
   label?: string;
   /**
-   * Version 2, `settings.tabs` only. A paid feature's key: the app leaves the
-   * tab out while that feature's server switch is off. It does not look at
-   * the workspace's plan.
+   * A paid feature's key: the app leaves the entry out, for every member and
+   * without a note, until that feature is installed and switched on for this
+   * workspace (`enabled` in `ExtensionFeatureAccess`). It does not look at the
+   * workspace's plan. Also left out while the app asks, and when it cannot
+   * tell. Version 2: `settings.tabs` only. Version 3: every slot.
    */
   hiddenUntilEnabled?: string;
 };
@@ -1673,11 +2331,32 @@ export type ExtensionHookPayloads = {
     workspaceId: string | null;
     attempts: number;
   };
-  /** Version 2. A workspace's plan or subscription status changed. */
+  /**
+   * Version 3. The workspace is gone, with everything in it. Core's rows, and
+   * the add-on's rows that hang on the workspace, no longer exist when this
+   * runs, so use only the payload.
+   *
+   * Unlike the other hooks, Core repeats it from its clean-up job until the
+   * handler succeeds, so the handler must be safe to repeat and must throw
+   * when it could not finish. It runs for each workspace that goes with an
+   * account too.
+   */
+  "workspace.deleted": {
+    workspaceId: string;
+    actor: ExtensionActor;
+  };
+  /**
+   * A workspace's plan, its status or its paid period changed, as stored
+   * after a message from the payment provider (sent since version 3). Best
+   * effort and possibly more than once: read `billing.readForWorkspace` for
+   * the state now. Time passing sends nothing.
+   */
   "subscription.changed": {
     workspaceId: string;
     planId: ExtensionPlanId;
     status: ExtensionSubscriptionStatus;
+    /** Version 3. */
+    standing: ExtensionPlanStanding;
     previousPlanId: ExtensionPlanId | null;
     previousStatus: ExtensionSubscriptionStatus | null;
     currentPeriodEndsAt: string | null;
@@ -1827,6 +2506,11 @@ export type ExtensionManifestBase = {
   /** Paid feature keys the add-on implements, for example `audit_export`. */
   features: readonly string[];
   viewerMessages?: ExtensionViewerMessages;
+  /**
+   * Version 3. Names for the add-on's audit entries. Give both entries the
+   * same list: the screen reads the client's, exports the server's.
+   */
+  auditActions?: readonly ExtensionAuditAction[];
 };
 
 /** Exported as `manifest` by the add-on's `server` entry. */
@@ -1838,6 +2522,12 @@ export type ServerExtensionManifest = ExtensionManifestBase & {
   emails?: Readonly<Record<string, ExtensionEmail>>;
   /** Version 2. Keyed by event type, for example `checkout.session.completed`. */
   billingEventHandlers?: Readonly<Record<string, ExtensionBillingEventHandler>>;
+  /**
+   * Version 3. Keyed by the path after /.well-known/, for example
+   * `oauth-authorization-server`: literal segments separated by "/", matched
+   * exactly. A file the app itself serves there comes first.
+   */
+  wellKnown?: Readonly<Record<string, ExtensionWellKnownHandler>>;
 };
 
 /** Exported as `manifest` by the add-on's `client` entry. */

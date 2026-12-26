@@ -1,6 +1,6 @@
 # Sample add-on
 
-A public example of a DocKosha add-on, built for extension API version 2. It
+A public example of a DocKosha add-on, built for extension API version 3. It
 uses every kind of extension point with harmless content and holds nothing
 paid or private. It is a fixture for checking the add-on seam by hand or in
 tests; it is not a test itself.
@@ -14,25 +14,29 @@ Link it, restart `pnpm dev`, then unlink it:
 
 ```bash
 pnpm premium:link --path tests/fixtures/sample-addon/prebuilt
-pnpm premium:status   # premium: sample revision sample-1, extension API 2
+pnpm premium:status   # premium: sample revision sample-1, extension API 3
                       # premium: features sample_feature, rest_api
 pnpm premium:unlink
 ```
 
 What each point does while it is linked:
 
-| Point                  | Where                                                     | What you see                                                                 |
-| ---------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Routes                 | `GET /api/x/sample/ping`, `GET /api/x/sample/me`          | JSON; `me` answers 401 when signed out                                       |
-| Routes under `/api/v1` | `GET /api/v1/sample/ping` (`prefix: "v1"`)                | JSON with `X-Request-Id` and `X-DocKosha-Api-Version: 1` headers             |
-| Screens                | `/x/sample`, `/x/sample/items/<id>`                       | A page for signed-in members; any other `/x/` path is not found              |
-| Slots                  | `audit-log.actions` on the audit log screen               | A "Sample action" button                                                     |
-| Settings tab           | `settings.tabs`, at `/settings?tab=addon-sample`          | A "Sample add-on" tab with a button that calls `GET /api/v1/sample/ping`     |
-| Server hooks           | `dataRoom.created`, `document.uploadFinished`, `job.dead` | A server log line starting `[extension:sample]`                              |
-| Job handlers           | job type `sample.echo`                                    | Finishes after two steps                                                     |
-| Emails                 | `POST /api/x/sample/email` (JSON body)                    | Email `sample.hello` to the signed-in member's own address (Mailpit locally) |
-| Viewer text            | `GET /api/x/sample/viewer-text/<en, fr, es or de>`        | `sample.greeting` in that language                                           |
-| Billing events         | `checkout.session.completed`                              | A log line: `billing event received` or `billing event ignored`              |
+| Point                  | Where                                                     | What you see                                                                              |
+| ---------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Routes                 | `GET /api/x/sample/ping`, `GET /api/x/sample/me`          | JSON; `me` answers 401 when signed out                                                    |
+| Routes under `/api/v1` | `GET /api/v1/sample/ping` (`prefix: "v1"`)                | JSON with `X-Request-Id` and `X-DocKosha-Api-Version: 1` headers                          |
+| Screens                | `/x/sample`, `/x/sample/items/<id>`                       | A page for signed-in members; any other `/x/` path is not found                           |
+| Slots                  | `audit-log.actions` on the audit log screen               | A "Sample action" button                                                                  |
+| Settings tab           | `settings.tabs`, at `/settings?tab=addon-sample`          | A "Sample add-on" tab with a button that calls `GET /api/v1/sample/ping`                  |
+| Server hooks           | `dataRoom.created`, `document.uploadFinished`, `job.dead` | A server log line starting `[extension:sample]`                                           |
+| Job handlers           | job type `sample.echo`                                    | Finishes after two steps                                                                  |
+| Emails                 | `POST /api/x/sample/email` (JSON body)                    | Email `sample.hello` to the signed-in member's own address (Mailpit locally)              |
+| Viewer text            | `GET /api/x/sample/viewer-text/<en, fr, es or de>`        | `sample.greeting` in that language                                                        |
+| Billing events         | `checkout.session.completed`                              | A log line: `billing event received` or `billing event ignored`                           |
+| Slots since version 3  | `data-rooms.actions`, `documents.list-actions`            | Text on the list of rooms; a button above a list of documents, which reads the list again |
+| Audit names            | `POST /api/x/sample/workspaces/<id>/audit` (owner)        | An entry "Checked the sample" for the workspace                                           |
+| Hook since version 3   | `workspace.deleted`                                       | A server log line                                                                         |
+| Well-known document    | `GET /.well-known/dockosha-sample`                        | JSON for any website                                                                      |
 
 Notes on the version-2 points:
 
@@ -48,3 +52,10 @@ Notes on the version-2 points:
   (`dockosha_addon_id: "sample"`); it logs any other event as ignored. It
   only logs, so it is safe to repeat, and it never throws (a throw makes the
   app answer 500 so the provider sends the event again).
+
+Notes on the version-3 points:
+
+- `documents.list-actions` has `hiddenUntilEnabled: "rest_api"`, so its button
+  appears only while the REST API is on for the workspace.
+- The names in `auditActions` are in both entries: the audit log reads the
+  client's, an export the server's.

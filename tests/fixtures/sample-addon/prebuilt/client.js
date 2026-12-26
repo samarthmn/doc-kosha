@@ -2,7 +2,7 @@
 /* global fetch */
 // Compiled by hand from ../src/client.tsx. Keep the two in step.
 import { createElement as h, useState } from "react";
-import { viewerMessages } from "./messages.js";
+import { auditActions, viewerMessages } from "./messages.js";
 
 const buttonClass =
   "border-border bg-card text-foreground hover:bg-muted focus-visible:ring-ring rounded-md border text-sm focus-visible:ring-2 focus-visible:outline-none";
@@ -165,12 +165,35 @@ const SampleSettingsTab = ({ context }) => {
   );
 };
 
+const SampleRoomsAction = ({ context }) =>
+  h(
+    "span",
+    {
+      className: "text-muted-foreground text-xs",
+      "data-testid": "sample-addon-rooms-slot",
+    },
+    `Sample: ${context.canCreate ? "may create rooms" : "may not create rooms"}`,
+  );
+
+const SampleDocumentsAction = ({ context }) =>
+  h(
+    "button",
+    {
+      type: "button",
+      className: `${buttonClass} px-3 py-1.5`,
+      "data-testid": "sample-addon-documents-slot",
+      onClick: context.refresh,
+    },
+    `Sample: ${context.selectedDocumentIds.length} chosen, ${context.uploadedDocumentIds.length} uploaded`,
+  );
+
 export const manifest = {
   id: "sample",
-  apiVersion: 2,
+  apiVersion: 3,
   revision: "sample-1",
   features: ["sample_feature", "rest_api"],
   viewerMessages,
+  auditActions,
   screens: [
     { id: "sample-home", component: SampleHomeScreen },
     { id: "sample-item", component: SampleItemScreen },
@@ -180,5 +203,10 @@ export const manifest = {
     "settings.tabs": [
       { id: "sample", label: "Sample add-on", component: SampleSettingsTab },
     ],
+    "data-rooms.actions": { component: SampleRoomsAction },
+    "documents.list-actions": {
+      component: SampleDocumentsAction,
+      hiddenUntilEnabled: "rest_api",
+    },
   },
 };

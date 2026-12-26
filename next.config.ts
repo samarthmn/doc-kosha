@@ -138,11 +138,13 @@ const SECURITY_HEADERS: SecurityHeader[] = [
   },
 ];
 
+// 170 MB: used only to draw new text (conversion, watermarks), never to read.
+const ENGINE_FONTS_PACKAGE = "@samarthmn/doc-yantra-fonts";
 const ENGINE_TRACE_PACKAGES = [
   "@samarthmn/dockosha-provider-docyantra",
   "@samarthmn/doc-yantra",
   "@samarthmn/doc-yantra-office",
-  "@samarthmn/doc-yantra-fonts",
+  ENGINE_FONTS_PACKAGE,
   "zod",
 ] as const;
 
@@ -159,13 +161,38 @@ const ENGINE_TRACE_PACKAGES = [
 // tracing EXPLICIT for routes that would otherwise rely on @vercel/nft
 // following a runtime createRequire — exactly the implicit mechanism W-1
 // taught us not to trust.
-const ENGINE_TRACE_GLOBS = ENGINE_TRACE_PACKAGES.flatMap((packageName) => {
+const packageGlobs = (packageName: string, files = "**"): string[] => {
   const pnpmDirectoryName = packageName.replaceAll("/", "+");
   return [
-    `./node_modules/.pnpm/${pnpmDirectoryName}@*/node_modules/${packageName}/**`,
-    `./node_modules/${packageName}/**`,
+    `./node_modules/.pnpm/${pnpmDirectoryName}@*/node_modules/${packageName}/${files}`,
+    `./node_modules/${packageName}/${files}`,
   ];
-});
+};
+const ENGINE_TRACE_GLOBS = ENGINE_TRACE_PACKAGES.flatMap((packageName) =>
+  packageGlobs(packageName),
+);
+
+// Add-on routes read page text and draw pages. The page is drawn by a script
+// in a process of its own (src/server/pagePicture/), so no import leads to the
+// script or to what it loads. Only the files it opens are named: the whole
+// viewer library is 36 MB.
+const PAGE_READING_TRACE_GLOBS = [
+  ...ENGINE_TRACE_PACKAGES.filter(
+    (packageName) => packageName !== ENGINE_FONTS_PACKAGE,
+  ).flatMap((packageName) => packageGlobs(packageName)),
+  "./src/server/pagePicture/*.mjs",
+  ...[
+    "package.json",
+    "legacy/build/pdf.mjs",
+    "legacy/build/pdf.worker.mjs",
+    "cmaps/**",
+    "standard_fonts/**",
+    "wasm/**",
+  ].flatMap((files) => packageGlobs("pdfjs-dist", files)),
+  ...packageGlobs("@napi-rs/canvas"),
+  // The canvas library's binary for the platform of the build.
+  ...packageGlobs("@napi-rs/canvas-linux-*"),
+];
 
 // The Office engine is loaded through the same runtime adapter boundary (W-2),
 // so @vercel/nft cannot see it either. Every required engine package is traced
@@ -181,6 +208,17 @@ const ENGINE_OUTPUT_FILE_TRACING_INCLUDES = {
   "/api/public/links/file": ENGINE_TRACE_GLOBS,
   "/api/public/links/signed-url": ENGINE_TRACE_GLOBS,
   "/api/watermarks/preview": ENGINE_TRACE_GLOBS,
+  "/api/x/*": PAGE_READING_TRACE_GLOBS,
+};
+
+// Vercel refuses a function over 250 MB. Tracing follows the engine to its
+// fonts on every route that reaches it, and with the drawing files the add-on
+// route would come close to that. It converts and watermarks nothing, so its
+// fonts stay out: about 65 MB instead of about 234 MB. If some add-on route did
+// convert, the engine would fetch the fonts it needs over HTTPS, as it does
+// wherever the package is not installed.
+const OUTPUT_FILE_TRACING_EXCLUDES = {
+  "/api/x/*": packageGlobs(ENGINE_FONTS_PACKAGE),
 };
 
 // Optional add-on (docs/architecture.md, "Optional add-on"). The app imports
@@ -238,6 +276,7 @@ const nextConfig: NextConfig & { turbopack?: any } = {
   // through a package boundary that @vercel/nft cannot infer reliably.
   serverExternalPackages: [...ENGINE_TRACE_PACKAGES],
   outputFileTracingIncludes: ENGINE_OUTPUT_FILE_TRACING_INCLUDES,
+  outputFileTracingExcludes: OUTPUT_FILE_TRACING_EXCLUDES,
   async rewrites() {
     return [
       {

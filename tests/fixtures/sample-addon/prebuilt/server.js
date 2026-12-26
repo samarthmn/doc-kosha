@@ -1,6 +1,6 @@
 /* global Response, crypto */
 // Compiled by hand from ../src/server.ts. Keep the two in step.
-import { viewerMessages } from "./messages.js";
+import { auditActions, viewerMessages } from "./messages.js";
 
 const ADDON_ID = "sample";
 const REVISION = "sample-1";
@@ -36,10 +36,11 @@ const onCheckoutCompleted = (event, { host }) => {
 
 export const manifest = {
   id: ADDON_ID,
-  apiVersion: 2,
+  apiVersion: 3,
   revision: REVISION,
   features: ["sample_feature", "rest_api"],
   viewerMessages,
+  auditActions,
 
   routes: [
     {
@@ -91,6 +92,33 @@ export const manifest = {
       },
     },
     {
+      method: "POST",
+      path: "sample/workspaces/:workspaceId/audit",
+      handler: async (_request, { params, host }) => {
+        const workspaceId = params.workspaceId ?? "";
+        const user = await host.getSignedInUser();
+        if (!user) {
+          return Response.json({ error: "Unauthorized" }, { status: 401 });
+        }
+        if (!(await host.isSignedInWorkspaceOwner(workspaceId))) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const recorded = await host.audit.recordForWorkspace({
+          workspaceId,
+          actor: { type: "member", userId: user.id },
+          eventType: "sample_checked",
+          resourceType: "sample_checks",
+          resourceName: "Sample check",
+        });
+        return recorded.ok
+          ? Response.json({ recorded: true })
+          : Response.json(
+              { error: recorded.message },
+              { status: recorded.status },
+            );
+      },
+    },
+    {
       method: "GET",
       prefix: "v1",
       path: "sample/ping",
@@ -116,6 +144,9 @@ export const manifest = {
     },
     "job.dead": ({ jobId, type, lastErrorCode }, { host }) => {
       host.log.info("job.dead", { jobId, type, lastErrorCode });
+    },
+    "workspace.deleted": ({ workspaceId }, { host }) => {
+      host.log.info("workspace.deleted", { workspaceId });
     },
   },
 
@@ -146,5 +177,10 @@ export const manifest = {
 
   billingEventHandlers: {
     "checkout.session.completed": onCheckoutCompleted,
+  },
+
+  wellKnown: {
+    "dockosha-sample": () =>
+      Response.json({ addon: ADDON_ID, revision: REVISION }),
   },
 };

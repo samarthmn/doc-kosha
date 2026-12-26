@@ -7,10 +7,11 @@ import {
   type ExtensionSlotProps,
 } from "@dockosha/extension-api";
 import { useState } from "react";
-import { viewerMessages } from "./messages";
+import { auditActions, viewerMessages } from "./messages";
 
-// The sample add-on's client entry (extension API version 2): two screens,
-// a control on the audit screen and a settings tab. prebuilt/client.js is
+// The sample add-on's client entry (extension API version 3): two screens,
+// controls on the audit screen, the list of rooms and the lists of documents,
+// and a settings tab. prebuilt/client.js is
 // this file compiled by hand.
 
 type PingState =
@@ -156,12 +157,40 @@ const SampleSettingsTab = ({
   );
 };
 
+// Version 3: a control on the list of data rooms.
+const SampleRoomsAction = ({
+  context,
+}: ExtensionSlotProps<"data-rooms.actions">) => (
+  <span
+    className="text-xs text-muted-foreground"
+    data-testid="sample-addon-rooms-slot"
+  >
+    Sample: {context.canCreate ? "may create rooms" : "may not create rooms"}
+  </span>
+);
+
+// Version 3: a control above a list of documents.
+const SampleDocumentsAction = ({
+  context,
+}: ExtensionSlotProps<"documents.list-actions">) => (
+  <button
+    type="button"
+    className="rounded-md border border-border bg-card px-3 py-1.5 text-sm text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    data-testid="sample-addon-documents-slot"
+    onClick={context.refresh}
+  >
+    Sample: {context.selectedDocumentIds.length} chosen,{" "}
+    {context.uploadedDocumentIds.length} uploaded
+  </button>
+);
+
 export const manifest = {
   id: "sample",
   apiVersion: EXTENSION_API_VERSION,
   revision: "sample-1",
   features: ["sample_feature", "rest_api"],
   viewerMessages,
+  auditActions,
   screens: [
     { id: "sample-home", component: SampleHomeScreen },
     { id: "sample-item", component: SampleItemScreen },
@@ -172,5 +201,11 @@ export const manifest = {
     "settings.tabs": [
       { id: "sample", label: "Sample add-on", component: SampleSettingsTab },
     ],
+    "data-rooms.actions": { component: SampleRoomsAction },
+    // Shown only while the REST API is switched on.
+    "documents.list-actions": {
+      component: SampleDocumentsAction,
+      hiddenUntilEnabled: "rest_api",
+    },
   },
 } satisfies ClientExtensionManifest;

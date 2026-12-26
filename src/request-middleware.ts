@@ -25,6 +25,8 @@ const PROTECTED_PREFIXES = [
   "/custom-watermarks",
   "/settings",
   "/onboarding",
+  // Add-on screens. With the closing slash: "/x…" can start a share link.
+  "/x/",
 ];
 
 const resolveCountryCodeFromHeaders = (req: NextRequest): string | null => {

@@ -18,6 +18,10 @@ import type {
 import { NextResponse } from "next/server";
 import { restApiEnabled } from "@/lib/featureSwitches";
 import { processLogger } from "@/server/processLogger";
+import {
+  buildExtensionAuditLabels,
+  type ExtensionAuditLabels,
+} from "./auditLabels";
 import { matchExtensionPath } from "./paths";
 import { getServerExtensionRegistry } from "./registry";
 import {
@@ -60,6 +64,10 @@ export const getExtensionViewerMessages = (
   language: ExtensionViewerLanguage,
 ): Readonly<Record<string, string>> => extensionViewerMessagesFor(language);
 
+/** Names of the add-on's own audit entries; empty without an add-on. */
+export const getExtensionAuditLabels = (): ExtensionAuditLabels =>
+  buildExtensionAuditLabels(getServerExtension()?.auditActions);
+
 /** The add-on's email with this id, if any. */
 export const getExtensionEmail = (id: string): ExtensionEmail | undefined => {
   const emails = getServerExtension()?.emails;
@@ -91,20 +99,21 @@ export const getExtensionBackgroundHost =
   };
 
 /**
- * Runs the add-on's handler for a hook point. Never throws and never takes
- * longer than EXTENSION_HOOK_TIMEOUT_MS: a failing hook is logged and Core
- * carries on.
+ * Runs the add-on's handler for a hook point and says whether it succeeded,
+ * for a hook that is repeated until it does (`workspace.deleted`). True as
+ * well when there is no add-on or no handler: nothing is left to repeat.
+ * Never throws and never takes longer than EXTENSION_HOOK_TIMEOUT_MS.
  */
-export const runExtensionHook = async <Point extends ExtensionHookPoint>(
+export const deliverExtensionHook = async <Point extends ExtensionHookPoint>(
   point: Point,
   payload: ExtensionHookPayloads[Point],
-): Promise<void> => {
+): Promise<boolean> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let addonId: string | undefined;
   try {
     const manifest = getServerExtension();
     const handler = manifest?.serverHooks?.[point];
-    if (!manifest || !handler) return;
+    if (!manifest || !handler) return true;
     addonId = manifest.id;
     const host = createExtensionBackgroundHost(manifest.id);
     await Promise.race([
@@ -116,14 +125,28 @@ export const runExtensionHook = async <Point extends ExtensionHookPoint>(
         );
       }),
     ]);
+    return true;
   } catch (error) {
     processLogger.error(`[extensions] hook ${point} failed`, {
       addon: addonId,
       error,
     });
+    return false;
   } finally {
     if (timer) clearTimeout(timer);
   }
+};
+
+/**
+ * Runs the add-on's handler for a hook point once. Never throws and never
+ * takes longer than EXTENSION_HOOK_TIMEOUT_MS: a failing hook is logged and
+ * Core carries on.
+ */
+export const runExtensionHook = async <Point extends ExtensionHookPoint>(
+  point: Point,
+  payload: ExtensionHookPayloads[Point],
+): Promise<void> => {
+  await deliverExtensionHook(point, payload);
 };
 
 /**
@@ -335,6 +358,65 @@ export const handleExtensionApiV1Request = async (
     });
   }
   return handleExtensionRouteRequest(request, pathSegments, "v1");
+};
+
+// The documents are the same for everybody and hold nothing private, so any
+// website may read them. No cookie goes along with "*".
+const WELL_KNOWN_CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+} as const;
+const WELL_KNOWN_METHODS = "GET, HEAD, OPTIONS";
+
+/**
+ * Answers a request to /.well-known/<segments>: the add-on's `wellKnown`
+ * handler for exactly this path, and 404 for any other path or without an
+ * add-on. The handler gets the background host, without session members.
+ */
+export const handleExtensionWellKnownRequest = async (
+  request: Request,
+  pathSegments: readonly string[],
+): Promise<Response> => {
+  const manifest = getServerExtension();
+  const handlers = manifest?.wellKnown;
+  const path = pathSegments.join("/");
+  if (!manifest || !handlers || !hasOwn(handlers, path)) {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+  if (request.method.toUpperCase() === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        ...WELL_KNOWN_CORS_HEADERS,
+        Allow: WELL_KNOWN_METHODS,
+        "Access-Control-Allow-Methods": WELL_KNOWN_METHODS,
+        "Access-Control-Allow-Headers": "*",
+      },
+    });
+  }
+  try {
+    const response = await handlers[path](request, {
+      path: [...pathSegments],
+      host: createExtensionBackgroundHost(manifest.id),
+    });
+    if (!(response instanceof Response)) {
+      throw new Error("the handler did not return a Response");
+    }
+    const headers = new Headers(response.headers);
+    for (const [name, value] of Object.entries(WELL_KNOWN_CORS_HEADERS)) {
+      headers.set(name, value);
+    }
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  } catch (error) {
+    processLogger.error(`[extensions] /.well-known/${path} failed`, {
+      addon: manifest.id,
+      error,
+    });
+    return NextResponse.json({ error: "Server error" }, { status: 500 });
+  }
 };
 
 export type ExtensionScreenMatch = {

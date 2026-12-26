@@ -24,6 +24,11 @@ import { isPaidFeature } from "@/modules/billing/features";
 import { sendAppEmail } from "@/server/emailHelper";
 import { processLogger } from "@/server/processLogger";
 import { hasWorkspaceFeature } from "@/server/workspaceFeature";
+import {
+  buildExtensionAuditLabels,
+  extensionAuditActionLabel,
+  extensionAuditResourceKindLabel,
+} from "./auditLabels";
 import { createExtensionHostServices } from "./hostServices";
 import { getServerExtensionRegistry } from "./registry";
 
@@ -31,9 +36,9 @@ import { getServerExtensionRegistry } from "./registry";
  * What the app lends the add-on. The add-on gets the same database clients
  * the app's own routes use, and nothing that would let it skip a check the
  * app relies on: the user client keeps row-level security, and paid
- * features are answered by the app, failing closed. The version-2 members
- * (Core services, jobs, rate limits, audit, billing) come from
- * `hostServices.ts`, where each one fails closed until it is wired.
+ * features are answered by the app, failing closed. The members since
+ * version 2 (Core services, jobs, rate limits, audit, billing, document
+ * versions) come from `hostServices.ts`, where each one fails closed.
  */
 
 const EmailAddressSchema = z.string().trim().email();
@@ -71,12 +76,22 @@ export const renderExtensionEmailById = async (
   return EmailContentSchema.parse(content);
 };
 
+const extensionAuditLabels = () =>
+  buildExtensionAuditLabels(
+    getServerExtensionRegistry()?.manifest.auditActions,
+  );
+
 // The same functions the audit screen and the app's CSV exports use, so an
-// add-on's output carries the app's text and the app's CSV safety.
+// add-on's output carries the app's text and the app's CSV safety. The add-on's
+// own entries carry the names from its manifest.
 const extensionTextHelpers: ExtensionTextHelpers = {
   audit: {
-    actionLabel: auditActionLabel,
-    resourceKindLabel: auditResourceKindLabel,
+    actionLabel: (action) =>
+      extensionAuditActionLabel(extensionAuditLabels(), action) ??
+      auditActionLabel(action),
+    resourceKindLabel: (kind) =>
+      extensionAuditResourceKindLabel(extensionAuditLabels(), kind) ??
+      auditResourceKindLabel(kind),
     resourceLabel: auditResourceLabel,
     actorLabel: auditActorLabel,
     actorTypeLabel: auditActorTypeLabel,

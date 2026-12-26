@@ -17,15 +17,21 @@ import {
   type ReactNode,
 } from "react";
 import { EmptyState } from "@/components/ui/empty-state";
+import { useInstalledPaidFeatures } from "@/hooks/useInstalledPaidFeatures";
 import { useGlobalStore } from "@/providers/globalStoreProvider";
+import {
+  buildExtensionAuditLabels,
+  type ExtensionAuditLabels,
+} from "./auditLabels";
+import { hasSwitchedEntry, visibleEntries } from "./slotVisibility";
 import { readManifestExport, validateClientManifest } from "./validate";
 
 /**
  * The app's browser side of the add-on seam. Without an add-on,
  * `@dockosha/premium/client` is the empty stub in `src/extensions/none/`, so
  * every slot renders nothing and no screen exists. An invalid or incompatible
- * manifest is logged once and treated as no add-on; a malformed version-2
- * slot entry is logged once and left out.
+ * manifest is logged once and treated as no add-on; a malformed entry of a
+ * later version's slot is logged once and left out.
  */
 
 const NO_SCREENS: readonly ClientExtensionScreen[] = [];
@@ -108,6 +114,22 @@ export const useExtensionSlotEntries = <Id extends ExtensionSlotId>(
   id: Id,
 ): readonly ExtensionSlotEntry<Id>[] => getExtensionSlotEntries(id);
 
+/**
+ * A slot's entries that show in this workspace. An entry that waits for a
+ * feature (`hiddenUntilEnabled`) is left out until the server says that the
+ * feature is on here; only such an entry asks the server.
+ */
+export const useVisibleExtensionSlotEntries = <Id extends ExtensionSlotId>(
+  id: Id,
+  workspaceId: string | null | undefined,
+): readonly ExtensionSlotEntry<Id>[] => {
+  const entries = getExtensionSlotEntries(id);
+  const { installed: enabledFeatures } = useInstalledPaidFeatures(
+    hasSwitchedEntry(entries) ? workspaceId : null,
+  );
+  return visibleEntries(entries, enabledFeatures);
+};
+
 type ExtensionSlotEntryViewProps<Id extends ExtensionSlotId> = {
   id: Id;
   entry: ExtensionSlotEntry<Id>;
@@ -146,17 +168,18 @@ type ExtensionSlotElementProps<Id extends ExtensionSlotId> = {
   ) => ReactNode;
 };
 
-/**
- * A place in an existing screen where the add-on may put controls, rendered
- * in order. Renders nothing without an add-on, so the screen never shows an
- * empty button.
- */
-export function ExtensionSlot<Id extends ExtensionSlotId>({
+type ExtensionSlotEntriesProps<Id extends ExtensionSlotId> =
+  ExtensionSlotElementProps<Id> & {
+    entries: readonly ExtensionSlotEntry<Id>[];
+  };
+
+/** The given entries of a slot in order, for a host that chose them itself. */
+export function ExtensionSlotEntries<Id extends ExtensionSlotId>({
   id,
+  entries,
   context,
   wrap,
-}: ExtensionSlotElementProps<Id>) {
-  const entries = getExtensionSlotEntries(id);
+}: ExtensionSlotEntriesProps<Id>) {
   if (entries.length === 0) return null;
   const rendered = entries.map((entry, index) => {
     const element = (
@@ -183,9 +206,28 @@ export function ExtensionSlot<Id extends ExtensionSlotId>({
   );
 }
 
-/** Whether the add-on fills a slot. */
-export const useExtensionSlotFilled = (id: ExtensionSlotId): boolean =>
-  getExtensionSlotEntries(id).length > 0;
+/**
+ * A place in an existing screen where the add-on may put controls, rendered
+ * in order. Renders nothing without an add-on, or while every entry waits
+ * for its feature, so the screen never shows an empty button.
+ */
+export function ExtensionSlot<Id extends ExtensionSlotId>(
+  props: ExtensionSlotElementProps<Id>,
+) {
+  const entries = useVisibleExtensionSlotEntries(
+    props.id,
+    props.context.workspaceId,
+  );
+  return <ExtensionSlotEntries {...props} entries={entries} />;
+}
+
+let auditLabels: ExtensionAuditLabels | null = null;
+
+/** Names of the add-on's own audit entries; empty without an add-on. */
+export const useExtensionAuditLabels = (): ExtensionAuditLabels =>
+  (auditLabels ??= buildExtensionAuditLabels(
+    getClientExtension()?.auditActions,
+  ));
 
 /** Screen components from the add-on's client entry. */
 export const useExtensionScreens = (): readonly ClientExtensionScreen[] =>
