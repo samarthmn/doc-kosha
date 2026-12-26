@@ -3,6 +3,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import { VERSION_REF_PATTERN } from "@/modules/documents/server/versionRef";
 import {
   callerAuditActorJson,
   parseServiceCaller,
@@ -22,13 +23,13 @@ import type { Json } from "@/types/generated/supabase";
 // Each operation takes a `ServiceCaller` (the member whose rights apply and
 // the audit actor), validates its input with Zod and calls one
 // security-definer SQL function from
-// supabase/migrations/20261222100200_folder_document_services.sql. That
+// supabase/migrations/20261222100200_folder_document_services.sql, or from
+// 20261227100300_organize_document.sql for `organizeDocument`. That
 // function checks the user's current rights with the item 1 helpers,
 // validates again (same workspace; same room or both outside rooms; no folder
 // moved into itself or below itself; sibling names as the app enforces them;
 // the deletion-claim fence), writes, and sets the audit actor in the same
-// transaction. It also writes the audit rows the Core trigger leaves out
-// (moves, and folders outside rooms).
+// transaction, so each audit entry names the caller's actor.
 //
 // A refusal is returned as `{ ok: false, status, code, message }` and leaves
 // the row exactly as it was. These services never throw.
@@ -86,6 +87,10 @@ export type OrganizeErrorCode =
   | "DOCUMENT_NAME_TAKEN"
   | "DOCUMENT_PROCESSING"
   | "DELETION_IN_PROGRESS"
+  | "VERSION_CHANGED"
+  | "NAME_CHANGED"
+  | "FOLDER_CHANGED"
+  | "TOO_MANY_FOLDERS"
   | "SERVER_ERROR";
 
 const STATUS_BY_CODE: Record<OrganizeErrorCode, number> = {
@@ -100,6 +105,10 @@ const STATUS_BY_CODE: Record<OrganizeErrorCode, number> = {
   DOCUMENT_NAME_TAKEN: 409,
   DOCUMENT_PROCESSING: 409,
   DELETION_IN_PROGRESS: 409,
+  VERSION_CHANGED: 409,
+  NAME_CHANGED: 409,
+  FOLDER_CHANGED: 409,
+  TOO_MANY_FOLDERS: 400,
   SERVER_ERROR: 500,
 };
 
@@ -122,6 +131,17 @@ export type DocumentResult = ServiceResult<
     document: OrganizedDocument;
     /** False when the request asked for what was already there. */
     changed: boolean;
+  },
+  OrganizeErrorCode
+>;
+
+export type OrganizeDocumentResult = ServiceResult<
+  {
+    document: OrganizedDocument;
+    /** False when the document already had the new name and place. */
+    changed: boolean;
+    /** The folders this call made, from the top down. */
+    createdFolders: OrganizedFolder[];
   },
   OrganizeErrorCode
 >;
@@ -210,11 +230,46 @@ const moveDocumentInputSchema = z
   })
   .strict();
 
+/** Same limit as create_data_room_with_tree. */
+const FOLDER_PATH_MAX_LEVELS = 10;
+
+const organizeDocumentInputSchema = z
+  .object({
+    documentId: uuidSchema,
+    versionRef: z.string().regex(VERSION_REF_PATTERN),
+    /** Compared exactly as it was shown, so it is never trimmed. */
+    expectedTitle: z.string(),
+    expectedFolderId: uuidSchema.nullable(),
+    title: documentNameSchema.optional(),
+    folder: z
+      .object({
+        folderId: uuidSchema.nullable().optional(),
+        newPath: z
+          .array(folderNameSchema)
+          .min(1)
+          .max(FOLDER_PATH_MAX_LEVELS)
+          .readonly()
+          .optional(),
+      })
+      .strict()
+      .refine(
+        (value) =>
+          (value.folderId === undefined) !== (value.newPath === undefined),
+        { message: "Expected a folderId or a newPath" },
+      )
+      .optional(),
+  })
+  .strict()
+  .refine((value) => value.title !== undefined || value.folder !== undefined, {
+    message: "Expected a title or a folder",
+  });
+
 export type CreateFolderInput = z.input<typeof createFolderInputSchema>;
 export type RenameFolderInput = z.input<typeof renameFolderInputSchema>;
 export type MoveFolderInput = z.input<typeof moveFolderInputSchema>;
 export type RenameDocumentInput = z.input<typeof renameDocumentInputSchema>;
 export type MoveDocumentInput = z.input<typeof moveDocumentInputSchema>;
+export type OrganizeDocumentInput = z.input<typeof organizeDocumentInputSchema>;
 
 const INVALID_NAME_MESSAGES = {
   folder: `A folder name must be 1 to ${FOLDER_NAME_MAX_LENGTH} characters, without "/" or "\\".`,
@@ -299,10 +354,27 @@ type OrganizeFunctions = {
     };
     Returns: Json;
   };
+  organize_document_for_caller: {
+    Args: {
+      p_user_id: string;
+      p_actor: Json;
+      p_workspace_id: string;
+      p_document_id: string;
+      p_version_ref: string;
+      p_expected_title: string;
+      p_expected_folder_id: string | null;
+      p_title: string | null;
+      p_change_folder: boolean;
+      p_folder_id: string | null;
+      p_new_path: string[] | null;
+    };
+    Returns: Json;
+  };
 };
 
 /**
- * The functions from `20261222100200_folder_document_services.sql`. The
+ * The functions from `20261222100200_folder_document_services.sql` and
+ * `20261227100300_organize_document.sql`. The
  * generated database types are regenerated once at integration, so this
  * module calls them through this narrow local schema and validates answers.
  */
@@ -366,6 +438,16 @@ const documentAnswerSchema = z.discriminatedUnion("ok", [
     ok: z.literal(true),
     changed: z.boolean(),
     document: documentRowSchema,
+  }),
+  refusalSchema,
+]);
+
+const organizeAnswerSchema = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true),
+    changed: z.boolean(),
+    document: documentRowSchema,
+    created_folders: z.array(folderRowSchema),
   }),
   refusalSchema,
 ]);
@@ -625,4 +707,84 @@ export const moveDocument = async (
     { ...who.args, p_document_id: documentId, p_folder_id: folderId },
     { workspaceId: who.caller.workspaceId, documentId },
   );
+};
+
+/** Why the input is refused: a name, the length of the path, or its shape. */
+const organizeInputFailure = (
+  error: z.ZodError,
+): ServiceFailure<OrganizeErrorCode> => {
+  const { issues } = error;
+  if (issues.some((issue) => issue.path[0] === "title")) {
+    return serviceFailure(400, "INVALID_NAME", INVALID_NAME_MESSAGES.document);
+  }
+  const inPath = issues.filter(
+    (issue) => issue.path[0] === "folder" && issue.path[1] === "newPath",
+  );
+  if (inPath.some((issue) => issue.path.length > 2)) {
+    return serviceFailure(400, "INVALID_NAME", INVALID_NAME_MESSAGES.folder);
+  }
+  return inPath.length > 0
+    ? serviceInvalidInput(
+        `A folder path has 1 to ${FOLDER_PATH_MAX_LEVELS} levels.`,
+      )
+    : serviceInvalidInput();
+};
+
+/**
+ * Applies one reviewed line: a new name, a new place, or both in one step.
+ * `versionRef`, `expectedTitle` and `expectedFolderId` are what the person
+ * saw; when one of them no longer fits, the line is refused
+ * (`VERSION_CHANGED`, `NAME_CHANGED`, `FOLDER_CHANGED`) and nothing changes.
+ *
+ * `title` follows the rules of `renameDocument`. `folder.folderId` is an
+ * existing folder of the same place (null: the top level). `folder.newPath`
+ * names folders from the top level down; existing ones are used and only the
+ * missing ones are made, in the same step as the change.
+ *
+ * Safe to repeat: a document that already has the new name and place answers
+ * `changed: false` before the expected values are compared.
+ */
+export const organizeDocument = async (
+  caller: ServiceCaller,
+  input: OrganizeDocumentInput,
+): Promise<OrganizeDocumentResult> => {
+  const who = callerArgs(caller);
+  if (!who.ok) return who.failure;
+  const parsed = organizeDocumentInputSchema.safeParse(input);
+  if (!parsed.success) return organizeInputFailure(parsed.error);
+  const { documentId, versionRef, expectedTitle, expectedFolderId } =
+    parsed.data;
+  const { title, folder } = parsed.data;
+
+  const context = { workspaceId: who.caller.workspaceId, documentId };
+  const answer = await callFunction(
+    "organize_document_for_caller",
+    {
+      ...who.args,
+      p_document_id: documentId,
+      p_version_ref: versionRef,
+      p_expected_title: expectedTitle,
+      p_expected_folder_id: expectedFolderId,
+      p_title: title ?? null,
+      p_change_folder: folder !== undefined,
+      p_folder_id: folder?.folderId ?? null,
+      p_new_path: folder?.newPath ? [...folder.newPath] : null,
+    },
+    context,
+  );
+  if (!answer.ok) return serviceServerError();
+  const result = organizeAnswerSchema.safeParse(answer.data);
+  if (!result.success) {
+    console.error(
+      "[documents/organize] organize_document_for_caller: unexpected answer",
+      { ...context, issues: result.error.issues },
+    );
+    return serviceServerError();
+  }
+  if (!result.data.ok) return refusal(result.data.code, result.data.message);
+  return serviceOk({
+    document: toOrganizedDocument(result.data.document),
+    changed: result.data.changed,
+    createdFolders: result.data.created_folders.map(toFolder),
+  });
 };
