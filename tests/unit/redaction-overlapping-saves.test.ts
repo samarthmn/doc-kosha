@@ -42,6 +42,8 @@ type Row = Record<string, unknown>;
 const db = new Map<string, Row[]>();
 const objects = new Map<string, Uint8Array>();
 const rpcAnswers = new Map<string, unknown>();
+/** Whether the database says that the person may edit the document. */
+let mayEdit = true;
 let nextId = 0;
 
 const rowsOf = (table: string): Row[] => {
@@ -50,6 +52,39 @@ const rowsOf = (table: string): Row[] => {
   return rows;
 };
 const currentDocument = () => rowsOf("documents")[0];
+
+/**
+ * replace_document_file_as_editor for one locked row: the right, the file and
+ * the name are checked and the row is changed in one step, so of two saves the
+ * second sees what the first one left. The SQL itself has its own test in
+ * supabase/tests/database/redaction_suggestion_sources.test.sql.
+ */
+const replaceAsEditor = (args: Row): Row => {
+  const row = rowsOf("documents").find(
+    ({ id, workspace_id }) =>
+      id === args.p_document_id && workspace_id === args.p_workspace_id,
+  );
+  if (!row) return { ok: false, code: "NOT_FOUND" };
+  if (!mayEdit || args.p_user_id !== USER) {
+    return { ok: false, code: "FORBIDDEN" };
+  }
+  if (
+    row.storage_path !== args.p_expected_storage_path ||
+    (args.p_expected_title !== null && row.title !== args.p_expected_title)
+  ) {
+    return { ok: false, code: "VERSION_CHANGED" };
+  }
+  Object.assign(row, {
+    title: args.p_title ?? row.title,
+    file_type: args.p_file_type,
+    storage_path: args.p_storage_path,
+    converted_storage_path: args.p_converted_storage_path,
+    conversion_status: args.p_conversion_status,
+    size_bytes: args.p_size_bytes,
+    num_pages: args.p_num_pages,
+  });
+  return { ok: true, document: { ...row } };
+};
 
 const matches = (row: Row, params: URLSearchParams): boolean =>
   [...params].every(([column, filter]) => {
@@ -84,6 +119,9 @@ globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   const url = new URL(request.url);
   const name = url.pathname.replace("/rest/v1/", "");
+  if (name === "rpc/replace_document_file_as_editor") {
+    return Response.json(replaceAsEditor((await request.json()) as Row));
+  }
   if (name.startsWith("rpc/")) {
     return Response.json(rpcAnswers.get(name.slice(4)) ?? true);
   }
@@ -189,6 +227,7 @@ const seed = (options: { plan?: "plus" | "free"; doc?: Row } = {}) => {
   db.clear();
   objects.clear();
   rpcAnswers.clear();
+  mayEdit = true;
   rowsOf("documents").push({
     id: DOCUMENT,
     workspace_id: WORKSPACE,
@@ -478,7 +517,11 @@ const applySuggestion = async (meanwhile: () => unknown) => {
       warningCodes: [],
     }),
     provider: {
-      capabilities: new Set(["page_text"]),
+      capabilities: new Set(["page_text", "page_images"]),
+      pageImages: async () => ({
+        ok: true,
+        pages: [{ pageIndex: 0, failure: null, leftOutImages: 0, images: [] }],
+      }),
       pageText: async () => ({
         ok: true,
         pages: [],
@@ -498,7 +541,11 @@ const applySuggestion = async (meanwhile: () => unknown) => {
       await meanwhile();
       return { ok: true };
     },
-    remove: async () => ({ ok: true }),
+    isReferenced: async () => false,
+    remove: async ({ keys }: { keys: Array<{ path: string }> }) => {
+      for (const { path } of keys) objects.delete(path);
+      return { ok: true };
+    },
   } as unknown as Parameters<typeof applyRedactionSuggestions>[2];
   return applyRedactionSuggestions(
     {
@@ -550,6 +597,28 @@ test("applying suggestions keeps the name and folder the document has now", asyn
   assert.notEqual(currentDocument().storage_path, OPENED);
   assert.equal(currentDocument().title, "Final contract.pdf");
   assert.equal(currentDocument().folder_id, NEW_FOLDER);
+});
+
+test("an editor who loses the right while suggestions are applied saves nothing", async () => {
+  const applied = await applySuggestion(() => {
+    mayEdit = false;
+  });
+  assert.equal(!applied.ok && applied.status, 403, JSON.stringify(applied));
+  assert.equal(!applied.ok && applied.code, "FORBIDDEN");
+  assert.equal(currentDocument().storage_path, OPENED);
+  assert.deepEqual([...objects.keys()], [OPENED], "the new file is removed");
+  assert.deepEqual(rowsOf("document_versions"), []);
+});
+
+test("an editor who loses the right before a manual redaction is saved saves nothing", async () => {
+  const save = await prepareSave("late.pdf");
+  mayEdit = false;
+  const result = await finish({ ...save, expectedStoragePath: OPENED });
+  assert.equal(result.status, 403, JSON.stringify(result.body));
+  assert.equal(result.body.code, "FORBIDDEN");
+  assert.equal(currentDocument().storage_path, OPENED);
+  assert.deepEqual([...objects.keys()], [OPENED], "the uploaded file is gone");
+  assert.deepEqual(availableVersions(), []);
 });
 
 // ---------------------------------------------------------------------------

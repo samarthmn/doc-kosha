@@ -579,5 +579,5 @@ test("a timeout, a busy engine and one that does not start fail the read at once
 test("page text is stored under a new kind, so text of older rules is never read", async () => {
   const { PAGE_TEXT_DERIVED_KIND } =
     await import("@/modules/documents/server/derivedContent");
-  assert.equal(PAGE_TEXT_DERIVED_KIND, "page_text_2");
+  assert.equal(PAGE_TEXT_DERIVED_KIND, "page_text_3");
 });

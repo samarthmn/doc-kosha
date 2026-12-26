@@ -116,7 +116,11 @@ const applyWithFailedSave = async (options: {
       warningCodes: [],
     }),
     provider: {
-      capabilities: new Set(["page_text"]),
+      capabilities: new Set(["page_text", "page_images"]),
+      pageImages: async () => ({
+        ok: true,
+        pages: [{ pageIndex: 0, failure: null, leftOutImages: 0, images: [] }],
+      }),
       pageText: async () => ({
         ok: true,
         pages: [],
