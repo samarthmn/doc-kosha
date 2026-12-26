@@ -176,9 +176,12 @@ const SubscriptionUsage: React.FC = () => {
       return `Trial ends ${formattedDate}`;
     }
     if (subscription.currentPeriodEndsAt) {
-      return `Renews ${new Date(
+      const periodEnd = new Date(
         subscription.currentPeriodEndsAt,
-      ).toLocaleDateString()}`;
+      ).toLocaleDateString();
+      return subscription.cancelAtPeriodEnd
+        ? `Access ends ${periodEnd}`
+        : `Renews ${periodEnd}`;
     }
     return "Renews automatically each billing cycle";
   }, [subscription]);

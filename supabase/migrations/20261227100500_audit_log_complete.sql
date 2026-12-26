@@ -5,8 +5,10 @@
 -- 1) Names. A member is shown by the name of their profile in every entry,
 --    whichever way it was written, and a connected agent by its own name, as
 --    keys already are. Old member entries without a name are filled once.
--- 2) The audit trigger also writes what a member does in the app: moving a
---    file or folder, and folders of the document library. It no longer writes
+-- 2) The audit trigger also writes the move of a file or folder, and folders of
+--    the document library, whoever makes them: a member in the app, a key or
+--    an agent. organize_record_audit_event leaves these to it. A new name and
+--    a new place in one step are two entries. The trigger no longer writes
 --    "renamed" when the title came with a new file.
 -- 3) replace_link_allowlist_rules and replace_link_alc_rules write one entry
 --    with what was added and removed.
@@ -133,14 +135,14 @@ as $$
 $$;
 
 comment on function public.audit_move_folders(text, jsonb, jsonb) is
-  'The names of the folders a moved file or folder left and entered, for its audit entry. Called by the audit functions only.';
+  'The names of the folders a moved file or folder left and entered, for its audit entry. Called by the audit trigger only.';
 
 alter function public.audit_move_folders(text, jsonb, jsonb) owner to postgres;
 revoke all on function public.audit_move_folders(text, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function public.audit_move_folders(text, jsonb, jsonb) to service_role;
 
 -- Before: 20261222100900_audit_key_actor_name.sql. Now an agent keeps its name
--- too, and a move names its folders.
+-- too, and moves and folders are left to the trigger.
 create or replace function public.organize_record_audit_event(
   p_actor jsonb,
   p_workspace_id uuid,
@@ -166,6 +168,13 @@ declare
   v_name text := null;
   v_email text := null;
 begin
+  -- The trigger writes these since it knows moves and library folders. Every
+  -- function that calls this for them has set the actor for the transaction,
+  -- so the trigger names the same one. A second entry would repeat it.
+  if p_change = 'move' or p_table = 'folders' then
+    return;
+  end if;
+
   if v_type = 'member' then
     v_user_id := lower(p_actor->>'userId')::uuid;
     select nullif(btrim(coalesce(p.full_name, '')), ''), u.email
@@ -218,10 +227,7 @@ begin
         'new', p_new,
         'old', p_old
       )
-    ) || case when p_change = 'move'
-      then public.audit_move_folders(p_table, p_old, p_new)
-      else '{}'::jsonb
-    end,
+    ),
     v_type,
     v_ref
   );
@@ -338,10 +344,6 @@ declare
   v_explicit_user_id uuid := null;
   v_lookup_name text := null;
   v_lookup_email text := null;
-  -- A change made in the app (or in a member's name by the deletion
-  -- functions). The functions for keys and agents have no session and write
-  -- their own entries for moves and for folders outside rooms.
-  v_in_session boolean := auth.uid() is not null;
   v_moved boolean := false;
   -- One entry for each: null is the change of the row itself.
   v_changes text[] := array[null]::text[];
@@ -459,9 +461,9 @@ begin
     return coalesce(new, old);
   end if;
 
-  -- Only a move somebody made. Deleting a folder also takes what is left in it
+  -- Only a move by itself. Deleting a folder also takes what is left in it
   -- to the top level; that is part of the deletion (a nested trigger).
-  v_moved := v_moved and v_in_session and pg_trigger_depth() = 1;
+  v_moved := v_moved and pg_trigger_depth() = 1;
 
   -- ------------------------------------------------------------
   -- Allowlist filtering (product-defined)
@@ -497,11 +499,7 @@ begin
       return coalesce(new, old);
     end if;
   elsif tg_table_name = 'folders' then
-    -- Folders of rooms and of the document library. The functions for keys and
-    -- agents write their own entry when they create or rename a library folder.
-    if v_data_room_id is null and tg_op <> 'DELETE' and not v_in_session then
-      return coalesce(new, old);
-    end if;
+    -- Folders of rooms and of the document library.
     if tg_op = 'UPDATE' then
       v_changes := array[]::text[];
       if v_new_name is distinct from v_old_name then
