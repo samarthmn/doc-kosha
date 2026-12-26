@@ -194,12 +194,27 @@ const PAGE_READING_TRACE_GLOBS = [
   ...packageGlobs("@napi-rs/canvas-linux-*"),
 ];
 
+// These convert a file as soon as it is uploaded, or try it again later. They
+// carry much code of their own, so zod's TypeScript sources and tests (2 MB,
+// never loaded) stay out: no route gets larger than those that deployed before.
+const CONVERTING_JOB_ROUTES = [
+  "/api/documents/finish-upload",
+  "/api/internal/jobs/process",
+  "/api/v1/*",
+];
+const forRoutes = (
+  routes: readonly string[],
+  globs: string[],
+): Record<string, string[]> =>
+  Object.fromEntries(routes.map((route) => [route, globs]));
+
 // The Office engine is loaded through the same runtime adapter boundary (W-2),
 // so @vercel/nft cannot see it either. Every required engine package is traced
 // onto each route that can convert, validate, merge, watermark, or redact.
 const ENGINE_OUTPUT_FILE_TRACING_INCLUDES = {
   "/api/convert/document": ENGINE_TRACE_GLOBS,
   "/api/documents/redaction": ENGINE_TRACE_GLOBS,
+  ...forRoutes(CONVERTING_JOB_ROUTES, ENGINE_TRACE_GLOBS),
   "/api/public/links/download": ENGINE_TRACE_GLOBS,
   "/api/public/links/download-zip": ENGINE_TRACE_GLOBS,
   "/api/public/links/download-merged": ENGINE_TRACE_GLOBS,
@@ -219,6 +234,7 @@ const ENGINE_OUTPUT_FILE_TRACING_INCLUDES = {
 // wherever the package is not installed.
 const OUTPUT_FILE_TRACING_EXCLUDES = {
   "/api/x/*": packageGlobs(ENGINE_FONTS_PACKAGE),
+  ...forRoutes(CONVERTING_JOB_ROUTES, packageGlobs("zod", "src/**")),
 };
 
 // Optional add-on (docs/architecture.md, "Optional add-on"). The app imports
