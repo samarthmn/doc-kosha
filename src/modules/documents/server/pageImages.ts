@@ -5,6 +5,7 @@ import type {
   MapPageRegionInput,
   PageImageInfo as EnginePageImageInfo,
   PageImages as EnginePageImages,
+  PageReadReason,
   PercentRegion,
   PixelRegion,
   PointRegion,
@@ -28,6 +29,8 @@ import {
 import {
   classifyPageEngineFailure,
   downloadPermittedRendition,
+  MAX_ENGINE_CRASHES_PER_READ,
+  pageBatchProblem,
   recheckPermittedRendition,
   resolvePermittedRendition,
   type DocumentRendition,
@@ -48,13 +51,14 @@ import {
 // A page that needs recognition (no visible text, but it draws something or
 // could not be read) and has no usable image, for example text drawn as
 // outlines, says `imageAvailable: false`: it never looks blank or finished.
+// Each page that needs recognition carries the same `reason` as in page text.
 //
 // The manifest carries no bytes. `getPageImage` returns one image at a time,
 // checking access (and, when given, the version reference) on every call.
 // Images over the pixel or byte limit answer `too_large`, images the engine
-// cannot decode (JBIG2, JPEG 2000, CCITT, LZW, some colour spaces) answer
-// `unreadable`; neither carries bytes. No answer carries a storage path or
-// URL.
+// cannot decode (JBIG2, JPEG 2000, CCITT, LZW, some colour spaces) and images
+// a reader does not see in full, or not for certain, answer `unreadable`;
+// neither carries bytes. No answer carries a storage path or URL.
 
 export const PAGE_IMAGES_OPERATION_TIMEOUT_MS = 90_000;
 
@@ -85,7 +89,10 @@ export type DocumentPageImageInfo = {
   /** Zero-based within the page, as `getPageImage` expects it. */
   imageIndex: number;
   status: PageImageStatus;
-  /** Machine reason for `too_large` or `unreadable` (`jbig2`, `pixel_limit`). */
+  /**
+   * Machine reason for `too_large` or `unreadable` (`jbig2`, `pixel_limit`,
+   * `partly_hidden`, `visibility_unclear`).
+   */
   reason: string | null;
   /** Null when the image's size could not be read. */
   pixelWidth: number | null;
@@ -113,12 +120,17 @@ export type DocumentPageImagesPage = {
   hasVisibleText: boolean;
   /** No visible text, but something is drawn, or the page could not be read. */
   needsRecognition: boolean;
+  /** Why the page has no usable text; set exactly when `needsRecognition` is. */
+  reason: PageReadReason | null;
+  /** A comment or form field a reader can see has text. */
+  hasCommentText: boolean;
   /** At least one image can be returned. False on outlined text, for example. */
   imageAvailable: boolean;
   /** Draws nothing visible. */
   empty: boolean;
   /** Why the page could not be read; null when it was read. */
   failure: "unsupported" | "too_large" | "unreadable" | null;
+  /** Also listed on a `visibility_unclear` page; each has its own status. */
   images: DocumentPageImageInfo[];
   /** Images drawn hidden, transparent, clipped away or off the page. */
   leftOutImages: number;
@@ -233,7 +245,9 @@ const toImageInfo = (image: EnginePageImageInfo): DocumentPageImageInfo => ({
 });
 
 const toManifestPage = (page: EnginePageImages): DocumentPageImagesPage => {
-  const images = page.failure ? [] : page.images.map(toImageInfo);
+  // Empty on a page the engine could not walk. A `visibility_unclear` page
+  // keeps its images: the engine judges for each one what a reader sees of it.
+  const images = page.images.map(toImageInfo);
   const imageAvailable = images.some((image) => image.status === "ok");
   const needsRecognition = page.failure ? true : page.needsRecognition;
   return {
@@ -244,6 +258,8 @@ const toManifestPage = (page: EnginePageImages): DocumentPageImagesPage => {
     box: page.page ? { ...page.page.box } : null,
     hasVisibleText: page.failure ? false : page.hasVisibleText,
     needsRecognition,
+    reason: page.reason,
+    hasCommentText: page.hasCommentText,
     // Only an image that can be returned counts; the engine's own flag is
     // the same rule, recomputed so the two can never disagree.
     imageAvailable,
@@ -254,7 +270,10 @@ const toManifestPage = (page: EnginePageImages): DocumentPageImagesPage => {
   };
 };
 
-/** A page refused for size on its own (over 1,000 images on one page). */
+/**
+ * A page refused on its own: it is over an engine limit (such as 1,000 images
+ * on one page) or crashes the engine.
+ */
 const oversizedPage = (pageIndex: number): DocumentPageImagesPage => ({
   pageIndex,
   width: 0,
@@ -263,17 +282,14 @@ const oversizedPage = (pageIndex: number): DocumentPageImagesPage => ({
   box: null,
   hasVisibleText: false,
   needsRecognition: true,
+  reason: "too_complex",
+  hasCommentText: false,
   imageAvailable: false,
   empty: false,
   failure: "too_large",
   images: [],
   leftOutImages: 0,
 });
-
-const isResourceLimit = (result: unknown): boolean => {
-  const parsed = engineFailureSchema.safeParse(result);
-  return parsed.success && parsed.data.code === "resource_limit";
-};
 
 const isInvalidInput = (result: unknown): boolean => {
   const parsed = engineFailureSchema.safeParse(result);
@@ -339,8 +355,9 @@ export const getPageImageManifest = async (
   const pageCount = counted.pageCount;
   if (pageCount <= 0) return manifestStatus("unsupported_format");
 
-  // Work list of page batches. A batch over the engine's 1,000-image limit is
-  // split in half; a single page over it is reported as too large.
+  // Work list of page batches. A batch that is over the engine's 1,000-image
+  // limit or crashes the engine is split in half; a single page that does is
+  // reported as too large.
   const pending: number[][] = [];
   for (
     let start = 0;
@@ -356,6 +373,7 @@ export const getPageImageManifest = async (
   }
   const byIndex = new Map<number, DocumentPageImagesPage>();
   let oversized = 0;
+  let crashes = 0;
 
   while (pending.length > 0) {
     const pageIndexes = pending.shift() as number[];
@@ -367,7 +385,14 @@ export const getPageImageManifest = async (
       timeoutMs: remaining(),
     });
     if (!result.ok) {
-      if (isResourceLimit(result)) {
+      const outcome = classifyPageEngineFailure(result, "page_images");
+      if (outcome.kind === "status") return manifestStatus(outcome.status);
+      const problem = pageBatchProblem(result);
+      if (problem) {
+        if (problem === "crash") {
+          crashes += 1;
+          if (crashes > MAX_ENGINE_CRASHES_PER_READ) return outcome.failure;
+        }
         if (pageIndexes.length > 1) {
           const half = Math.ceil(pageIndexes.length / 2);
           pending.unshift(pageIndexes.slice(0, half), pageIndexes.slice(half));
@@ -384,10 +409,7 @@ export const getPageImageManifest = async (
         byIndex.set(pageIndexes[0], oversizedPage(pageIndexes[0]));
         continue;
       }
-      const outcome = classifyPageEngineFailure(result, "page_images");
-      return outcome.kind === "status"
-        ? manifestStatus(outcome.status)
-        : outcome.failure;
+      return outcome.failure;
     }
     for (const page of result.pages) {
       if (pageIndexes.includes(page.pageIndex)) {

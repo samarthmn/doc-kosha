@@ -595,6 +595,8 @@ const toExtensionManifest = (
       rotation: page.rotation,
       hasVisibleText: page.hasVisibleText,
       needsRecognition: page.needsRecognition,
+      reason: page.reason,
+      hasCommentText: page.hasCommentText,
       imageAvailable: page.imageAvailable,
       empty: page.empty,
       failure: page.failure,

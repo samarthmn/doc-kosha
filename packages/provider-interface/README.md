@@ -28,12 +28,19 @@ Two capabilities are optional and absent from the released `0.0.29` engine:
 - `page_text`: `pageText` returns each page's visible text with its page box,
   rotation and whether it has visible text, is image-only or needs
   recognition. Invisible, clipped, covered and off-page glyphs are left out
-  and only counted.
+  and only counted. With `phrases`, it also returns where each phrase stands
+  on its page.
 - `page_images`: `pageImages` lists each page's embedded images (pixel size,
   placement, status `ok`, `unreadable` or `too_large`) without bytes;
   `pageImage` returns one image's bytes (JPEG passed through, other formats as
   PNG); `mapPageRegion` maps a region between displayed-page percent, PDF
-  points and image pixels for rotations 0, 90, 180 and 270.
+  points and image pixels for rotations 0, 90, 180 and 270. `drawRefusal`
+  says why a viewer cannot draw an image completely.
+
+In both, a page that needs recognition carries one `reason`: `damaged`,
+`too_complex`, `unsupported`, `visibility_unclear`, `scan`, `unknown_letters`
+or `no_text`. `hasCommentText` says that a comment or form field on the page
+has text, which is not returned.
 
 The engine has no rasterizer: a page whose content is not an embedded image
 (for example text drawn as outlines) reports that it needs recognition with
