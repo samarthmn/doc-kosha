@@ -329,7 +329,7 @@ test("one failed question to Stripe: not known, and the next try asks again at o
   assert.equal((await read())?.periodState, "unknown");
 });
 
-test("a plan that does not run at Stripe any more gives no new period, and only its message takes access away", async () => {
+test("a plan that does not run at Stripe any more is late for the add-on at once, and its stored plan ends only with the message", async () => {
   for (const now of ["past_due", "unpaid", "canceled"]) {
     storeOver();
     state.subscription = subscriptionWith({ status: now });
