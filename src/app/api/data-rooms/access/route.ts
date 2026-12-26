@@ -3,7 +3,10 @@ import { z } from "zod";
 
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
+import { resolveRoomAccess } from "@/modules/data-rooms/roomAccessLevel";
 import { recordAccessChanged } from "@/modules/documents/server/documentLifecycle";
+import { sendWorkspaceAccessChangedEmail } from "@/server/emails/sendWorkspaceAccessChanged";
+import { memberAccessWriter } from "@/server/memberAccessWrites";
 
 const ListSchema = z.object({
   dataRoomId: z.string().uuid(),
@@ -43,7 +46,7 @@ const ensureOwnerForDataRoom = async (dataRoomId: string) => {
 
   const { data: workspace, error: workspaceError } = await userClient
     .from("workspaces")
-    .select("id, created_by")
+    .select("id, created_by, name")
     .eq("id", room.workspace_id)
     .maybeSingle();
 
@@ -58,11 +61,45 @@ const ensureOwnerForDataRoom = async (dataRoomId: string) => {
   }
 
   return {
+    // The owner's own session: row-level security checks each change again, and
+    // the audit log names the owner.
+    writer: memberAccessWriter(userClient),
     actorUserId: user.id,
+    workspaceName: workspace.name ?? "Workspace",
     workspaceId: room.workspace_id as string,
     workspaceOwnerUserId: workspace.created_by,
     dataRoom: room as { id: string; workspace_id: string; name: string | null },
   };
+};
+
+/** The same email as from the Settings page, with this room's name. */
+const emailAccessChange = (change: {
+  workspaceId: string;
+  workspaceName: string;
+  userId: string;
+  roomName: string | null;
+  member: {
+    documents_access: "none" | "viewer" | "editor" | null;
+    data_rooms_access_all: "none" | "viewer" | "editor" | null;
+  };
+  explicitAccessLevel: "none" | "viewer" | "editor";
+}): Promise<void> => {
+  const dataRoomsAccessAll = change.member.data_rooms_access_all ?? "none";
+  return sendWorkspaceAccessChangedEmail({
+    workspaceId: change.workspaceId,
+    workspaceName: change.workspaceName,
+    userId: change.userId,
+    documentsAccess: change.member.documents_access ?? "none",
+    dataRoomsAccessAll,
+    room: {
+      name: change.roomName?.trim() || "Untitled",
+      access: resolveRoomAccess({
+        isOwner: false,
+        dataRoomsAccessAll,
+        explicitAccessLevel: change.explicitAccessLevel,
+      }).effectiveAccessLevel,
+    },
+  });
 };
 
 type AccessMember = {
@@ -201,21 +238,11 @@ export async function POST(req: NextRequest) {
       const explicitAccessLevel: AccessMember["explicitAccessLevel"] =
         explicitMap.get(m.user_id) ?? "none";
 
-      const effectiveAccessLevel: AccessMember["effectiveAccessLevel"] = isOwner
-        ? "editor"
-        : dataRoomsAccessAll !== "none"
-          ? dataRoomsAccessAll
-          : explicitAccessLevel !== "none"
-            ? explicitAccessLevel
-            : "none";
-
-      const accessSource: AccessMember["accessSource"] = isOwner
-        ? "owner"
-        : dataRoomsAccessAll !== "none"
-          ? "all_data_rooms"
-          : explicitAccessLevel !== "none"
-            ? "explicit"
-            : "none";
+      const { effectiveAccessLevel, accessSource } = resolveRoomAccess({
+        isOwner,
+        dataRoomsAccessAll,
+        explicitAccessLevel,
+      });
 
       return {
         id: m.user_id,
@@ -241,6 +268,8 @@ export async function POST(req: NextRequest) {
       const explicitAccessLevel: AccessMember["explicitAccessLevel"] =
         inviteExplicitMap.get(inv.id) ?? "none";
 
+      // An accepted invitation gives access to all rooms or to single ones,
+      // never both (accept_workspace_invite).
       const effectiveAccessLevel: AccessMember["effectiveAccessLevel"] =
         dataRoomsAccessAll !== "none"
           ? dataRoomsAccessAll
@@ -303,8 +332,14 @@ export async function PATCH(req: NextRequest) {
     }
 
     const { dataRoomId, userId: targetUserId, accessLevel } = parsed.data;
-    const { actorUserId, workspaceId, workspaceOwnerUserId } =
-      await ensureOwnerForDataRoom(dataRoomId);
+    const {
+      writer,
+      actorUserId,
+      workspaceId,
+      workspaceName,
+      workspaceOwnerUserId,
+      dataRoom,
+    } = await ensureOwnerForDataRoom(dataRoomId);
     if (targetUserId === workspaceOwnerUserId) {
       return NextResponse.json(
         { error: "You can't change the workspace owner's access." },
@@ -313,25 +348,40 @@ export async function PATCH(req: NextRequest) {
     }
     const admin = createSupabaseServiceClient();
 
-    const { count, error: memberError } = await admin
-      .from("workspace_members")
-      .select("user_id", { head: true, count: "exact" })
-      .eq("workspace_id", workspaceId)
-      .eq("user_id", targetUserId)
-      .limit(1);
+    const [
+      { data: member, error: memberError },
+      { data: current, error: currentError },
+    ] = await Promise.all([
+      admin
+        .from("workspace_members")
+        .select("documents_access, data_rooms_access_all")
+        .eq("workspace_id", workspaceId)
+        .eq("user_id", targetUserId)
+        .maybeSingle(),
+      admin
+        .from("data_room_members")
+        .select("access_level")
+        .eq("workspace_id", workspaceId)
+        .eq("data_room_id", dataRoomId)
+        .eq("user_id", targetUserId)
+        .maybeSingle(),
+    ]);
 
-    if (memberError) {
+    if (memberError || currentError) {
       return NextResponse.json(
         { error: "Failed to verify member" },
         { status: 500 },
       );
     }
-    if ((count ?? 0) === 0) {
+    if (!member) {
       return NextResponse.json({ error: "Member not found" }, { status: 404 });
+    }
+    if ((current?.access_level ?? "none") === accessLevel) {
+      return NextResponse.json({ ok: true });
     }
 
     if (accessLevel === "none") {
-      const { error: deleteError } = await admin
+      const { error: deleteError } = await writer
         .from("data_room_members")
         .delete()
         .eq("workspace_id", workspaceId)
@@ -346,7 +396,7 @@ export async function PATCH(req: NextRequest) {
         );
       }
     } else {
-      const { error: upsertError } = await admin
+      const { error: upsertError } = await writer
         .from("data_room_members")
         .upsert(
           {
@@ -379,6 +429,17 @@ export async function PATCH(req: NextRequest) {
       { runAfterResponse: after },
     );
 
+    after(() =>
+      emailAccessChange({
+        workspaceId,
+        workspaceName,
+        userId: targetUserId,
+        roomName: dataRoom.name,
+        member,
+        explicitAccessLevel: accessLevel,
+      }),
+    );
+
     return NextResponse.json({ ok: true });
   } catch (err) {
     if (err instanceof Response) return err;
@@ -401,16 +462,16 @@ export async function DELETE(req: NextRequest) {
     }
 
     const { dataRoomId, userId: targetUserId } = parsed.data;
-    const { workspaceId, actorUserId } =
+    const { writer, workspaceId, workspaceName, actorUserId, dataRoom } =
       await ensureOwnerForDataRoom(dataRoomId);
-    const admin = createSupabaseServiceClient();
 
-    const { error: deleteError } = await admin
+    const { data: removed, error: deleteError } = await writer
       .from("data_room_members")
       .delete()
       .eq("workspace_id", workspaceId)
       .eq("data_room_id", dataRoomId)
-      .eq("user_id", targetUserId);
+      .eq("user_id", targetUserId)
+      .select("user_id");
 
     if (deleteError) {
       console.error("[data-rooms.access][DELETE] delete failed", deleteError);
@@ -430,6 +491,27 @@ export async function DELETE(req: NextRequest) {
       },
       { runAfterResponse: after },
     );
+
+    if (removed && removed.length > 0) {
+      after(async () => {
+        const { data: member } = await createSupabaseServiceClient()
+          .from("workspace_members")
+          .select("documents_access, data_rooms_access_all")
+          .eq("workspace_id", workspaceId)
+          .eq("user_id", targetUserId)
+          .maybeSingle();
+        // Somebody who left the workspace got their own email then.
+        if (!member) return;
+        await emailAccessChange({
+          workspaceId,
+          workspaceName,
+          userId: targetUserId,
+          roomName: dataRoom.name,
+          member,
+          explicitAccessLevel: "none",
+        });
+      });
+    }
 
     return NextResponse.json({ ok: true });
   } catch (err) {
