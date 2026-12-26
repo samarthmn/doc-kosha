@@ -54,7 +54,7 @@ values
   ('5a000000-0000-4000-8000-0000000000a4', 'max', 'month', 'active', null, null, null),
   ('5a000000-0000-4000-8000-0000000000a5', 'essential', 'month', 'trialing', now() - interval '1 day', now() + interval '13 days', null),
   ('5a000000-0000-4000-8000-0000000000a6', 'essential', 'month', 'trialing', now() - interval '15 days', now() - interval '1 second', null),
-  ('5a000000-0000-4000-8000-0000000000a8', 'essential', 'month', 'active', null, null, now() - interval '1 minute'),
+  ('5a000000-0000-4000-8000-0000000000a8', 'essential', 'month', 'active', null, null, now() - interval '8 days'),
   ('5a000000-0000-4000-8000-0000000000a9', 'plus', 'month', 'active', null, null, null);
 
 -- The second user is an editor member of the Essential workspace.
@@ -70,7 +70,7 @@ select is(public.workspace_has_feature('5a000000-0000-4000-8000-0000000000a4', '
 select is(public.workspace_has_feature('5a000000-0000-4000-8000-0000000000a5', 'audit_export'), true, 'an active Essential trial has audit export');
 select is(public.workspace_has_feature('5a000000-0000-4000-8000-0000000000a6', 'audit_export'), false, 'an expired Essential trial has no audit export');
 select is(public.workspace_has_feature('5a000000-0000-4000-8000-0000000000a7', 'audit_export'), false, 'a workspace with no subscription row has no audit export');
-select is(public.workspace_has_feature('5a000000-0000-4000-8000-0000000000a8', 'audit_export'), false, 'an Essential subscription past its period has no audit export');
+select is(public.workspace_has_feature('5a000000-0000-4000-8000-0000000000a8', 'audit_export'), false, 'an Essential subscription more than 7 days past its period has no audit export');
 select is(public.workspace_has_feature('5a000000-0000-4000-8000-0000000000a2', 'no_such_feature'), false, 'an unknown feature gives no access');
 select is(public.workspace_has_feature('5a000000-0000-4000-8000-0000000000a2', null), false, 'a null feature gives no access');
 select is(public.workspace_has_feature(null, 'audit_export'), false, 'a null workspace gives no access');

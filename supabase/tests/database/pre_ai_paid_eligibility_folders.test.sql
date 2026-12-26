@@ -51,7 +51,7 @@ values
   ('6a000000-0000-4000-8000-0000000000a3', 'max', 'month', 'active', null, null, now() + interval '20 days'),
   ('6a000000-0000-4000-8000-0000000000a4', 'essential', 'month', 'trialing', now() - interval '1 day', now() + interval '13 days', null),
   ('6a000000-0000-4000-8000-0000000000a5', 'essential', 'month', 'past_due', null, null, now() + interval '5 days'),
-  ('6a000000-0000-4000-8000-0000000000a6', 'essential', 'month', 'active', null, null, now() - interval '1 minute'),
+  ('6a000000-0000-4000-8000-0000000000a6', 'essential', 'month', 'active', null, null, now() - interval '8 days'),
   ('6a000000-0000-4000-8000-0000000000a7', 'free', 'month', 'active', null, null, null),
   ('6a000000-0000-4000-8000-0000000000a8', 'essential', 'month', 'active', null, null, now() + interval '20 days');
 
