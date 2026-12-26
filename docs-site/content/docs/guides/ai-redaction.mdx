@@ -15,18 +15,21 @@ DocKosha AI can miss details, and it does not check every page. Read the documen
 
 ## Before you start
 
-- You need edit rights on the document.
-- It has to be a PDF, or a file that DocKosha has converted to PDF.
+- You need edit rights on the document. Without them, the **Redaction** tab says so and offers nothing to start.
+- It has to be a PDF, or a file that DocKosha has converted to PDF. Picture files, such as PNG or JPG, cannot be redacted.
 - **The text of the document goes to an outside provider, OpenAI, with the sensitive details in it.** OpenAI may keep it for up to 30 days to check for abuse. If that is not acceptable for this document, redact it by hand.
 - It uses the workspace's [AI credits](/docs/guides/ai-credits) and counts toward your spending limit. You pay when the suggestions are made, also for those you reject.
 
 ## Get suggestions
 
 1. Open the document and select **DocKosha AI**. Then open the **Redaction** tab.
-2. Ask for suggestions.
-3. When they are ready, open the review.
+2. Select **Suggest redactions**. You can leave the page while DocKosha AI works.
+3. Read the result. It says how many places are marked, which pages were not checked, and which details could not be marked.
+4. Select **Open the review**.
 
 DocKosha AI looks for names of people, email addresses, phone numbers, private addresses, dates of birth, ID, passport and tax numbers, bank account and card numbers, passwords and access keys, pay, health information, and other details that are clearly private.
+
+**Suggest redactions again** uses credits again. It does not replace the first suggestions: the review then holds a second list.
 
 ## Review them
 
@@ -48,7 +51,7 @@ A picture cannot be cut. If an approved area touches one, DocKosha asks **Remove
 
 ## What is not checked
 
-These pages stand in the **Not checked** note. Look at them yourself:
+The **Redaction** tab names these pages, and so does the **Not checked** note in the review. Look at them yourself:
 
 - **Scanned pages and pictures.** They get no suggestions, also if you have scanned the document with DocKosha AI.
 - **Pages with comments or form fields.** Their contents are not read.
@@ -56,7 +59,7 @@ These pages stand in the **Not checked** note. Look at them yourself:
 
 ## Details that cannot be placed
 
-Sometimes DocKosha AI finds a detail but cannot tell exactly where it stands on the page. You see how many there are and on which pages, so that you can redact them by hand.
+Sometimes DocKosha AI finds a detail but cannot tell exactly where it stands on the page. The **Redaction** tab says how many there are and links to their pages, so that you can redact them by hand. The review does not list them.
 
 - **Arabic and Hebrew:** words in these scripts usually cannot be placed. Numbers and Latin letters on the same page can. Check such pages by hand.
 - One review holds at most 800 areas. More are counted, not marked.
