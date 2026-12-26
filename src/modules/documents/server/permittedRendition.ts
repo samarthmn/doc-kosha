@@ -429,8 +429,8 @@ const UNREADABLE_DOCUMENT_CODES: ReadonlySet<EngineFailure["code"]> = new Set([
 /**
  * Classifies a failed page text or page images call:
  *
- * - `unsupported_feature` (an engine without the operation, such as the
- *   pinned 0.0.29 release): status `engine_unsupported`;
+ * - `unsupported_feature` (an engine without the operation): status
+ *   `engine_unsupported`;
  * - a PDF the engine cannot open (unsupported, password-protected or
  *   malformed): status `unsupported_format`;
  * - limits, deadlines and engine faults: a service failure with the engine's

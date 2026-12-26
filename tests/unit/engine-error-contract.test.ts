@@ -267,8 +267,8 @@ test("runtime diagnostics report the fixed DocYantra release safely", () => {
       : null,
     {
       providerId: "docyantra",
-      adapterVersion: "0.0.29",
-      engineVersion: "0.0.29",
+      adapterVersion: "0.0.30",
+      engineVersion: "0.0.30",
     },
   );
   assert.match(

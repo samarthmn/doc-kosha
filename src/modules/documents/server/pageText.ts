@@ -40,7 +40,7 @@ import type { VersionRef } from "@/modules/documents/server/versionRef";
 // covered and off-page glyphs are left out and only counted. A page where it
 // is not certain what a reader sees gives no text at all. Redacted content
 // is gone because redaction replaces the file. Text and page images are
-// optional engine capabilities: the pinned 0.0.29 release answers
+// optional engine capabilities: an engine without them answers
 // `engine_unsupported`.
 //
 // One status per document:

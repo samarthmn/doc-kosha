@@ -449,7 +449,7 @@ const HostedVsSelfHostPage: React.FC = () => {
                 them as roadmap rather than as something you are buying.
               </p>
               <p>
-                DocYantra is the mandatory direct `0.0.29` dependency for the
+                DocYantra is the mandatory direct `0.0.30` dependency for the
                 validated Office and PDF path and is open source under
                 AGPL-3.0-or-later. Enterprise terms require a separate signed
                 agreement; see{" "}

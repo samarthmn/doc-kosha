@@ -115,9 +115,9 @@ export const createDocumentProcessingFacade = (
     }
     return provider.probe(timeoutMs);
   },
-  // Page text and page images are optional capabilities: the released engine
-  // pinned by DocKosha does not offer them, and the facade answers the typed
-  // `unsupported_feature` failure instead of calling the provider.
+  // Page text and page images are optional capabilities. For an engine that does
+  // not offer them, the facade answers the typed `unsupported_feature` failure
+  // instead of calling the provider.
   pageText: async (pdf, options) => {
     const provider = resolveProvider();
     if (!provider.capabilities.has("page_text") || !provider.pageText) {

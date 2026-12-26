@@ -1,6 +1,6 @@
 # Manual test guide: package-only conversion and PDF processing
 
-DocKosha performs document conversion, PDF merge/watermark, page counting, and redaction in the application process. A lockstep DocYantra release owns `@samarthmn/dockosha-provider-docyantra`, `@samarthmn/doc-yantra` (`pdf-core`), `@samarthmn/doc-yantra-office` (`office-core`), and `@samarthmn/doc-yantra-fonts`. There is no HTTP conversion-processing tier or alternate provider: DocYantra is the mandatory direct `0.0.29` dependency and its validated envelope is authoritative.
+DocKosha performs document conversion, PDF merge/watermark, page counting, and redaction in the application process. A lockstep DocYantra release owns `@samarthmn/dockosha-provider-docyantra`, `@samarthmn/doc-yantra` (`pdf-core`), `@samarthmn/doc-yantra-office` (`office-core`), and `@samarthmn/doc-yantra-fonts`. There is no HTTP conversion-processing tier or alternate provider: DocYantra is the mandatory direct `0.0.30` dependency and its validated envelope is authoritative.
 
 > **Maintainer reference:** This guide documents how maintainers verify a
 > DocYantra release inside DocKosha. DocYantra is open source under
@@ -36,7 +36,7 @@ The engine runner fails closed when the provider package is absent or cannot be 
 
 ## What to inspect
 
-For `0.0.29`, confirm all four installed DocYantra packages declare
+For `0.0.30`, confirm all four installed DocYantra packages declare
 `AGPL-3.0-or-later` (the font package: `AGPL-3.0-or-later AND OFL-1.1`) and
 that `pnpm audit:licenses` passes. Conversion behavior is unchanged from
 `0.0.27`.

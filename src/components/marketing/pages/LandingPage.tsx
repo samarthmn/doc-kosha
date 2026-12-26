@@ -491,7 +491,7 @@ const LandingPageContent: React.FC = () => {
                 {[
                   {
                     title: "Before sharing",
-                    body: "Prepare documents, redact sensitive PDF content through DocYantra 0.0.29, and keep folder access organized.",
+                    body: "Prepare documents, redact sensitive PDF content through DocYantra 0.0.30, and keep folder access organized.",
                   },
                   {
                     title: "At launch",

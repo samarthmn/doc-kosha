@@ -13,7 +13,7 @@ provider declares its supported operations through `capabilities`, and callers
 must handle the typed `unsupported_feature` failure for operations outside the
 declared envelope.
 
-DocYantra is the mandatory direct `0.0.29` implementation for the application.
+DocYantra is the mandatory direct `0.0.30` implementation for the application.
 It supports the documented PDF and Office operations and returns typed failures
 outside its validated envelope; there is no provider-selection environment
 variable or fallback provider.
@@ -23,7 +23,7 @@ and return typed failures rather than silently omitting document content.
 
 ## Optional page operations
 
-Two capabilities are optional and absent from the released `0.0.29` engine:
+Two capabilities are optional. DocYantra offers them from `0.0.30`:
 
 - `page_text`: `pageText` returns each page's visible text with its page box,
   rotation and whether it has visible text, is image-only or needs

@@ -6,8 +6,8 @@ import test from "node:test";
 
 // DK-134: a picture of a whole page (getPagePicture), and the reason of a page
 // that cannot be read, from the engine's answer to the services. The engine is
-// a stand-in here, because the locked 0.0.29 release has neither; the drawing
-// process is the real one.
+// a stand-in here, so that each answer can be chosen; the drawing process is
+// the real one.
 
 Object.assign(process.env, {
   NEXT_PUBLIC_APP_ENV: "local",

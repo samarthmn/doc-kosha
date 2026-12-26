@@ -50,14 +50,14 @@ application's mandatory direct engine dependency for every build;
 provider-specific
 implementation details remain isolated behind that contract.
 
-DocYantra is the mandatory direct `0.0.29` dependency for document processing and is open source under AGPL-3.0-or-later.
+DocYantra is the mandatory direct `0.0.30` dependency for document processing and is open source under AGPL-3.0-or-later.
 It provides the validated PDF and Office conversion, merge, watermark, page
 count, and redaction operations. Work outside its documented envelope returns a
 typed failure and never falls back to a lower-fidelity converter.
 
-Page text and page images are optional engine operations. The `0.0.29` release
-has neither, so both services answer `engine_unsupported`. With an engine that
-offers them:
+Page text and page images are optional engine operations. The pinned `0.0.30`
+release offers both. With an engine that does not, both services answer
+`engine_unsupported`.
 
 - `pageText.ts` returns only text a reader can see, and `pageImages.ts` lists
   the pictures embedded in each page. Both read the permitted rendition, never
