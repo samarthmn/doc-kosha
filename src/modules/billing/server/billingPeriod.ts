@@ -116,12 +116,13 @@ export const awaitsFirstPayment = (
 };
 
 /**
- * Asks Stripe for the paid invoice of the period that began with the end of
- * the trial. The invoice of the trial itself has a line of 0, and a change of
- * plan can make one whose total is a credit; neither is a payment. A first
- * period that a discount made free counts as paid.
+ * Asks Stripe for a payment since the end of the trial. Any paid invoice with a
+ * positive total counts, also the one for a plan chosen right after the trial.
+ * Not when nothing was due: a change to a cheaper plan gives credit even for a
+ * period nobody has paid yet, and that credit can cover the next change. The
+ * invoice of the first period itself counts also when a discount made it free.
  */
-export const isFirstPeriodPaid = async (
+export const hasPaidSinceTrial = async (
   stripe: Stripe,
   subscriptionId: string,
   trialEndsAt: string,
@@ -132,21 +133,24 @@ export const isFirstPeriodPaid = async (
     {
       subscription: subscriptionId,
       status: "paid",
-      created: { gte: Math.floor(trialEnd) - DAY_SECONDS },
+      // Without the invoice of the trial itself.
+      created: { gte: Math.floor(trialEnd) - SAME_MOMENT_SECONDS },
       limit: 100,
     },
     options,
   );
-  return invoices.data.some(
-    (invoice) =>
-      invoice.status === "paid" &&
+  return invoices.data.some((invoice) => {
+    if (invoice.status !== "paid") return false;
+    if (invoice.total > 0 && invoice.amount_due !== 0) return true;
+    return (
       invoice.total >= 0 &&
       (invoice.lines?.data ?? []).some(
         (line) =>
           line.amount > 0 &&
           Math.abs(line.period.start - trialEnd) <= SAME_MOMENT_SECONDS,
-      ),
-  );
+      )
+    );
+  });
 };
 
 /**

@@ -13,7 +13,7 @@ import { isPaidPlanId } from "../types";
 import {
   awaitsFirstPayment,
   hasSamePeriod,
-  isFirstPeriodPaid,
+  hasPaidSinceTrial,
   readStoredPeriod,
   type SubscriptionRow,
 } from "./billingPeriod";
@@ -127,7 +127,7 @@ const askStripeForFirstPayment = async (
   if (!id || !trialEndsAt) return row;
   try {
     const { stripe } = getStripeConfig();
-    if (!(await isFirstPeriodPaid(stripe, id, trialEndsAt, PERIOD_REQUEST))) {
+    if (!(await hasPaidSinceTrial(stripe, id, trialEndsAt, PERIOD_REQUEST))) {
       return row;
     }
     const firstPaymentAt = now.toISOString();
