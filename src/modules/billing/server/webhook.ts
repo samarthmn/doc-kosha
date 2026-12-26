@@ -3,10 +3,7 @@ import Stripe from "stripe";
 
 import { getStripeConfig } from "./stripeClient";
 import { applyReportedSubscription } from "./applySubscription";
-import {
-  readInvoiceSubscriptionId,
-  usesBillingPeriodDates,
-} from "./billingPeriod";
+import { readInvoiceSubscriptionId } from "./billingPeriod";
 import { findWorkspaceIdByCustomerId } from "./subscriptionSync";
 import {
   persistTrialMetadataToCustomer,
@@ -14,6 +11,7 @@ import {
   TRIAL_DURATION_DAYS,
 } from "./trialEligibility";
 import { StripeMode } from "../stripePriceIds";
+import { usesBillingPeriodDates } from "@/lib/changedPathSwitches";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { addDays } from "date-fns";
 import { PlanId } from "../types";

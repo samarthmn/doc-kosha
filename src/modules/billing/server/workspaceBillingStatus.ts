@@ -3,6 +3,7 @@ import "server-only";
 import type { ExtensionWorkspaceBilling } from "@dockosha/extension-api";
 import type Stripe from "stripe";
 
+import { usesBillingPeriodDates } from "@/lib/changedPathSwitches";
 import { getMonthlyPriceCents } from "../displayPrices";
 import { normalizeStatus } from "../entitlements";
 import { isPaidPlanId } from "../types";
@@ -11,7 +12,6 @@ import {
   isStoredPeriodPaid,
   readPeriodPayment,
   readStoredPeriod,
-  usesBillingPeriodDates,
   type SubscriptionPayload,
   type SubscriptionRow,
 } from "./billingPeriod";

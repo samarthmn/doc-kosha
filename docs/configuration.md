@@ -131,14 +131,30 @@ is turned off, never an upgrade prompt.
 ## Off switches for changed paths
 
 Some changes keep their previous behavior available for one release. These
-optional server-only switches are read in `src/lib/featureSwitches.ts` too. An
-unset, empty or unknown value means the default. `env.example` lists all of
-them.
+optional server-only switches are read in `src/lib/featureSwitches.ts` and
+`src/lib/changedPathSwitches.ts`. An unset, empty or unknown value means the
+default. `env.example` lists all of them.
 
 | Variable               | Values               | Default   | Effect of the previous value                                                                                                                      |
 | ---------------------- | -------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BILLING_PERIOD_DATES` | `on`, `off`          | `on`      | `off` keeps the previous handling of a paid subscription's billing period instead of reading and storing it.                                      |
+| `BILLING_PERIOD_DATES` | `on`, `off`          | `on`      | `off` stores no new billing periods of paid subscriptions, as before. Dates already stored still count: see the note below.                       |
 | `MEMBER_ACCESS_WRITES` | `session`, `service` | `session` | `service` writes changes to a member's access from the server instead of as the person who makes them, so the audit log may not name that person. |
+
+With `BILLING_PERIOD_DATES=off`, a stored end date stays until the next Stripe
+message about that subscription empties it. Until then it still ends access 7
+days after it passes, although the subscription may have renewed. When you turn
+the switch off, also empty the dates this version stored:
+
+```sql
+update public.workspace_subscriptions
+set current_period_started_at = null, current_period_ends_at = null,
+    period_checked_at = null, period_from_item = false, updated_at = now()
+where period_from_item and provider = 'stripe'
+  and provider_subscription_id is not null;
+```
+
+Do the same before you deploy a version older than the switch, which gives no
+days of grace.
 
 ## Custom domains
 

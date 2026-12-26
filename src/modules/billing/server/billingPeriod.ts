@@ -1,5 +1,6 @@
 import type Stripe from "stripe";
 
+import { usesBillingPeriodDates } from "@/lib/changedPathSwitches";
 import type {
   Tables,
   TablesInsert,
@@ -25,14 +26,6 @@ export type SubscriptionPayload = TablesInsert<"workspace_subscriptions"> &
   PeriodColumns;
 export type SubscriptionUpdate = TablesUpdate<"workspace_subscriptions"> &
   PeriodColumns;
-
-/**
- * `BILLING_PERIOD_DATES`: `on` (default) stores the period and its payment;
- * `off` keeps the previous handling. Any other value means the default, as
- * for the switches in src/lib/featureSwitches.ts.
- */
-export const usesBillingPeriodDates = (): boolean =>
-  process.env.BILLING_PERIOD_DATES?.trim().toLowerCase() !== "off";
 
 /** Unix seconds, as Stripe has them. */
 type StripePeriod = { start: number; end: number };

@@ -1,10 +1,10 @@
 import { z } from "zod";
 
 import { sendWorkspaceInviteAcceptedLifecycleEmail } from "@/modules/lifecycle-email/server";
+import { usesSessionForMemberAccessWrites } from "@/lib/changedPathSwitches";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { assertWorkspaceMemberInviteAllowed } from "@/modules/billing/server/planGuards";
-import { memberAccessWritesUseSession } from "@/server/memberAccessWrites";
 
 const InviteIdSchema = z.string().uuid();
 
@@ -114,7 +114,7 @@ export const acceptWorkspaceInvite = async (
     return;
   }
 
-  if (memberAccessWritesUseSession()) {
+  if (usesSessionForMemberAccessWrites()) {
     await acceptInDatabase(admin, { inviteId, userId: user.id });
     return;
   }

@@ -1,5 +1,6 @@
 import Stripe from "stripe";
 
+import { usesBillingPeriodDates } from "@/lib/changedPathSwitches";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import type { TablesInsert, TablesUpdate } from "@/types/generated/supabase";
 import {
@@ -15,7 +16,6 @@ import {
   readItemPeriod,
   readStoredPeriod,
   readSubscriptionPeriod,
-  usesBillingPeriodDates,
   type SubscriptionPayload,
   type SubscriptionRow,
   type SubscriptionUpdate,

@@ -1,5 +1,6 @@
 import "server-only";
 
+import { pickMode } from "@/lib/changedPathSwitches";
 import { serverEnv } from "@/lib/env";
 
 /**
@@ -7,7 +8,8 @@ import { serverEnv } from "@/lib/env";
  * behaviour available for one release, and the paid feature switches. An unset
  * or unknown value always means the default, so a typo never weakens or breaks
  * a path, and never turns on a feature that is off by default. Rollback must
- * keep access restrictions: the legacy paths enforce them too.
+ * keep access restrictions: the legacy paths enforce them too. Two more off
+ * switches are in `changedPathSwitches.ts`.
  */
 
 export const PUBLIC_LINK_ACCESS_DECISION_MODES = ["shared", "legacy"] as const;
@@ -49,28 +51,6 @@ export const DEFAULT_MCP_ACCESS_MODE: McpAccessMode = "off";
 export const AI_PROCESSING_MODES = ["off", "named", "on"] as const;
 export type AiProcessingMode = (typeof AI_PROCESSING_MODES)[number];
 export const DEFAULT_AI_PROCESSING_MODE: AiProcessingMode = "off";
-
-export const BILLING_PERIOD_DATES_MODES = ["on", "off"] as const;
-export type BillingPeriodDatesMode =
-  (typeof BILLING_PERIOD_DATES_MODES)[number];
-export const DEFAULT_BILLING_PERIOD_DATES_MODE: BillingPeriodDatesMode = "on";
-
-export const MEMBER_ACCESS_WRITES_MODES = ["session", "service"] as const;
-export type MemberAccessWritesMode =
-  (typeof MEMBER_ACCESS_WRITES_MODES)[number];
-export const DEFAULT_MEMBER_ACCESS_WRITES_MODE: MemberAccessWritesMode =
-  "session";
-
-const pickMode = <T extends string>(
-  value: string | undefined,
-  allowed: readonly T[],
-  fallback: T,
-): T => {
-  const normalized = value?.trim().toLowerCase();
-  return normalized && (allowed as readonly string[]).includes(normalized)
-    ? (normalized as T)
-    : fallback;
-};
 
 /**
  * `PUBLIC_LINK_ACCESS_DECISION`: `shared` (default) runs every public-link
@@ -233,35 +213,6 @@ export const aiProcessingEnabledFor = (
 ): boolean =>
   aiProcessingOpenToEveryone() ||
   (aiProcessingMode() === "named" && isNamedWorkspace(workspaceId));
-
-/**
- * `BILLING_PERIOD_DATES`: `on` (default) reads and stores the billing period
- * of each paid subscription; `off` keeps the previous handling of the period.
- */
-export const billingPeriodDatesMode = (): BillingPeriodDatesMode =>
-  pickMode(
-    serverEnv.BILLING_PERIOD_DATES,
-    BILLING_PERIOD_DATES_MODES,
-    DEFAULT_BILLING_PERIOD_DATES_MODE,
-  );
-
-export const usesBillingPeriodDates = (): boolean =>
-  billingPeriodDatesMode() === "on";
-
-/**
- * `MEMBER_ACCESS_WRITES`: `session` (default) writes changes to a member's
- * access with the session of the person who makes them, so the audit log names
- * that person; `service` keeps the previous writes with the service client.
- */
-export const memberAccessWritesMode = (): MemberAccessWritesMode =>
-  pickMode(
-    serverEnv.MEMBER_ACCESS_WRITES,
-    MEMBER_ACCESS_WRITES_MODES,
-    DEFAULT_MEMBER_ACCESS_WRITES_MODE,
-  );
-
-export const usesSessionForMemberAccessWrites = (): boolean =>
-  memberAccessWritesMode() === "session";
 
 /**
  * `STAGING_JOB_OPERATORS`: the emails or user ids allowed to use the job time
