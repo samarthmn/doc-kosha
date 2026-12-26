@@ -29,8 +29,10 @@ type Invoice = {
   amount: number;
   start: number;
   end: number;
-  /** What was due after discounts and credits; the amount if not named. */
+  /** After discounts; the amount if not named. */
   total?: number;
+  /** What is left to pay after the customer's credit; the total if not named. */
+  due?: number;
   created?: number;
 };
 
@@ -95,6 +97,8 @@ before(async () => {
           status: invoice.status,
           created: invoice.created ?? invoice.start,
           total: invoice.total ?? invoice.amount,
+          amount_due:
+            invoice.due ?? Math.max(0, invoice.total ?? invoice.amount),
           lines: {
             data: [
               {
@@ -377,7 +381,7 @@ const first = (more: Partial<Invoice> = {}): Invoice => ({
   ...more,
 });
 
-test("after a trial, only the paid invoice of the first period is the first payment", async () => {
+test("after a trial, only a paid invoice with something due is the first payment", async () => {
   for (const [label, invoices] of Object.entries({
     "no invoice yet": [TRIAL_INVOICE],
     "not collected yet": [TRIAL_INVOICE, first({ status: "draft" })],
@@ -387,7 +391,14 @@ test("after a trial, only the paid invoice of the first period is the first paym
     ],
     "a credit after a change of plan": [
       TRIAL_INVOICE,
-      first({ start: NOW - 60, total: -3_000 }),
+      first({ start: NOW - 60, created: NOW - 60, total: -3_000 }),
+    ],
+    // From a year nobody has paid to a month, and then to Plus.
+    "a change that is covered by credit": [
+      TRIAL_INVOICE,
+      first({ status: "draft", amount: 41_160 }),
+      first({ start: NOW - 90, created: NOW - 90, total: -36_260 }),
+      first({ start: NOW - 60, created: NOW - 60, total: 15_000, due: 0 }),
     ],
     "Stripe does not answer": "fails" as const,
   })) {
@@ -412,9 +423,28 @@ test("the first payment is remembered, also after Stripe goes away", async () =>
     // A discount code paid for it.
     "free by a discount": first({ total: 0 }),
     "a year": first({ amount: 41_160, end: TRIAL_END + 365 * DAY }),
+    // The first monthly invoice is still a draft when they switch and pay.
+    "a year chosen in the first hour": first({
+      amount: 41_160,
+      total: 36_260,
+      start: NOW - 600,
+      end: NOW - 600 + 365 * DAY,
+      created: NOW - 600,
+    }),
+    "Max chosen in the first hour": first({
+      amount: 77_800,
+      total: 72_900,
+      start: NOW - 600,
+      created: NOW - 600,
+    }),
+    "a part paid by credit": first({
+      start: NOW - 600,
+      created: NOW - 600,
+      due: 100,
+    }),
   })) {
     afterTrial();
-    state.invoices = [TRIAL_INVOICE, invoice];
+    state.invoices = [TRIAL_INVOICE, first({ status: "draft" }), invoice];
     state.asked = [];
     assert.equal((await read())?.firstPaymentDue, false, label);
     assert.ok(row().first_payment_at, label);
