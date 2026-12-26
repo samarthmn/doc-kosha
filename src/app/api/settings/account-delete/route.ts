@@ -67,6 +67,7 @@ export async function DELETE(req: NextRequest) {
       try {
         const result = await deleteWorkspaceById({
           workspaceId: workspace.id,
+          userId: user.id,
           userEmail: user.email ?? null,
           admin,
           isAccountDeletion: true,

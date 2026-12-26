@@ -44,5 +44,7 @@ export const buildSettingsTabUrl = ({
 }: BuildSettingsTabUrlArgs): string => {
   const params = new URLSearchParams(searchParams.toString());
   params.set("tab", nextTab);
+  // Names a part of the tab that is left.
+  params.delete("section");
   return `${pathname}?${params.toString()}${hash}`;
 };

@@ -10,6 +10,21 @@ const DEFAULT_SUBSCRIPTION_RETURN_PATH = "/settings?tab=subscription";
 const SUBSCRIPTION_SETTINGS_PATH = "/settings";
 const CHECKOUT_CANCELED_PATH = "/billing/checkout/canceled";
 
+/** Names the one part of the Profile tab that needs no active plan. */
+export const DANGER_ZONE_SECTION = "danger-zone";
+/**
+ * The Danger Zone on its own: deleting the workspace or the account. The rest
+ * of the Profile tab stays behind the entitlement check.
+ */
+export const DANGER_ZONE_PATH = `${SUBSCRIPTION_SETTINGS_PATH}?tab=profile&section=${DANGER_ZONE_SECTION}`;
+
+/** Whether settings show only the Danger Zone for these query parameters. */
+export const isDangerZoneOnly = (
+  searchParams: Pick<URLSearchParams, "get">,
+): boolean =>
+  searchParams.get("tab") === "profile" &&
+  searchParams.get("section") === DANGER_ZONE_SECTION;
+
 export const resolveSubscriptionReturnPath = (
   requestPath: string | null | undefined,
 ): string =>
@@ -24,7 +39,8 @@ export const isSubscriptionRecoveryPath = (
 
   if (
     parsed.pathname === SUBSCRIPTION_SETTINGS_PATH &&
-    parsed.searchParams.get("tab") === "subscription"
+    (parsed.searchParams.get("tab") === "subscription" ||
+      isDangerZoneOnly(parsed.searchParams))
   ) {
     return true;
   }

@@ -28,10 +28,12 @@ export { registerJobHandler } from "@/server/jobs/registry";
 export {
   onJobDead,
   processDueJobs,
+  processWorkspaceCleanupJobs,
   resolveHandler,
   JOB_PROCESS_MAX_BUDGET_MS,
   type JobCancelledEvent,
   type JobDeadEvent,
+  type WorkspaceCleanupResult,
 } from "@/server/jobs/runner";
 export { listDeadJobs } from "@/server/jobs/deadList";
 export { jobsNow, setSimulatedJobDate } from "@/server/jobs/clock";
