@@ -5,6 +5,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { notifyThreadCreatorOfWorkspaceReply } from "@/modules/comments/server/notifications";
 import { recordCommentAuditEvent } from "@/modules/comments/server/audit";
+import { loadThreadForMember } from "@/modules/comments/server/memberAccess";
 
 const BodySchema = z.object({
   threadId: z.string().uuid(),
@@ -59,28 +60,13 @@ export async function POST(req: NextRequest) {
 
     const svc = createSupabaseServiceClient();
 
-    const { data: thread, error: threadError } = await svc
-      .from("comment_threads")
-      .select("id, workspace_id, link_id, document_id, state, page_number")
-      .eq("id", parsed.data.threadId)
-      .maybeSingle();
-
-    if (threadError || !thread) {
+    const thread = await loadThreadForMember({
+      memberClient: supabase,
+      serviceClient: svc,
+      threadId: parsed.data.threadId,
+    });
+    if (!thread) {
       return NextResponse.json({ error: "Thread not found" }, { status: 404 });
-    }
-
-    const { data: membership, error: memberError } = await supabase
-      .from("workspace_members")
-      .select("workspace_id")
-      .eq("workspace_id", thread.workspace_id)
-      .eq("user_id", user.id)
-      .maybeSingle();
-
-    if (memberError || !membership) {
-      return NextResponse.json(
-        { error: "Forbidden: Not a workspace member" },
-        { status: 403 },
-      );
     }
 
     if (thread.state !== "open") {

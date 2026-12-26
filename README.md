@@ -12,7 +12,7 @@ Read the [trademark guidance](./TRADEMARKS.md) before redistributing a fork.
 
 DocKosha Cloud is the managed service operated by Sublime Innovation
 Technologies Limited. Self-hosting is at your own risk without official
-support. DocKosha's mandatory DocYantra `0.0.29` document-processing dependency
+support. DocKosha's mandatory DocYantra `0.0.30` document-processing dependency
 is open source under AGPL-3.0-or-later at
 [github.com/samarthmn/doc-yantra](https://github.com/samarthmn/doc-yantra).
 

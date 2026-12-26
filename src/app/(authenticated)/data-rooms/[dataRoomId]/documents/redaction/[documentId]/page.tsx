@@ -1,6 +1,7 @@
 import React from "react";
 import { notFound } from "next/navigation";
 import DocumentRedactionStudio from "@/components/documents/redaction/DocumentRedactionStudio";
+import { getWorkspaceVersionPolicy } from "@/modules/document-versioning";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 
 type Params = {
@@ -35,7 +36,7 @@ const DataRoomDocumentRedactionPage: React.FC<{
   const { data: doc, error } = await supabase
     .from("documents")
     .select(
-      "id,title,file_type,size_bytes,num_pages,storage_path,converted_storage_path,conversion_status,workspace_id,data_room_id,folder_id",
+      "id,title,file_type,size_bytes,num_pages,storage_path,converted_storage_path,conversion_status,conversion_fallback_reason,workspace_id,data_room_id,folder_id",
     )
     .eq("id", documentId)
     .eq("data_room_id", dataRoomId)
@@ -61,6 +62,9 @@ const DataRoomDocumentRedactionPage: React.FC<{
     notFound();
   }
 
+  const { workspaceIsFree, keepsPreviousVersion } =
+    await getWorkspaceVersionPolicy(doc.workspace_id);
+
   return (
     <DocumentRedactionStudio
       doc={{
@@ -72,11 +76,14 @@ const DataRoomDocumentRedactionPage: React.FC<{
         storage_path: doc.storage_path ?? "",
         converted_storage_path: doc.converted_storage_path ?? null,
         conversion_status: doc.conversion_status ?? null,
+        conversion_fallback_reason: doc.conversion_fallback_reason ?? null,
         workspace_id: doc.workspace_id,
         data_room_id: dataRoomId,
         folder_id: doc.folder_id ?? null,
       }}
       workspaceId={doc.workspace_id}
+      workspaceIsFree={workspaceIsFree}
+      keepsPreviousVersion={keepsPreviousVersion}
       backHref={`/data-rooms/${dataRoomId}/documents/view/${doc.id}`}
       documentViewHref={`/data-rooms/${dataRoomId}/documents/view/${doc.id}`}
       dataRoomName={room.name}

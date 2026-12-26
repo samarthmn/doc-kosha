@@ -100,7 +100,12 @@ class FakeQuery implements PromiseLike<{
  * their rows to decide whether a link has access rules at all.
  */
 const createFakeSupabase = (tables: Record<string, Row[]>) => ({
-  from: (table: string) => new FakeQuery(tables[table] ?? [], undefined),
+  // Every rule row carries its link's workspace.
+  from: (table: string) =>
+    new FakeQuery(
+      (tables[table] ?? []).map((row) => ({ workspace_id: WS, ...row })),
+      undefined,
+    ),
 });
 
 const asClient = <T>(client: ReturnType<typeof createFakeSupabase>): T =>

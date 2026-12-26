@@ -80,7 +80,7 @@ export async function handleViewerInsightsExportRequest(
 
     // Viewer insights can include verified viewer email addresses. Keep this
     // export owner-only even though the underlying analytics reads are
-    // available to workspace members.
+    // available to members who may open the document.
     const { data: isOwner, error: ownerError } = await supabase.rpc(
       "has_workspace_role",
       { ws: workspaceId, roles: ["owner"] },

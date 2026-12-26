@@ -13,6 +13,12 @@ import {
 } from "@/modules/document-versioning/server/errors";
 import { validateVersioningReplaceStoragePaths } from "@/modules/document-versioning/server/replaceStoragePaths";
 import { verifyReplacementUpload } from "@/modules/documents/server/finishUpload";
+import { findDocumentByStoragePath } from "@/modules/documents/server/uploadCompletions";
+import {
+  REDACTION_SOURCE_CHANGED,
+  REDACTION_SOURCE_REQUIRED,
+} from "@/modules/documents/redactionSource";
+import { ensurePdfFileName } from "@/modules/documents/redactionNaming";
 import { recordDocumentFileChange } from "@/modules/documents/server/documentLifecycle";
 
 export async function POST(req: NextRequest) {
@@ -23,6 +29,13 @@ export async function POST(req: NextRequest) {
     const parsed = versioningReplaceSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    }
+
+    // A redaction names the file it was made from and is saved only over it.
+    const isRedaction = parsed.data.reason === "redaction";
+    if (isRedaction && !parsed.data.expectedStoragePath) {
+      const { status, code, error } = REDACTION_SOURCE_REQUIRED;
+      return NextResponse.json({ error, code }, { status });
     }
 
     const storagePaths = validateVersioningReplaceStoragePaths({
@@ -61,9 +74,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(verified.body, { status: verified.status });
     }
 
-    const result = await replaceWithVersioning({
+    const replacement = await replaceWithVersioning({
       workspaceId: parsed.data.workspaceId,
       documentId: parsed.data.documentId,
+      expectedStoragePath: isRedaction
+        ? parsed.data.expectedStoragePath
+        : undefined,
+      nameFromCurrent: isRedaction ? ensurePdfFileName : undefined,
       uploaded: {
         storagePath: storagePaths.storagePath,
         convertedStoragePath: storagePaths.convertedStoragePath,
@@ -75,12 +92,32 @@ export async function POST(req: NextRequest) {
         folderId: parsed.data.uploaded.folderId,
         dataRoomId: parsed.data.uploaded.dataRoomId ?? null,
       },
+    }).catch((error: unknown) => {
+      if (isDocumentVersioningError(error) && error.code === "version_changed")
+        return null;
+      throw error;
     });
+    if (!replacement) {
+      // The same save may have arrived before and be the change that was found.
+      const savedDocumentId = await findDocumentByStoragePath({
+        workspaceId: parsed.data.workspaceId,
+        storagePath: storagePaths.storagePath,
+      });
+      if (savedDocumentId === parsed.data.documentId) {
+        return NextResponse.json({
+          document: { id: savedDocumentId },
+          createdVersionId: null,
+          pruned: { count: 0, ids: [] },
+        });
+      }
+      const { status, code, error } = REDACTION_SOURCE_CHANGED;
+      return NextResponse.json({ error, code }, { status });
+    }
 
-    const { previousStoragePath, ...responseBody } = result;
+    const { previousStoragePath, ...responseBody } = replacement;
     await recordDocumentFileChange(
       {
-        kind: parsed.data.reason === "redaction" ? "redacted" : "replaced",
+        kind: isRedaction ? "redacted" : "replaced",
         workspaceId: parsed.data.workspaceId,
         documentId: parsed.data.documentId,
         dataRoomId: parsed.data.uploaded.dataRoomId ?? null,
@@ -120,6 +157,15 @@ export async function POST(req: NextRequest) {
         {
           error: "This document is currently being deleted.",
           code: "DOCUMENT_DELETION_IN_PROGRESS",
+        },
+        { status: 409 },
+      );
+    }
+    if (isDocumentVersioningError(error) && error.code === "document_moved") {
+      return NextResponse.json(
+        {
+          error: "The file to replace is no longer in this folder.",
+          code: "REPLACEMENT_MOVED",
         },
         { status: 409 },
       );

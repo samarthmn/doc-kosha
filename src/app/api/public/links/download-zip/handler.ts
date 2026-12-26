@@ -248,6 +248,7 @@ const resolveWatermarkForLink = async (params: {
       .from("watermarks")
       .select("*")
       .eq("id", link.watermark_id)
+      .eq("workspace_id", link.workspace_id)
       .maybeSingle();
     const materialized = tplRow
       ? materializeWatermark(tplRow as WatermarkTemplateRow)

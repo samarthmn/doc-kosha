@@ -7,7 +7,7 @@ security updates, backups, and recovery. [DocKosha Cloud](https://www.dockosha.c
 is the managed service if you would rather focus on sharing documents.
 
 This guide uses the existing Next.js application and mandatory DocYantra
-`0.0.29` packages. DocYantra runs in-process; there is no separate conversion
+`0.0.30` packages. DocYantra runs in-process; there is no separate conversion
 server, provider selector, or fallback converter. See the
 [conversion envelope](../docs-site/content/docs/how-it-works/conversion-envelope.mdx)
 for supported operations. Enterprise licensing requires a separate signed

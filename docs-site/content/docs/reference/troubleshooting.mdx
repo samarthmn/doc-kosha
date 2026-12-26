@@ -82,7 +82,11 @@ add a second member on Free.
 case-insensitively. Each conflicting file defaults to **Replace**, which
 overwrites the current content and archives the old content as a previous
 version while keeping the same document identity. You can switch any item to
-**Keep Existing** to skip it. There is no "keep both" or auto-rename behaviour.
+**Keep Existing** to skip it. If the folder already holds several files with
+that name, the item is about the most recently updated one and starts on
+**Keep Existing**. There is no "keep both" option for an existing
+file. Only a repeated name within one upload gets a number, like
+`report (1).pdf`.
 
 ## Conversion failures and their reason codes
 
@@ -156,7 +160,7 @@ structurally invalid.
 `trap`** — transient. Retry once. If `queue_busy` is persistent, more jobs are
 arriving than the bounded admission queue accepts; stagger the uploads. If
 `worker_boot_failed` or `engine_unavailable` persists on a self-hosted install,
-check the DocYantra `0.0.29` dependency and its documented envelope in
+check the DocYantra `0.0.30` dependency and its documented envelope in
 [DocYantra integration](/docs/self-hosting/providers).
 
 **`invalid_output`, `internal_error`, `protocol_error`** — the engine returned

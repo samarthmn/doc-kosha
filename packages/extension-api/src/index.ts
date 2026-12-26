@@ -917,6 +917,10 @@ export type ExtensionPageText = {
    * outlines) or could not be read. Never true for a blank page.
    */
   needsRecognition: boolean;
+  /** Why the page has no usable text; set exactly when `needsRecognition` is. */
+  reason: ExtensionPageReadReason | null;
+  /** A comment or form field a reader can see has text; it is not in `text`. */
+  hasCommentText: boolean;
   /** Draws nothing visible. */
   empty: boolean;
   /** Page size in PDF points, before rotation; 0 when it could not be read. */
@@ -932,6 +936,26 @@ export type ExtensionPageText = {
 /** Why one page could not be read. */
 export type ExtensionPageReadFailure =
   "unsupported" | "too_large" | "unreadable";
+
+/**
+ * Why a page has no text that can be used. On the first four the page could
+ * not be read and `failure` is set too.
+ */
+export type ExtensionPageReadReason =
+  /** The page's data is broken or cut off. */
+  | "damaged"
+  /** Over a limit on size, memory or time. */
+  | "too_complex"
+  /** Uses something the engine does not know. */
+  | "unsupported"
+  /** It is not certain what a reader sees on the page. */
+  | "visibility_unclear"
+  /** A scan or a picture. */
+  | "scan"
+  /** The font does not say which letters it shows. */
+  | "unknown_letters"
+  /** Shapes, small pictures or comments only. */
+  | "no_text";
 
 export type ExtensionPageTextAnswer =
   | {
@@ -964,7 +988,10 @@ export type ExtensionPageImageInfo = {
   /** Zero-based within the page. */
   imageIndex: number;
   status: ExtensionPageImageStatus;
-  /** Machine reason for `too_large` or `unreadable` (`jbig2`, `pixel_limit`). */
+  /**
+   * Machine reason for `too_large` or `unreadable` (`jbig2`, `pixel_limit`,
+   * `partly_hidden`, `visibility_unclear`).
+   */
   reason: string | null;
   /** Null when the image could not be read. */
   pixelWidth: number | null;
@@ -985,12 +1012,17 @@ export type ExtensionPageImagesPage = {
   hasVisibleText: boolean;
   /** No visible text: recognition would be needed to read this page. */
   needsRecognition: boolean;
+  /** Why the page has no usable text; set exactly when `needsRecognition` is. */
+  reason: ExtensionPageReadReason | null;
+  /** A comment or form field a reader can see has text. */
+  hasCommentText: boolean;
   /** False when no usable image exists, for example text drawn as outlines. */
   imageAvailable: boolean;
   /** Draws nothing visible. */
   empty: boolean;
   /** Why the page could not be read; null when it was read. */
   failure: ExtensionPageReadFailure | null;
+  /** Also listed on a `visibility_unclear` page; each has its own status. */
   images: readonly ExtensionPageImageInfo[];
   /** Images drawn hidden, transparent, clipped away or off the page. */
   leftOutImages: number;

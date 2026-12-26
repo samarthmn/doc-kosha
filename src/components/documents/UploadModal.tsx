@@ -27,6 +27,17 @@ import {
 } from "@/components/ui/dialog";
 import { useUploadQueue } from "@/components/providers/UploadQueueProvider";
 import { filterSupportedFiles } from "@/components/documents/uploadHelpers";
+import {
+  defaultConflictAction,
+  describeExistingFileVersion,
+  describeFolderLocation,
+  requestUploadConflicts,
+  settleUploadNames,
+  UploadNameCheckError,
+  uploadPathOf,
+  type ConflictAction,
+  type UploadConflict,
+} from "@/components/documents/uploadNames";
 import { showError, showInfo } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
@@ -34,15 +45,8 @@ import { ALL_SUPPORTED_EXTENSIONS } from "@/lib/constants";
 import type { Tables } from "@/types/generated/supabase";
 
 type Folder = Tables<"folders">;
-type ConflictAction = "replace" | "keep";
 
-type ConflictRow = {
-  clientFileKey: string;
-  existingDocumentId: string;
-  existingTitle: string;
-  destinationFolderId: string | null;
-  action: ConflictAction;
-};
+type ConflictRow = UploadConflict & { action: ConflictAction };
 
 interface UploadModalProps {
   open: boolean;
@@ -51,7 +55,6 @@ interface UploadModalProps {
   workspaceId: string | null;
   initialFiles?: File[];
   defaultFolderId?: string | null; // null/root allowed
-  onUploaded?: () => void; // refresh callback
   dataRoomId?: string | null;
   rootLabel?: string;
   canUpload: boolean;
@@ -74,7 +77,6 @@ const UploadModal: React.FC<UploadModalProps> = ({
   workspaceId,
   initialFiles,
   defaultFolderId,
-  onUploaded,
   dataRoomId,
   rootLabel = "My Documents",
   canUpload,
@@ -104,6 +106,8 @@ const UploadModal: React.FC<UploadModalProps> = ({
   const [pendingBaseFolderId, setPendingBaseFolderId] = useState<string | null>(
     null,
   );
+  // The files under review, with the names they are stored under.
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const allowedExtensions = useMemo(
     () =>
       allowedFileExtensions?.length
@@ -353,51 +357,29 @@ const UploadModal: React.FC<UploadModalProps> = ({
       const baseSelectedFolderId =
         selectedFolder && selectedFolder !== "root" ? selectedFolder : null;
 
-      const filePayload = files.map((file) => {
-        const relativePath =
-          (file as unknown as { webkitRelativePath?: string })
-            .webkitRelativePath || file.name;
-        return {
-          clientFileKey: relativePath,
-          relativePath,
-          filename: file.name,
-        };
-      });
-
-      const precheckRes = await fetch("/api/documents/versioning/conflicts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({
+      const settled = await settleUploadNames(files, (toCheck) =>
+        requestUploadConflicts({
           workspaceId: wsId,
           dataRoomId: dataRoomId ?? null,
           baseFolderId: baseSelectedFolderId,
-          files: filePayload,
+          files: toCheck,
         }),
-      });
-
-      if (!precheckRes.ok) {
-        const payload = (await precheckRes.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        showError(payload?.error ?? "Failed to review duplicate filenames");
-        return;
+      );
+      const numberedCount = settled.numberedNames.length;
+      if (numberedCount > 0) {
+        showInfo(
+          numberedCount === 1
+            ? `Two files in this upload have the same name. One is saved as "${settled.numberedNames[0]}".`
+            : `Some files in this upload have the same name. ${numberedCount} of them are saved with a number, like "${settled.numberedNames[0]}".`,
+        );
       }
 
-      const precheckPayload = (await precheckRes.json()) as {
-        conflicts: Array<{
-          clientFileKey: string;
-          existingDocumentId: string;
-          existingTitle: string;
-          destinationFolderId: string | null;
-        }>;
-      };
-
-      if (precheckPayload.conflicts.length > 0) {
+      if (settled.conflicts.length > 0) {
+        setPendingFiles(settled.files);
         setConflictRows(
-          precheckPayload.conflicts.map((conflict) => ({
+          settled.conflicts.map((conflict) => ({
             ...conflict,
-            action: "replace",
+            action: defaultConflictAction(conflict),
           })),
         );
         setPendingWorkspaceId(wsId);
@@ -407,28 +389,26 @@ const UploadModal: React.FC<UploadModalProps> = ({
       }
 
       const queued = queueUploads({
-        files,
+        files: settled.files,
         workspaceId: wsId,
         baseFolderId: baseSelectedFolderId,
         dataRoomId,
-        // Conflicts were already checked above (none found); an empty mapping
-        // tells the provider to skip its redundant safety-net precheck.
         replaceTargets: {},
       });
 
       onOpenChange(false);
       setFiles([]);
 
-      void queued
-        .then(() => onUploaded?.())
-        .catch((err) => {
-          console.error("[UploadModal] queueUploads failed", err);
-          showError("Upload failed to start");
-        });
+      void queued.catch((err) => {
+        console.error("[UploadModal] queueUploads failed", err);
+        showError("Upload failed to start");
+      });
     } catch (err) {
       console.error("[UploadModal] upload precheck failed", err);
       showError(
-        "Could not start the upload. Check your connection and try again.",
+        err instanceof UploadNameCheckError
+          ? err.message
+          : "Could not start the upload. Check your connection and try again.",
       );
     } finally {
       setIsUploading(false);
@@ -456,12 +436,9 @@ const UploadModal: React.FC<UploadModalProps> = ({
         .map((row) => [row.clientFileKey, row.existingDocumentId]),
     ) as Record<string, string>;
 
-    const filesToUpload = files.filter((file) => {
-      const key =
-        (file as unknown as { webkitRelativePath?: string })
-          .webkitRelativePath || file.name;
-      return !keepSet.has(key);
-    });
+    const filesToUpload = pendingFiles.filter(
+      (file) => !keepSet.has(uploadPathOf(file)),
+    );
 
     if (filesToUpload.length === 0) {
       showInfo("All conflicting files were kept; nothing to upload.");
@@ -493,12 +470,10 @@ const UploadModal: React.FC<UploadModalProps> = ({
         );
       }
 
-      void queued
-        .then(() => onUploaded?.())
-        .catch((err) => {
-          console.error("[UploadModal] queueUploads failed", err);
-          showError("Upload failed to start");
-        });
+      void queued.catch((err) => {
+        console.error("[UploadModal] queueUploads failed", err);
+        showError("Upload failed to start");
+      });
     } catch (err) {
       console.error("[UploadModal] conflict continuation failed", err);
       showError(
@@ -703,7 +678,8 @@ const UploadModal: React.FC<UploadModalProps> = ({
             <DialogTitle>Review duplicate filenames</DialogTitle>
             <DialogDescription>
               Matching files in this destination can be replaced or skipped.
-              Replace is selected by default.
+              Replace is selected by default, unless several existing files have
+              the same name.
             </DialogDescription>
           </DialogHeader>
 
@@ -738,7 +714,15 @@ const UploadModal: React.FC<UploadModalProps> = ({
                       {row.clientFileKey}
                     </p>
                     <p className="truncate text-xs text-muted-foreground">
-                      Existing: {row.existingTitle}
+                      Existing: {row.existingTitle} in{" "}
+                      {describeFolderLocation(
+                        row.destinationFolderId,
+                        folders,
+                        rootLabel,
+                      )}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {describeExistingFileVersion(row)}
                     </p>
                   </div>
                   <div className="flex shrink-0 gap-2">

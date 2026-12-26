@@ -91,7 +91,7 @@ const fixture = (
     },
     hasEntitlement: async () => true,
     loadWorkspace: async () => ({ name: "Acme Capital", createdBy: OWNER_ID }),
-    isWorkspaceMember: async () => true,
+    mayOpenLinkTarget: async () => true,
     loadUserEmail: async (userId) => EMAILS[userId] ?? null,
     loadSubject: async () => ({
       resourceType: "document",

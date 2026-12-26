@@ -191,6 +191,7 @@ export const fetchLinkAlcViewerSeeds = async (
       .from("link_alc_allowed_emails" as never)
       .select("id")
       .eq("link_id", params.linkId)
+      .eq("workspace_id", params.workspaceId)
       .eq("email", email)
       .limit(1),
     fetchAllRows<{ folder_id?: string | null }>((from, to) =>
@@ -198,6 +199,7 @@ export const fetchLinkAlcViewerSeeds = async (
         .from("link_alc_allowed_folders_emails" as never)
         .select("folder_id")
         .eq("link_id", params.linkId)
+        .eq("workspace_id", params.workspaceId)
         .eq("email", email)
         .order("id", { ascending: true })
         .range(from, to),
@@ -207,6 +209,7 @@ export const fetchLinkAlcViewerSeeds = async (
         .from("link_alc_allowed_documents_emails" as never)
         .select("document_id")
         .eq("link_id", params.linkId)
+        .eq("workspace_id", params.workspaceId)
         .eq("email", email)
         .order("id", { ascending: true })
         .range(from, to),

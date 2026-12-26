@@ -10,6 +10,7 @@ export {
 export {
   getConflictResolution,
   getVersionHistory,
+  getWorkspaceVersionPolicy,
   replaceWithVersioning,
   restoreVersionToCurrent,
 } from "./server/service";

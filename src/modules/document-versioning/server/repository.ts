@@ -1,3 +1,4 @@
+import { fetchAllRows, ROOM_LIST_MAX_ROWS } from "@/lib/pagedQuery";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { hasEntitlementNow } from "@/modules/billing/entitlements";
 import { mapWorkspaceSubscriptionRow } from "@/modules/billing/subscriptionMapper";
@@ -138,46 +139,47 @@ export const getFoldersForScope = async (params: {
   dataRoomId: string | null;
 }): Promise<FolderRow[]> => {
   const admin = createSupabaseServiceClient();
-  let query = admin
-    .from("folders")
-    .select("id,parent_folder_id,name")
-    .eq("workspace_id", params.workspaceId);
-
-  query = params.dataRoomId
-    ? query.eq("data_room_id", params.dataRoomId)
-    : query.is("data_room_id", null);
-
-  const { data, error } = await query;
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return (data as FolderRow[] | null) ?? [];
+  return fetchAllRows<FolderRow>(
+    (from, to) =>
+      admin
+        .from("folders")
+        .select("id,parent_folder_id,name")
+        .eq("workspace_id", params.workspaceId)
+        .filter(
+          "data_room_id",
+          params.dataRoomId ? "eq" : "is",
+          params.dataRoomId,
+        )
+        .order("id", { ascending: true })
+        .range(from, to),
+    { maxRows: ROOM_LIST_MAX_ROWS },
+  );
 };
+
+type ConflictDocument = Pick<
+  Tables<"documents">,
+  "id" | "folder_id" | "title" | "updated_at"
+>;
 
 export const getDocumentsForConflicts = async (params: {
   workspaceId: string;
   dataRoomId: string | null;
-}): Promise<Array<Pick<Tables<"documents">, "id" | "folder_id" | "title">>> => {
+}): Promise<ConflictDocument[]> => {
   const admin = createSupabaseServiceClient();
-  let query = admin
-    .from("documents")
-    .select("id,folder_id,title")
-    .eq("workspace_id", params.workspaceId);
-
-  query = params.dataRoomId
-    ? query.eq("data_room_id", params.dataRoomId)
-    : query.is("data_room_id", null);
-
-  const { data, error } = await query;
-  if (error) {
-    throw new Error(error.message);
-  }
-
-  return (
-    (data as Array<
-      Pick<Tables<"documents">, "id" | "folder_id" | "title">
-    > | null) ?? []
+  return fetchAllRows<ConflictDocument>(
+    (from, to) =>
+      admin
+        .from("documents")
+        .select("id,folder_id,title,updated_at")
+        .eq("workspace_id", params.workspaceId)
+        .filter(
+          "data_room_id",
+          params.dataRoomId ? "eq" : "is",
+          params.dataRoomId,
+        )
+        .order("id", { ascending: true })
+        .range(from, to),
+    { maxRows: ROOM_LIST_MAX_ROWS },
   );
 };
 
@@ -256,21 +258,24 @@ export const insertArchivedVersion = async (
 export const updateDocumentCurrentFromUpload = async (params: {
   documentId: string;
   workspaceId: string;
-  title: string;
+  /** Left out: the name, folder or room stays as it is. */
+  title?: string;
   fileType: string;
   storagePath: string;
   convertedStoragePath: string | null;
   conversionStatus: string;
   sizeBytes: number;
   numPages?: number | null;
-  folderId: string | null;
-  dataRoomId: string | null;
+  folderId?: string | null;
+  dataRoomId?: string | null;
   /**
    * When set, the update is made only while this is still the current file
    * (one conditional update); otherwise it throws `version_changed` and
    * changes nothing.
    */
   expectedStoragePath?: string;
+  /** With `expectedStoragePath`: also only while this is still the name. */
+  expectedTitle?: string;
 }): Promise<DocumentWithScope> => {
   const admin = createSupabaseServiceClient();
   const payload: TablesUpdate<"documents"> = {
@@ -290,14 +295,16 @@ export const updateDocumentCurrentFromUpload = async (params: {
     "id,workspace_id,data_room_id,folder_id,title,file_type,storage_path,converted_storage_path,conversion_status,size_bytes,created_at,created_by";
 
   if (params.expectedStoragePath !== undefined) {
-    const { data, error } = await admin
+    let update = admin
       .from("documents")
       .update(payload)
       .eq("id", params.documentId)
       .eq("workspace_id", params.workspaceId)
-      .eq("storage_path", params.expectedStoragePath)
-      .select(columns)
-      .maybeSingle();
+      .eq("storage_path", params.expectedStoragePath);
+    if (params.expectedTitle !== undefined) {
+      update = update.eq("title", params.expectedTitle);
+    }
+    const { data, error } = await update.select(columns).maybeSingle();
     if (error) {
       throwVersioningRepositoryError(
         error,
@@ -481,6 +488,19 @@ export const getWorkspacePlanId = async (
     : null;
 };
 
+/** Documents updated at the same moment are ordered by id. */
+const isUpdatedAfter = (a: ConflictDocument, b: ConflictDocument): boolean => {
+  const difference = Date.parse(a.updated_at) - Date.parse(b.updated_at);
+  return difference === 0 ? a.id > b.id : difference > 0;
+};
+
+/**
+ * Sorts an upload into files whose name is taken in the folder they go to
+ * and files that are new. A file is new when any folder on its path does not
+ * exist yet. Each existing document is offered to one file only, so one
+ * upload never replaces it twice. When several documents in a folder have the
+ * name, the most recently updated one is offered.
+ */
 export const computeConflictMap = (params: {
   files: Array<{
     clientFileKey: string;
@@ -489,39 +509,42 @@ export const computeConflictMap = (params: {
   }>;
   baseFolderId: string | null;
   existingFolders: FolderRow[];
-  existingDocuments: Array<
-    Pick<Tables<"documents">, "id" | "folder_id" | "title">
-  >;
+  existingDocuments: ConflictDocument[];
 }): {
   conflicts: Array<{
     clientFileKey: string;
     existingDocumentId: string;
     existingTitle: string;
+    existingUpdatedAt: string;
+    /** How many documents in the folder have this name. */
+    sameNameCount: number;
     destinationFolderId: string | null;
   }>;
   nonConflicts: Array<{
     clientFileKey: string;
+    /** Null for the top level and for a folder that does not exist yet. */
     destinationFolderId: string | null;
   }>;
 } => {
+  // Folder names are compared as the database keeps them unique: ignoring
+  // case, but not spaces.
   const folderByParentAndName = new Map<string, string>();
   for (const folder of params.existingFolders) {
-    const key = `${folder.parent_folder_id ?? "root"}|${normalizeName(folder.name)}`;
+    const key = `${folder.parent_folder_id ?? "root"}|${folder.name.toLowerCase()}`;
     folderByParentAndName.set(key, folder.id);
   }
 
+  /** The folder's id, null for the top level, undefined when it is missing. */
   const destinationFolderForFile = (file: {
     relativePath: string;
-  }): string | null => {
+  }): string | null | undefined => {
     const segments = file.relativePath.split("/").filter(Boolean).slice(0, -1);
 
     let parentId: string | null = params.baseFolderId;
     for (const segment of segments) {
-      const key = `${parentId ?? "root"}|${normalizeName(segment)}`;
+      const key = `${parentId ?? "root"}|${segment.toLowerCase()}`;
       const match = folderByParentAndName.get(key);
-      if (!match) {
-        return null;
-      }
+      if (!match) return undefined;
       parentId = match;
     }
     return parentId;
@@ -529,19 +552,27 @@ export const computeConflictMap = (params: {
 
   const docByFolderAndTitle = new Map<
     string,
-    Pick<Tables<"documents">, "id" | "folder_id" | "title">
+    { latest: ConflictDocument; count: number }
   >();
   for (const doc of params.existingDocuments) {
     const key = `${doc.folder_id ?? "root"}|${normalizeName(doc.title)}`;
-    if (!docByFolderAndTitle.has(key)) {
-      docByFolderAndTitle.set(key, doc);
-    }
+    const sameName = docByFolderAndTitle.get(key);
+    docByFolderAndTitle.set(key, {
+      latest:
+        sameName && isUpdatedAfter(sameName.latest, doc)
+          ? sameName.latest
+          : doc,
+      count: (sameName?.count ?? 0) + 1,
+    });
   }
 
   const conflicts: Array<{
     clientFileKey: string;
     existingDocumentId: string;
     existingTitle: string;
+    existingUpdatedAt: string;
+    /** How many documents in the folder have this name. */
+    sameNameCount: number;
     destinationFolderId: string | null;
   }> = [];
   const nonConflicts: Array<{
@@ -551,14 +582,25 @@ export const computeConflictMap = (params: {
 
   for (const file of params.files) {
     const destinationFolderId = destinationFolderForFile(file);
+    if (destinationFolderId === undefined) {
+      nonConflicts.push({
+        clientFileKey: file.clientFileKey,
+        destinationFolderId: null,
+      });
+      continue;
+    }
+
     const key = `${destinationFolderId ?? "root"}|${normalizeName(file.filename)}`;
     const existing = docByFolderAndTitle.get(key);
 
     if (existing) {
+      docByFolderAndTitle.delete(key);
       conflicts.push({
         clientFileKey: file.clientFileKey,
-        existingDocumentId: existing.id,
-        existingTitle: existing.title,
+        existingDocumentId: existing.latest.id,
+        existingTitle: existing.latest.title,
+        existingUpdatedAt: existing.latest.updated_at,
+        sameNameCount: existing.count,
         destinationFolderId,
       });
       continue;

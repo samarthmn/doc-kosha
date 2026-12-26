@@ -8,13 +8,20 @@ import { getStripeConfig } from "@/modules/billing/server/stripeClient";
 import {
   getOrCreateStripeCustomerForWorkspace,
   buildWorkspaceSubscriptionPayload,
+  readWorkspaceSubscription,
   upsertWorkspaceSubscription,
 } from "@/modules/billing/server/subscriptionSync";
 import { updateStripeSubscriptionPlan } from "@/modules/billing/server/planChange";
+import { resolveTrialEligibility } from "@/modules/billing/server/trialEligibility";
 import {
-  resolveTrialEligibility,
-  getActiveOrTrialingSubscription,
-} from "@/modules/billing/server/trialEligibility";
+  closeOpenPlanCheckouts,
+  keepOnlyNewestPlanCheckout,
+} from "@/modules/billing/server/openCheckouts";
+import { findOpenSubscriptions } from "@/modules/billing/server/openSubscriptions";
+import {
+  SUBSCRIPTION_PAYMENT_OVERDUE_CODE,
+  SUBSCRIPTION_PAYMENT_OVERDUE_MESSAGE,
+} from "@/modules/billing/overduePayment";
 import { ensureSubscriptionUpdatePortalConfiguration } from "@/modules/billing/server/portalConfig";
 import { shouldRetryCheckoutWithoutAutomaticTax } from "@/modules/billing/server/automaticTax";
 import {
@@ -107,11 +114,15 @@ export async function POST(req: NextRequest) {
       user.email,
     );
 
-    // Check for existing active/trialing subscription to prevent double-billing
-    const existingSubscription = await getActiveOrTrialingSubscription(
-      stripe,
-      customerId,
-    );
+    // One subscription per customer: close earlier checkout pages, then look
+    // for a subscription that is live or still has an open payment.
+    await closeOpenPlanCheckouts(stripe, customerId);
+    const stored = await readWorkspaceSubscription(workspaceId);
+    const { live: existingSubscription, overdue: overdueSubscription } =
+      await findOpenSubscriptions(stripe, {
+        customerId,
+        storedSubscriptionId: stored?.provider_subscription_id ?? null,
+      });
 
     if (existingSubscription) {
       // If they already have an active subscription, sync it to this workspace
@@ -424,6 +435,16 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (overdueSubscription) {
+      return NextResponse.json(
+        {
+          error: SUBSCRIPTION_PAYMENT_OVERDUE_MESSAGE,
+          code: SUBSCRIPTION_PAYMENT_OVERDUE_CODE,
+        },
+        { status: 409 },
+      );
+    }
+
     const activeOffer = resolveBillingOffer({
       offers: await listActiveBillingOffers(mode),
       planId: resolvedPlanId,
@@ -641,6 +662,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Failed to create checkout session" },
         { status: 500 },
+      );
+    }
+
+    if (!(await keepOnlyNewestPlanCheckout(stripe, customerId, session))) {
+      return NextResponse.json(
+        {
+          error:
+            "Checkout was just opened in another tab. Continue there, or try again.",
+          code: "CHECKOUT_ALREADY_OPEN",
+        },
+        { status: 409 },
       );
     }
 

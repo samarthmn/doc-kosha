@@ -33,6 +33,12 @@ If a file you upload matches the name of an existing document in the same destin
 - **Keep Existing** skips that file. Non-conflicting files in the same batch still upload.
 - **Apply Replace to all** / **Apply Keep Existing to all** set every row at once.
 
+Each row shows the folder the existing file is in and when that file was last updated. If the folder already holds several files with that name, the row is about the most recently updated one and starts on **Keep Existing**; choose **Replace** to overwrite that file.
+
+A file that goes into a folder that does not exist yet is always new, whatever files exist elsewhere.
+
+If one upload holds two files with the same name for the same folder, both are stored. The first keeps its name and the next one gets a number, like `report (1).pdf`.
+
 Replacement is how versioning happens — see [Document versioning and restore](/docs/guides/document-versioning-and-restore).
 
 ## Organise with folders
@@ -60,14 +66,14 @@ The server removes the stored objects before it finalises the database rows. If 
 
 | Category             | Extensions                                         | Handling                                                                          |
 | -------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Documents and slides | `pdf`, `pptx`, `docx`, `xlsx`, `xlsm`, `csv`, `md` | PDF is served directly; mandatory DocYantra `0.0.29` handles validated conversion |
+| Documents and slides | `pdf`, `pptx`, `docx`, `xlsx`, `xlsm`, `csv`, `md` | PDF is served directly; mandatory DocYantra `0.0.30` handles validated conversion |
 | Images               | `jpg`, `jpeg`, `png`, `webp`                       | Rendered inline                                                                   |
 | Video                | `mp4`, `mov`, `avi`, `mkv`, `webm`                 | Inline playback where the browser supports the codec, otherwise download-only     |
 | Audio                | `mp3`, `wav`, `ogg`, `aac`                         | Inline playback where the browser supports it, otherwise download-only            |
 
 Legacy `doc`, `ppt`, and `xls` files cannot be uploaded.
 
-Conversion runs inside a validated envelope with a 50 MiB input cap for the non-PDF document formats. Mandatory DocYantra `0.0.29` handles PDF and Office conversion, merge, watermarking, page counting, CSV conversion, and redaction within that envelope. Outside the supported envelope — or on an error or timeout — the document is marked `Failed` and **the original file is served instead**. DocKosha does not substitute a partial or degraded rendering. Watermarking depends on a PDF, so a link that requires a watermark cannot serve a document whose conversion failed. See [Conversion envelope](/docs/how-it-works/conversion-envelope).
+Conversion runs inside a validated envelope with a 50 MiB input cap for the non-PDF document formats. Mandatory DocYantra `0.0.30` handles PDF and Office conversion, merge, watermarking, page counting, CSV conversion, and redaction within that envelope. Outside the supported envelope — or on an error or timeout — the document is marked `Failed` and **the original file is served instead**. DocKosha does not substitute a partial or degraded rendering. Watermarking depends on a PDF, so a link that requires a watermark cannot serve a document whose conversion failed. See [Conversion envelope](/docs/how-it-works/conversion-envelope).
 
 ## Plan limits
 

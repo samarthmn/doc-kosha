@@ -46,6 +46,10 @@ export const isSupportedUploadExtension = (extension: string): boolean =>
 export const BRANDING_LOGO_MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024; // 2MB
 export const TESTIMONIAL_HEADSHOT_MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024; // 2MB
 
+// The most files one request to /api/documents/versioning/conflicts checks. A
+// larger upload is checked in parts.
+export const UPLOAD_NAME_CHECK_MAX_FILES = 500;
+
 export const PUBLIC_FEEDBACK_SUBMISSION_MAX_CHARS = 10_000;
 
 // office-core wasm guards inputs at 50 MiB before copying into wasm memory.

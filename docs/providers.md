@@ -35,11 +35,17 @@ retryability, and structured detail. The code inventory includes
 
 ## DocYantra provider
 
-DocYantra is the mandatory direct `0.0.29` dependency. It implements the
+DocYantra is the mandatory direct `0.0.30` dependency. It implements the
 document-processing contract for PDF and Office conversion, merge, watermark,
 page count, and redaction. Its validated size, format, and fidelity envelope is
 authoritative: unsupported work returns a typed failure and never falls back to
 another provider or a degraded converter.
+
+The `0.0.30` release adds page reading: the text a reader can see on each page,
+one reason for a page that cannot be read, the place of a phrase, and the
+pictures of a page with a check that a viewer can draw them completely. Content
+that a reader cannot see is left out. Conversion, watermarks and redaction are
+unchanged from `0.0.29`.
 
 The `0.0.29` release carries the Sprint 2 engine work: Office charts with
 automatic axis scales, default styling and combo charts; all 187 PowerPoint

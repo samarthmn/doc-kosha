@@ -68,6 +68,7 @@ test("restoring a version asks first; the audit log shows the redaction, the res
       },
       idempotencyKey: `redact:${document.id}`,
       reason: "redaction",
+      expectedStoragePath: original,
     },
   });
   expect(saved.status(), await saved.text()).toBe(200);

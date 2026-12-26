@@ -99,7 +99,7 @@ const fixture = (
     },
     hasEntitlement: async () => true,
     loadWorkspace: async () => ({ name: "Acme Capital", createdBy: OWNER_ID }),
-    isWorkspaceMember: async () => true,
+    mayOpenLinkTarget: async () => true,
     loadUserEmail: async (userId) => EMAILS[userId] ?? null,
     loadSubject: async () => ({
       resourceType: "document",
@@ -185,11 +185,20 @@ test("a link made by the workspace's creator sends that person one email", async
   );
 });
 
-test("a link creator who has left the workspace gets no alert", async () => {
+test("a link creator who may no longer open what it shares gets no alert", async () => {
   const { deliverViewAlert } = await delivery;
-  const { deps, sent } = fixture({ isWorkspaceMember: async () => false });
+  const checked: unknown[] = [];
+  const { deps, sent } = fixture({
+    mayOpenLinkTarget: async (link, userId) => {
+      checked.push([link.documentId, link.dataRoomId, userId]);
+      return false;
+    },
+  });
 
   assert.equal(await deliverViewAlert(VISIT_ID, deps), "sent");
+  assert.deepEqual(checked, [
+    [teammateLink.documentId, teammateLink.dataRoomId, teammateLink.createdBy],
+  ]);
   assert.deepEqual(
     sent.map((email) => email.toEmail),
     ["owner@example.test"],

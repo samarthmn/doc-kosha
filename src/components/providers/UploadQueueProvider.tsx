@@ -28,7 +28,13 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
 import { showError } from "@/lib/toast";
 import { isActiveConvertibleExtension, isPdfExtension } from "@/lib/fileTypes";
 import { trackProductEvent } from "@/lib/analytics/productEvents";
+import { fetchAllRows, ROOM_LIST_MAX_ROWS } from "@/lib/pagedQuery";
 import { requestServerUploadFinish } from "@/modules/documents/finishUploadClient";
+import {
+  announceUploadEnded,
+  recordUploadedDocument,
+} from "@/modules/documents/uploadedDocuments";
+import { uploadPathOf } from "@/components/documents/uploadNames";
 import {
   createMultipartUploadController,
   type MultipartUploadController,
@@ -64,7 +70,11 @@ type QueueUploadsOptions = {
   workspaceId: string;
   baseFolderId: string | null;
   dataRoomId?: string | null;
-  replaceTargets?: Record<string, string>;
+  /**
+   * The document each file replaces, by the file's path in the upload, as the
+   * person chose it. A file without one is stored as a new document.
+   */
+  replaceTargets: Record<string, string>;
 };
 
 type Ctx = {
@@ -317,8 +327,32 @@ export const UploadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (error?.code === "23505") {
-        const { data: collided } = await fetchExistingFolder();
-        if (collided?.id) {
+        // Created meanwhile, or the same name in other letter case: folder
+        // names are unique ignoring case.
+        const siblings = await fetchAllRows<{ id: string; name: string }>(
+          (from, to) =>
+            supabase
+              .from("folders")
+              .select("id, name")
+              .eq("workspace_id", params.workspaceId)
+              .filter(
+                "data_room_id",
+                params.dataRoomId ? "eq" : "is",
+                params.dataRoomId,
+              )
+              .filter(
+                "parent_folder_id",
+                params.parentId ? "eq" : "is",
+                params.parentId,
+              )
+              .order("id", { ascending: true })
+              .range(from, to),
+          { maxRows: ROOM_LIST_MAX_ROWS },
+        );
+        const collided = siblings.find(
+          (folder) => folder.name.toLowerCase() === params.name.toLowerCase(),
+        );
+        if (collided) {
           folderCache.set(key, collided.id);
           return collided.id;
         }
@@ -695,6 +729,7 @@ export const UploadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
             documentCommitted = true;
           }
 
+          recordUploadedDocument(item.dataRoomId ?? null);
           updateTask(item.taskId, {
             stage: "uploaded",
             progress: 100,
@@ -799,67 +834,17 @@ export const UploadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
 
       setMinimized(false);
 
-      let effectiveReplaceTargets: Record<string, string> | undefined =
-        replaceTargets;
-
-      // Safety net: if an entrypoint bypasses the conflict-review modal,
-      // prevent same-name duplicates by auto-detecting conflicts and
-      // treating them as replacements.
-      if (!effectiveReplaceTargets) {
-        try {
-          const payloadFiles = files.map((file) => {
-            const rel = (file as unknown as { webkitRelativePath?: string })
-              .webkitRelativePath;
-            const relativePath = rel && rel.length > 0 ? rel : file.name;
-            const clientFileKey = relativePath;
-            return {
-              clientFileKey,
-              relativePath,
-              filename: file.name,
-            };
-          });
-
-          const res = await fetch("/api/documents/versioning/conflicts", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            credentials: "include",
-            body: JSON.stringify({
-              workspaceId,
-              dataRoomId: dataRoomId ?? null,
-              baseFolderId: baseFolderId ?? null,
-              files: payloadFiles,
-            }),
-          });
-
-          if (res.ok) {
-            const payload = (await res.json()) as {
-              conflicts?: Array<{
-                clientFileKey: string;
-                existingDocumentId: string;
-              }>;
-            };
-
-            const mapping = Object.fromEntries(
-              (payload.conflicts ?? []).map((conflict) => [
-                conflict.clientFileKey,
-                conflict.existingDocumentId,
-              ]),
-            );
-            effectiveReplaceTargets = mapping;
-          }
-        } catch {
-          // Best-effort only; upload will fall back to insert.
-        }
-      }
-
       const taskPromises: Array<Promise<void>> = [];
+      const replacedDocumentIds = new Set<string>();
 
       for (const file of files) {
-        const rel = (file as unknown as { webkitRelativePath?: string })
-          .webkitRelativePath;
-        const label = rel && rel.length > 0 ? rel : file.name;
-        const clientFileKey = rel && rel.length > 0 ? rel : file.name;
+        const clientFileKey = uploadPathOf(file);
         const id = `t_${Date.now()}_${idSeed.current++}`;
+        // One upload replaces a document at most once.
+        const target = replaceTargets[clientFileKey];
+        const replaceDocumentId =
+          target && !replacedDocumentIds.has(target) ? target : undefined;
+        if (replaceDocumentId) replacedDocumentIds.add(replaceDocumentId);
 
         cancelledRef.current.delete(id);
 
@@ -867,7 +852,7 @@ export const UploadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
           ...prev,
           {
             id,
-            label,
+            label: clientFileKey,
             stage: "queued",
             progress: 0,
           },
@@ -885,13 +870,14 @@ export const UploadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
           workspaceId,
           baseFolderId,
           dataRoomId,
-          replaceDocumentId: effectiveReplaceTargets?.[clientFileKey],
+          replaceDocumentId,
         });
       }
 
       void runUploadWorker();
 
       await Promise.all(taskPromises);
+      announceUploadEnded(dataRoomId ?? null);
     },
     [runUploadWorker],
   );

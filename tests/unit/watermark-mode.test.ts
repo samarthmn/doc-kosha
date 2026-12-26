@@ -214,7 +214,7 @@ test("the watermark route answers with those lines only after its existing check
     "Access expired",
     "hasWorkspaceEntitlement(linkOf(ctx).workspace_id)",
     "apply_watermark",
-    "Document not part of data room",
+    "documentInRoomGate.run(ctx)",
     "EMAIL_OTP_REQUIRED",
     "EMAIL_NOT_ALLOWED",
     'documentPermissionsGate("json").run(ctx)',
