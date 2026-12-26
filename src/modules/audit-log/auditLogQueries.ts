@@ -7,9 +7,13 @@ import type {
 import { AUDIT_ACTOR_TYPES } from "@/lib/auditActors";
 
 // Browser side of list_audit_events / list_audit_actors
-// (supabase/migrations/20261218100200_audit_log_paging.sql). Both run with the
-// signed-in user's rights, so the owner-only row policy on audit_events
+// (supabase/migrations/20261218100200_audit_log_paging.sql) and of the same two
+// for a whole workspace (20261227100500_audit_log_complete.sql). All run with
+// the signed-in user's rights, so the owner-only row policy on audit_events
 // decides what comes back.
+
+/** What a screen shows: a document, a data room, or the whole workspace. */
+export type AuditLogScreenScope = AuditLogScope | { kind: "workspace" };
 
 /** Rows per screen page. list_audit_events caps a page at 200. */
 export const AUDIT_LOG_PAGE_SIZE = 50;
@@ -54,11 +58,15 @@ const auditLogActorSchema = z.object({
 
 export type AuditLogActor = z.infer<typeof auditLogActorSchema>;
 
-// The two functions are newer than the generated Database types, so they are
+// The functions are newer than the generated Database types, so they are
 // called through this narrow shape instead of editing the generated file.
 type AuditLogRpcClient = {
   rpc: (
-    fn: "list_audit_events" | "list_audit_actors",
+    fn:
+      | "list_audit_events"
+      | "list_audit_actors"
+      | "list_workspace_audit_events"
+      | "list_workspace_audit_actors",
     args: Record<string, unknown>,
   ) => PromiseLike<{ data: unknown; error: unknown }>;
 };
@@ -73,26 +81,31 @@ export class AuditLogQueryError extends Error {
   }
 }
 
-/** Scope parameters of both functions. */
+/**
+ * Scope parameters. The two functions for a whole workspace take no document
+ * and no room, so a scope that got lost can never show more than asked for.
+ */
 export const auditLogScopeParams = (
   workspaceId: string,
-  scope: AuditLogScope,
+  scope: AuditLogScreenScope,
 ): {
   p_workspace_id: string;
-  p_document_id: string | null;
-  p_data_room_id: string | null;
+  p_document_id?: string | null;
+  p_data_room_id?: string | null;
 } =>
-  scope.kind === "document"
-    ? {
-        p_workspace_id: workspaceId,
-        p_document_id: scope.documentId,
-        p_data_room_id: scope.dataRoomId ?? null,
-      }
-    : {
-        p_workspace_id: workspaceId,
-        p_document_id: null,
-        p_data_room_id: scope.dataRoomId,
-      };
+  scope.kind === "workspace"
+    ? { p_workspace_id: workspaceId }
+    : scope.kind === "document"
+      ? {
+          p_workspace_id: workspaceId,
+          p_document_id: scope.documentId,
+          p_data_room_id: scope.dataRoomId ?? null,
+        }
+      : {
+          p_workspace_id: workspaceId,
+          p_document_id: null,
+          p_data_room_id: scope.dataRoomId,
+        };
 
 /** Filter parameters of list_audit_events. */
 export const auditLogFilterParams = (filters: AuditLogFilters) => ({
@@ -123,14 +136,18 @@ export const fetchAuditLogPage = async (
   client: unknown,
   args: {
     workspaceId: string;
-    scope: AuditLogScope;
+    scope: AuditLogScreenScope;
     filters: AuditLogFilters;
     cursor: AuditLogCursor | null;
     pageSize?: number;
   },
 ): Promise<AuditLogPage> => {
   const pageSize = args.pageSize ?? AUDIT_LOG_PAGE_SIZE;
-  const { data, error } = await asClient(client).rpc("list_audit_events", {
+  const fn =
+    args.scope.kind === "workspace"
+      ? "list_workspace_audit_events"
+      : "list_audit_events";
+  const { data, error } = await asClient(client).rpc(fn, {
     ...auditLogScopeParams(args.workspaceId, args.scope),
     ...auditLogFilterParams(args.filters),
     p_cursor_created_at: args.cursor?.createdAt ?? null,
@@ -138,12 +155,12 @@ export const fetchAuditLogPage = async (
     p_limit: pageSize + 1,
   });
   if (error) {
-    throw new AuditLogQueryError("list_audit_events failed", error);
+    throw new AuditLogQueryError(`${fn} failed`, error);
   }
   const parsed = z.array(auditLogEntrySchema).safeParse(data ?? []);
   if (!parsed.success) {
     throw new AuditLogQueryError(
-      "list_audit_events returned an unexpected shape",
+      `${fn} returned an unexpected shape`,
       parsed.error,
     );
   }
@@ -162,19 +179,23 @@ export const fetchAuditLogPage = async (
 /** The distinct actors in a scope, most recently active first. */
 export const fetchAuditLogActors = async (
   client: unknown,
-  args: { workspaceId: string; scope: AuditLogScope },
+  args: { workspaceId: string; scope: AuditLogScreenScope },
 ): Promise<AuditLogActor[]> => {
+  const fn =
+    args.scope.kind === "workspace"
+      ? "list_workspace_audit_actors"
+      : "list_audit_actors";
   const { data, error } = await asClient(client).rpc(
-    "list_audit_actors",
+    fn,
     auditLogScopeParams(args.workspaceId, args.scope),
   );
   if (error) {
-    throw new AuditLogQueryError("list_audit_actors failed", error);
+    throw new AuditLogQueryError(`${fn} failed`, error);
   }
   const parsed = z.array(auditLogActorSchema).safeParse(data ?? []);
   if (!parsed.success) {
     throw new AuditLogQueryError(
-      "list_audit_actors returned an unexpected shape",
+      `${fn} returned an unexpected shape`,
       parsed.error,
     );
   }

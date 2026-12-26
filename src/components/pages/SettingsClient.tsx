@@ -11,6 +11,7 @@ import PublicLinksSettings from "@/components/settings/PublicLinksSettings";
 import SubscriptionUsage from "@/components/settings/SubscriptionUsage";
 import PrivacySettings from "@/components/settings/PrivacySettings";
 import NotificationSettings from "@/components/settings/NotificationSettings";
+import WorkspaceAuditLogSettings from "@/components/settings/WorkspaceAuditLogSettings";
 import { isDangerZoneOnly } from "@/modules/billing/subscriptionAccess";
 import {
   buildSettingsTabUrl,
@@ -36,6 +37,7 @@ import {
   Palette,
   PuzzlePiece,
   Receipt,
+  ShieldCheck,
   UserCircle,
 } from "@phosphor-icons/react";
 
@@ -78,6 +80,13 @@ const SETTINGS_TABS: ReadonlyArray<SettingsTabDefinition> = [
     label: "Subscription & Usage",
     icon: Receipt,
     Panel: SubscriptionUsage,
+  },
+  {
+    value: "audit-log",
+    label: "Audit log",
+    icon: ShieldCheck,
+    Panel: WorkspaceAuditLogSettings,
+    ownerOnly: true,
   },
 ];
 

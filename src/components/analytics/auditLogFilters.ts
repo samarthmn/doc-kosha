@@ -1,13 +1,13 @@
 import type {
   AuditLogActorFilter,
   AuditLogFilters,
-  AuditLogScope,
 } from "@dockosha/extension-api";
 import type { AuditActionKey } from "@/lib/auditActions";
 import { auditActorLabel, auditActorTypeLabel } from "@/lib/auditActors";
 import {
   actorFilterFor,
   type AuditLogActor,
+  type AuditLogScreenScope,
 } from "@/modules/audit-log/auditLogQueries";
 
 // Filter state of the audit screen and how it turns into AuditLogFilters
@@ -121,16 +121,19 @@ export const hasActiveFilters = (
 
 // Actions the audit log lists (audit_event_is_listed) for each scope. Folder,
 // room and room-access entries carry no document, so a document's log never
-// has them.
+// has them. The whole workspace has the same actions as a room; library
+// folders are folders too.
 const DOCUMENT_ACTIONS: readonly AuditActionKey[] = [
   "document.uploaded",
   "document.renamed",
+  "document.moved",
   "document.replaced",
   "document.redacted",
   "document.restored",
   "document.deleted",
   "link.created",
   "link.updated",
+  "link.viewers_changed",
   "link.deleted",
   "comment_thread.created",
   "comment_thread.replied",
@@ -143,15 +146,18 @@ const DATA_ROOM_ACTIONS: readonly AuditActionKey[] = [
   "data_room.updated",
   "document.uploaded",
   "document.renamed",
+  "document.moved",
   "document.replaced",
   "document.redacted",
   "document.restored",
   "document.deleted",
   "folder.created",
   "folder.renamed",
+  "folder.moved",
   "folder.deleted",
   "link.created",
   "link.updated",
+  "link.viewers_changed",
   "link.deleted",
   "room_access.granted",
   "room_access.revoked",
@@ -161,10 +167,17 @@ const DATA_ROOM_ACTIONS: readonly AuditActionKey[] = [
   "comment_thread.reopened",
 ];
 
+/**
+ * The action filter's options. `addonActions` are the action keys of the
+ * linked add-on, which come after Core's.
+ */
 export const auditActionsForScope = (
-  scope: AuditLogScope,
-): readonly AuditActionKey[] =>
-  scope.kind === "document" ? DOCUMENT_ACTIONS : DATA_ROOM_ACTIONS;
+  scope: AuditLogScreenScope,
+  addonActions: readonly string[] = [],
+): readonly string[] => [
+  ...(scope.kind === "document" ? DOCUMENT_ACTIONS : DATA_ROOM_ACTIONS),
+  ...addonActions,
+];
 
 /** A Select value for an actor filter (Radix needs a string). */
 export const actorFilterValue = (actor: AuditLogActorFilter): string =>

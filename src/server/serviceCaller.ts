@@ -41,11 +41,16 @@ const GRANT_ACTOR_REF_PATTERN = /^grant:[A-Za-z0-9][A-Za-z0-9._-]{0,193}$/;
 
 export type ServiceCallerMemberActor = { type: "member"; userId: string };
 /**
- * `name` is the key's display name, saved with each audit entry so the entry
- * keeps it after the key is gone. Never the key's secret or hash.
+ * `name` is the display name of the key or the connected agent, saved with
+ * each audit entry so the entry keeps it after the key or connection is gone.
+ * Never a secret or a hash.
  */
 export type ServiceCallerKeyActor = { type: "key"; ref: string; name?: string };
-export type ServiceCallerAgentActor = { type: "agent"; ref: string };
+export type ServiceCallerAgentActor = {
+  type: "agent";
+  ref: string;
+  name?: string;
+};
 
 export type ServiceCallerActor =
   ServiceCallerMemberActor | ServiceCallerKeyActor | ServiceCallerAgentActor;
@@ -71,19 +76,21 @@ const uuidSchema = z
   .regex(UUID_PATTERN, "Expected a uuid")
   .transform((value) => value.toLowerCase());
 
+// At most what set_audit_actor accepts. A blank name counts as none.
+const actorNameSchema = z
+  .string()
+  .trim()
+  .max(200)
+  .transform((name) => name || undefined)
+  .optional();
+
 const serviceCallerActorSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("member"), userId: uuidSchema }).strict(),
   z
     .object({
       type: z.literal("key"),
       ref: z.string().regex(KEY_ACTOR_REF_PATTERN, "Expected key:<keyId>"),
-      // At most what set_audit_actor accepts. A blank name counts as none.
-      name: z
-        .string()
-        .trim()
-        .max(200)
-        .transform((name) => name || undefined)
-        .optional(),
+      name: actorNameSchema,
     })
     .strict(),
   z
@@ -92,6 +99,7 @@ const serviceCallerActorSchema = z.discriminatedUnion("type", [
       ref: z
         .string()
         .regex(GRANT_ACTOR_REF_PATTERN, "Expected grant:<grantId>"),
+      name: actorNameSchema,
     })
     .strict(),
 ]);
@@ -254,19 +262,19 @@ export const callerAuditActor = (caller: ServiceCaller): AuditActor => {
 };
 
 /**
- * The name an audit entry shows for the caller: a key's own name. Kept apart
- * from `callerAuditActor`, which also names the actor of jobs and hooks. A
- * member's name comes from the database, and a grant has none yet.
+ * The name an audit entry shows for the caller: the key's or the connected
+ * agent's own name. Kept apart from `callerAuditActor`, which also names the
+ * actor of jobs and hooks. A member's name comes from the database.
  */
 export const callerAuditActorDisplay = (
   caller: ServiceCaller,
 ): AuditActorDisplay =>
-  caller.actor.type === "key" ? { name: caller.actor.name ?? null } : {};
+  caller.actor.type === "member" ? {} : { name: caller.actor.name ?? null };
 
 /**
  * The jsonb `set_audit_actor(actor jsonb)` accepts for the caller:
  * `{ type: "member", userId }`, `{ type: "key", ref: "key:<id>", name? }` or
- * `{ type: "agent", ref: "grant:<id>" }`. Throws on an invalid caller, as
+ * `{ type: "agent", ref: "grant:<id>", name? }`. Throws on an invalid caller, as
  * `auditActorJson` does; parse untrusted callers first.
  */
 export const callerAuditActorJson = (

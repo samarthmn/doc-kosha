@@ -1,9 +1,10 @@
 // Display text for the action and resource that the database returns for each
 // audit entry (audit_event_action / audit_event_resource in
 // supabase/migrations/20261218100100_audit_actor.sql, extended in
-// 20261223100000_audit_file_and_room_changes.sql). The audit screen and
-// the export both use these, so their cells carry the same text. The labels
-// are the ones the screen showed before Sprint 3.
+// 20261223100000_audit_file_and_room_changes.sql and
+// 20261227100500_audit_log_complete.sql). The audit screen and the export both
+// use these, so their cells carry the same text. An add-on's own actions
+// ("addon.…") get their text from src/extensions/auditLabels.ts.
 
 export const AUDIT_RESOURCE_KINDS = [
   "document",
@@ -21,6 +22,7 @@ export type AuditResourceKind = (typeof AUDIT_RESOURCE_KINDS)[number];
 export const AUDIT_ACTION_LABELS = {
   "document.uploaded": "Uploaded document",
   "document.renamed": "Renamed document",
+  "document.moved": "Moved document",
   "document.replaced": "Replaced document file",
   "document.redacted": "Redacted document",
   "document.restored": "Restored document version",
@@ -33,9 +35,11 @@ export const AUDIT_ACTION_LABELS = {
   "data_room.zip_downloaded": "Downloaded data room ZIP",
   "folder.created": "Created folder",
   "folder.renamed": "Renamed folder",
+  "folder.moved": "Moved folder",
   "folder.deleted": "Deleted folder",
   "link.created": "Created link",
   "link.updated": "Updated link",
+  "link.viewers_changed": "Changed link viewers",
   "link.deleted": "Deleted link",
   "room_access.granted": "Granted access",
   "room_access.revoked": "Revoked access",

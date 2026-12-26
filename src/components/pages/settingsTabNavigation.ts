@@ -5,6 +5,7 @@ const SETTINGS_TAB_VALUES = [
   "privacy",
   "notifications",
   "subscription",
+  "audit-log",
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TAB_VALUES)[number];

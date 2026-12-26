@@ -27,7 +27,6 @@ import {
 import type {
   AuditLogActorFilter,
   AuditLogFilters,
-  AuditLogScope,
 } from "@dockosha/extension-api";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -49,7 +48,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { paidFeatureSlotWrap } from "@/components/billing/PaidFeatureGate";
-import { ExtensionSlot } from "@/extensions/client";
+import {
+  extensionAuditActionLabel,
+  extensionAuditResourceKindLabel,
+  type ExtensionAuditLabels,
+} from "@/extensions/auditLabels";
+import { ExtensionSlot, useExtensionAuditLabels } from "@/extensions/client";
 import {
   auditActionLabel,
   auditResourceKindLabel,
@@ -61,7 +65,10 @@ import {
   normalizeAuditActorType,
 } from "@/lib/auditActors";
 import { cn } from "@/lib/utils";
-import type { AuditLogEntry } from "@/modules/audit-log/auditLogQueries";
+import type {
+  AuditLogEntry,
+  AuditLogScreenScope,
+} from "@/modules/audit-log/auditLogQueries";
 import {
   useAuditLog,
   useAuditLogActors,
@@ -84,8 +91,22 @@ type InternalAuditLogSectionProps = {
   workspaceId: string;
   documentId?: string | null;
   dataRoomId?: string | null;
+  /** The log of the whole workspace instead of one document or room. */
+  wholeWorkspace?: boolean;
   className?: string;
 };
+
+// ---------------------------------------------------------------------------
+// Names. An add-on's entries carry its own names, everything else Core's.
+
+const actionLabel = (labels: ExtensionAuditLabels, action: string): string =>
+  extensionAuditActionLabel(labels, action) ?? auditActionLabel(action);
+
+const resourceKindLabel = (
+  labels: ExtensionAuditLabels,
+  kind: string | null,
+): string | null =>
+  extensionAuditResourceKindLabel(labels, kind) ?? auditResourceKindLabel(kind);
 
 // ---------------------------------------------------------------------------
 // Entry details. Everything comes from the row list_audit_events returned:
@@ -181,8 +202,9 @@ const buildScalarDiff = (
   const changes: Array<{ key: string; from: Scalar; to: Scalar }> = [];
   for (const key of keys) {
     if (ignore.has(key)) continue;
-    const fromVal = before[key];
-    const toVal = after[key];
+    // Empty values are left out of the saved rows.
+    const fromVal = before[key] ?? null;
+    const toVal = after[key] ?? null;
     if (!isScalar(fromVal) || !isScalar(toVal)) continue;
     if (fromVal === toVal) continue;
     changes.push({ key, from: fromVal, to: toVal });
@@ -230,9 +252,78 @@ const SAFE_LINK_FIELDS: Record<
 
 type SafeDetail = { label: string; value: string };
 
+// Who may open a link. The app saves one entry for a change of the whole list
+// ("added" and "removed"), the add-on's services one entry for each person or
+// group, with the event link_access_granted or link_access_revoked.
+
+const viewerRuleLabel = (rule: unknown): string => {
+  const who =
+    getString(rule, "email") ?? getString(rule, "group_name") ?? "A group";
+  if (getString(rule, "list") === "block") return `${who} (blocked)`;
+  const target = getString(rule, "target_name");
+  switch (getString(rule, "scope")) {
+    case "room":
+      return `${who} (whole room)`;
+    case "folder":
+      return target ? `${who} (folder ${target})` : `${who} (one folder)`;
+    case "document":
+      return target ? `${who} (file ${target})` : `${who} (one file)`;
+    default:
+      return who;
+  }
+};
+
+const viewerRulesDetail = (
+  label: string,
+  rules: unknown,
+  total: Scalar | undefined,
+): SafeDetail[] => {
+  if (!Array.isArray(rules) || rules.length === 0) return [];
+  const names = rules.map(viewerRuleLabel).join(", ");
+  const more = typeof total === "number" ? total - rules.length : 0;
+  return [{ label, value: more > 0 ? `${names} and ${more} more` : names }];
+};
+
+const buildViewerRuleDetails = (entry: AuditLogEntry): SafeDetail[] => {
+  const { metadata } = entry;
+  if (!isPlainObject(metadata)) return [];
+  switch (entry.event_type.toLowerCase()) {
+    case "link_access_granted":
+      return [{ label: "Added", value: viewerRuleLabel(metadata) }];
+    case "link_access_revoked":
+      return [{ label: "Removed", value: viewerRuleLabel(metadata) }];
+    default:
+      return [
+        ...viewerRulesDetail(
+          "Added",
+          metadata.added,
+          getScalar(metadata, "added_count"),
+        ),
+        ...viewerRulesDetail(
+          "Removed",
+          metadata.removed,
+          getScalar(metadata, "removed_count"),
+        ),
+      ];
+  }
+};
+
+/** Where a file or folder was moved from and to. "" is the top level. */
+const buildMoveDetails = (entry: AuditLogEntry): SafeDetail[] =>
+  (
+    [
+      ["From", "from_folder"],
+      ["To", "to_folder"],
+    ] as const
+  ).flatMap(([label, key]) => {
+    const name = getString(entry.metadata, key);
+    return name === null ? [] : [{ label, value: name || "Top level" }];
+  });
+
 const buildSafeDetails = (
   entry: AuditLogEntry,
-  scope: AuditLogScope,
+  scope: AuditLogScreenScope,
+  labels: ExtensionAuditLabels,
 ): SafeDetail[] => {
   const details: SafeDetail[] = [];
   const triggerMetadata = getTriggerMetadata(entry.metadata);
@@ -241,21 +332,22 @@ const buildSafeDetails = (
     : null;
   const table = triggerMetadata?.table ? String(triggerMetadata.table) : null;
 
-  details.push({ label: "Action", value: auditActionLabel(entry.action) });
+  details.push({ label: "Action", value: actionLabel(labels, entry.action) });
   details.push({ label: "Area", value: getAreaLabel(entry) });
 
-  const kindLabel = auditResourceKindLabel(entry.resource_kind);
-  if (kindLabel) {
-    details.push({
-      label: kindLabel,
-      value: auditResourceLabel(entry.resource_kind, entry.resource_name),
-    });
+  const kindLabel = resourceKindLabel(labels, entry.resource_kind);
+  const resourceName = auditResourceLabel(
+    entry.resource_kind,
+    entry.resource_name,
+  );
+  if (kindLabel && resourceName) {
+    details.push({ label: kindLabel, value: resourceName });
   }
 
   // The document or room around the resource, when the scope does not
   // already say it.
   if (
-    scope.kind === "data_room" &&
+    scope.kind !== "document" &&
     entry.document_id &&
     entry.resource_kind !== "document"
   ) {
@@ -265,7 +357,7 @@ const buildSafeDetails = (
     });
   }
   if (
-    scope.kind === "document" &&
+    scope.kind !== "data_room" &&
     entry.data_room_id &&
     entry.resource_kind !== "data_room" &&
     entry.resource_kind !== "room_access"
@@ -315,6 +407,13 @@ const buildSafeDetails = (
         value: preview,
       });
     }
+  }
+
+  if (entry.action === "document.moved" || entry.action === "folder.moved") {
+    return [...details, ...buildMoveDetails(entry)];
+  }
+  if (entry.action === "link.viewers_changed") {
+    return [...details, ...buildViewerRuleDetails(entry)];
   }
 
   // Link changes: safe diffs only (no raw column names).
@@ -385,7 +484,8 @@ const getEntryIcon = (entry: AuditLogEntry) => {
 const ALL_ACTORS = "all";
 
 type FilterBarProps = {
-  scope: AuditLogScope;
+  scope: AuditLogScreenScope;
+  labels: ExtensionAuditLabels;
   time: AuditTimeFilter;
   timeError: string | null;
   onTimePresetChange: (preset: AuditTimePreset) => void;
@@ -403,6 +503,7 @@ type FilterBarProps = {
 
 const AuditLogFilterBar: React.FC<FilterBarProps> = ({
   scope,
+  labels,
   time,
   timeError,
   onTimePresetChange,
@@ -424,11 +525,14 @@ const AuditLogFilterBar: React.FC<FilterBarProps> = ({
   const fromId = `${baseId}-from`;
   const toId = `${baseId}-to`;
   const timeErrorId = `${baseId}-time-error`;
-  const actionOptions = auditActionsForScope(scope);
+  const actionOptions = auditActionsForScope(
+    scope,
+    Object.keys(labels.actions),
+  );
   const selectedActions = new Set(actions);
   // Selected actions outside this scope's list stay visible and removable.
   const extraActions = actions.filter(
-    (action) => !(actionOptions as readonly string[]).includes(action),
+    (action) => !actionOptions.includes(action),
   );
   const actorValue = actor ? actorFilterValue(actor) : ALL_ACTORS;
   const actorKnown =
@@ -446,7 +550,7 @@ const AuditLogFilterBar: React.FC<FilterBarProps> = ({
     actions.length === 0
       ? "All actions"
       : actions.length === 1
-        ? auditActionLabel(actions[0] ?? "")
+        ? actionLabel(labels, actions[0] ?? "")
         : `${actions.length} actions`;
 
   return (
@@ -524,7 +628,7 @@ const AuditLogFilterBar: React.FC<FilterBarProps> = ({
                         htmlFor={checkboxId}
                         className="flex-1 cursor-pointer text-sm font-normal"
                       >
-                        {auditActionLabel(action)}
+                        {actionLabel(labels, action)}
                       </Label>
                     </div>
                   );
@@ -673,15 +777,17 @@ const InternalAuditLogSection: React.FC<InternalAuditLogSectionProps> = ({
   workspaceId,
   documentId,
   dataRoomId,
+  wholeWorkspace = false,
   className,
 }) => {
-  const scope = useMemo<AuditLogScope | null>(() => {
+  const scope = useMemo<AuditLogScreenScope | null>(() => {
+    if (wholeWorkspace) return { kind: "workspace" };
     if (documentId) {
       return { kind: "document", documentId, dataRoomId: dataRoomId ?? null };
     }
     if (dataRoomId) return { kind: "data_room", dataRoomId };
     return null;
-  }, [dataRoomId, documentId]);
+  }, [dataRoomId, documentId, wholeWorkspace]);
 
   if (!scope) {
     return (
@@ -708,9 +814,15 @@ const InternalAuditLogSection: React.FC<InternalAuditLogSectionProps> = ({
   );
 };
 
+const SCOPE_NOUNS: Record<AuditLogScreenScope["kind"], string> = {
+  document: "document",
+  data_room: "data room",
+  workspace: "workspace",
+};
+
 type AuditLogForScopeProps = {
   workspaceId: string;
-  scope: AuditLogScope;
+  scope: AuditLogScreenScope;
   className?: string;
 };
 
@@ -719,6 +831,7 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
   scope,
   className,
 }) => {
+  const labels = useExtensionAuditLabels();
   const [time, setTime] = useState<AuditTimeFilter>(ANY_TIME);
   const [actions, setActions] = useState<string[]>([]);
   const [actor, setActor] = useState<AuditLogActorFilter | null>(null);
@@ -766,8 +879,9 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
 
   const actorOptions = useMemo(() => auditActorOptions(actors), [actors]);
 
+  // The slot's controls work on one document or room.
   const slotContext = useMemo(
-    () => ({ workspaceId, scope, filters }),
+    () => (scope.kind === "workspace" ? null : { workspaceId, scope, filters }),
     [filters, scope, workspaceId],
   );
   // A paid control in the slot (audit export) sits behind the paid-feature
@@ -813,7 +927,7 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
     summaryRefs.current.get(target.id)?.focus();
   }, [entries, isLoadingMore]);
 
-  const scopeNoun = scope.kind === "document" ? "document" : "data room";
+  const scopeNoun = SCOPE_NOUNS[scope.kind];
   const statusText = isLoading
     ? "Loading audit entries…"
     : error
@@ -836,11 +950,13 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ExtensionSlot
-            id="audit-log.actions"
-            context={slotContext}
-            wrap={slotWrap}
-          />
+          {slotContext ? (
+            <ExtensionSlot
+              id="audit-log.actions"
+              context={slotContext}
+              wrap={slotWrap}
+            />
+          ) : null}
           <Button
             type="button"
             variant="outline"
@@ -865,6 +981,7 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
 
       <AuditLogFilterBar
         scope={scope}
+        labels={labels}
         time={time}
         timeError={timeError}
         onTimePresetChange={(preset) =>
@@ -928,7 +1045,7 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
           ) : (
             <EmptyState
               title="No audit events yet"
-              description="Uploads, renames, links, access changes and comments appear here."
+              description="Uploads, renames, moves, links, access changes and comments appear here."
               icon={
                 <Shield aria-hidden className="h-6 w-6 text-muted-foreground" />
               }
@@ -944,6 +1061,7 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
                   key={entry.id}
                   entry={entry}
                   scope={scope}
+                  labels={labels}
                   summaryRef={(element) => {
                     if (element) summaryRefs.current.set(entry.id, element);
                     else summaryRefs.current.delete(entry.id);
@@ -993,16 +1111,21 @@ const AuditLogForScope: React.FC<AuditLogForScopeProps> = ({
 
 type AuditLogEntryItemProps = {
   entry: AuditLogEntry;
-  scope: AuditLogScope;
+  scope: AuditLogScreenScope;
+  labels: ExtensionAuditLabels;
   summaryRef: (element: HTMLElement | null) => void;
 };
 
 const AuditLogEntryItem: React.FC<AuditLogEntryItemProps> = ({
   entry,
   scope,
+  labels,
   summaryRef,
 }) => {
-  const details = useMemo(() => buildSafeDetails(entry, scope), [entry, scope]);
+  const details = useMemo(
+    () => buildSafeDetails(entry, scope, labels),
+    [entry, labels, scope],
+  );
   const actorType = normalizeAuditActorType(entry.actor_type);
   const actor = auditActorLabel({
     type: actorType,
@@ -1010,8 +1133,8 @@ const AuditLogEntryItem: React.FC<AuditLogEntryItemProps> = ({
     email: entry.actor_email,
     ref: entry.actor_ref,
   });
-  const action = auditActionLabel(entry.action);
-  const kindLabel = auditResourceKindLabel(entry.resource_kind);
+  const action = actionLabel(labels, entry.action);
+  const kindLabel = resourceKindLabel(labels, entry.resource_kind);
   const resourceLabel = auditResourceLabel(
     entry.resource_kind,
     entry.resource_name,
