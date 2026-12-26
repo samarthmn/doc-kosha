@@ -94,6 +94,9 @@ type ApiError = { error?: string; code?: string; pages?: number[] };
 
 const SUGGESTIONS_PATH = "/api/documents/redaction/suggestions";
 
+/** A link to the redaction page can end in this and lead to the list. */
+const PANEL_ID = "suggested-redactions";
+
 const readError = async (response: Response, fallback: string) => {
   const payload = (await response.json().catch(() => null)) as ApiError | null;
   return {
@@ -404,6 +407,16 @@ export const RedactionSuggestionsPanel: React.FC<
   const rowRefs = useRef<Map<string, HTMLLIElement>>(new Map());
   const applyButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const askedSetIdRef = useRef<string | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  // The browser looks for the target of the link while the page still loads,
+  // and on a phone the list stands below the document.
+  const isLoaded = state.kind !== "loading";
+  useEffect(() => {
+    if (isLoaded && window.location.hash === `#${PANEL_ID}`) {
+      cardRef.current?.scrollIntoView();
+    }
+  }, [isLoaded]);
 
   // The dialogs open without a trigger, so closing one has no button to give
   // the focus back to.
@@ -767,7 +780,11 @@ export const RedactionSuggestionsPanel: React.FC<
   };
 
   return (
-    <Card className="border-border/70 bg-card/50 lg:shrink-0">
+    <Card
+      ref={cardRef}
+      id={PANEL_ID}
+      className="scroll-mt-40 border-border/70 bg-card/50 lg:shrink-0"
+    >
       <CardHeader className="space-y-2 border-b border-border/60">
         <CardTitle className="text-base font-medium">
           Suggested redactions

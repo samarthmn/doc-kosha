@@ -176,9 +176,13 @@ const SubscriptionUsage: React.FC = () => {
       return `Trial ends ${formattedDate}`;
     }
     if (subscription.currentPeriodEndsAt) {
-      const periodEnd = new Date(
-        subscription.currentPeriodEndsAt,
-      ).toLocaleDateString();
+      const periodEndsAt = new Date(subscription.currentPeriodEndsAt);
+      const periodEnd = periodEndsAt.toLocaleDateString();
+      if (subscription.status === "canceled") {
+        return periodEndsAt.getTime() <= Date.now()
+          ? `Access ended ${periodEnd}`
+          : "No renewal scheduled";
+      }
       return subscription.cancelAtPeriodEnd
         ? `Access ends ${periodEnd}`
         : `Renews ${periodEnd}`;
