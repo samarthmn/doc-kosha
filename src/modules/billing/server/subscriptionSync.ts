@@ -2,7 +2,7 @@ import Stripe from "stripe";
 
 import { usesBillingPeriodDates } from "@/lib/changedPathSwitches";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
-import type { TablesInsert, TablesUpdate } from "@/types/generated/supabase";
+import type { TablesInsert } from "@/types/generated/supabase";
 import {
   BillingInterval,
   PaidPlanId,
@@ -12,13 +12,11 @@ import {
 import { StripeMode, getPlanIntervalFromPriceId } from "../stripePriceIds";
 import { syncWorkspaceDataRoomLimits } from "../workspaceLimitEnforcer";
 import {
-  hasSamePeriod,
   readItemPeriod,
   readStoredPeriod,
   readSubscriptionPeriod,
   type SubscriptionPayload,
   type SubscriptionRow,
-  type SubscriptionUpdate,
 } from "./billingPeriod";
 import { announceSubscriptionChange } from "./subscriptionChange";
 
@@ -116,9 +114,6 @@ const MAX_SAVE_ATTEMPTS = 5;
 const asInsert = (
   payload: SubscriptionPayload,
 ): TablesInsert<"workspace_subscriptions"> => payload;
-const asUpdate = (
-  update: SubscriptionUpdate,
-): TablesUpdate<"workspace_subscriptions"> => update;
 
 /**
  * Whether the row already has a later period of the same subscription. A
@@ -147,13 +142,7 @@ export const upsertWorkspaceSubscription = async (
     const previous = await readWorkspaceSubscription(payload.workspace_id);
     if (previous && isOutdatedPeriod(payload, previous)) return previous;
 
-    const isNewPeriod = !previous || !hasSamePeriod(payload, previous);
-    const saved = await saveWorkspaceSubscriptionIfUnchanged(
-      isNewPeriod && usesBillingPeriodDates()
-        ? { ...payload, period_checked_at: null }
-        : payload,
-      previous,
-    );
+    const saved = await saveWorkspaceSubscriptionIfUnchanged(payload, previous);
     if (saved) return saved;
   }
   throw new Error("The workspace subscription kept changing while saving");
@@ -202,27 +191,6 @@ export const saveWorkspaceSubscriptionIfUnchanged = async (
     );
     announceSubscriptionChange(previous, data);
   }
-  return data;
-};
-
-/**
- * Marks the row as being checked against Stripe. Of several requests that
- * read the same row only one gets it back; the others get null.
- */
-export const claimSubscriptionPeriodCheck = async (
-  row: SubscriptionRow,
-  now: Date,
-): Promise<SubscriptionRow | null> => {
-  const checkedAt = row.period_checked_at ?? null;
-  const { data, error } = await createSupabaseServiceClient()
-    .from("workspace_subscriptions")
-    .update(asUpdate({ period_checked_at: now.toISOString() }))
-    .eq("workspace_id", row.workspace_id)
-    .eq("updated_at", row.updated_at)
-    .filter("period_checked_at", checkedAt ? "eq" : "is", checkedAt)
-    .select("*")
-    .maybeSingle();
-  if (error) throw error;
   return data;
 };
 

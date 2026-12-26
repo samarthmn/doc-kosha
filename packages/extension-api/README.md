@@ -57,7 +57,7 @@ Version 3 adds:
 - `documentVersions.current`, `audit.recordForWorkspace` and
   `billing.readForWorkspace`, for work no member asked for: they take no
   caller, and none of them gives access to a file;
-- the billing period (`periodStartedAt`, `periodEndsAt`, `periodPaid`),
+- the billing period (`periodStartedAt`, `periodEndsAt`, `periodState`),
   `standing`, `monthlyPriceCents` and `canPurchase`.
 
 `features.access` answers for one workspace: since version 3 the app can open

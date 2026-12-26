@@ -301,7 +301,7 @@ test("the empty period of an existing customer is filled on demand, once", async
   const known = await status.readWorkspaceBillingStatus(WORKSPACE_ID);
   assert.equal(known?.periodStartedAt, iso(START));
   assert.equal(known?.periodEndsAt, iso(END));
-  assert.equal(known?.periodPaid, true);
+  assert.equal(known?.periodState, "current");
   assert.equal(known?.monthlyPriceCents, 19_900);
   assert.equal(state.asked.length, 2, "one subscription, one invoice list");
 });
@@ -333,7 +333,7 @@ test("where a plan stands, at the edge of the 7 days and after its end", async (
   };
   const late = await at(period, END + 7 * DAY - 1);
   assert.equal(late?.standing, "active");
-  assert.equal(late?.periodPaid, false, "no month without a payment");
+  assert.equal(late?.periodState, "unknown", "no month without news");
   const over = await at(period, END + 7 * DAY);
   assert.equal(over?.standing, "late");
   assert.equal(over?.paidActive, false);

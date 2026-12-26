@@ -33,7 +33,7 @@ export const DEFAULT_MEMBER_ACCESS_WRITES_MODE: MemberAccessWritesMode =
 
 /**
  * `BILLING_PERIOD_DATES`: `on` (default) reads the billing period of each paid
- * subscription, stores it and asks whether it is paid; `off` keeps the previous
+ * subscription and stores it; `off` keeps the previous
  * handling. Dates that are already stored count on both, until the next
  * message about the subscription empties them.
  */

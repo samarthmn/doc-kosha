@@ -6,23 +6,14 @@
 -- its stored end. This migration changes that rule only and fills no date:
 -- the app does that later, so the rule always stands before the dates do.
 -- A trial, an overdue payment and an ended subscription answer as before.
--- Additive only: new columns, one new function, and three functions with the
+-- Additive only: one new column, one new function, and three functions with the
 -- same signature, owner and grants.
 
 alter table public.workspace_subscriptions
-  add column if not exists period_from_item boolean not null default false,
-  add column if not exists paid_period_started_at timestamptz,
-  add column if not exists paid_period_ends_at timestamptz,
-  add column if not exists period_checked_at timestamptz;
+  add column if not exists period_from_item boolean not null default false;
 
 comment on column public.workspace_subscriptions.period_from_item is
   'True: the app read the current period from the subscription item, where earlier versions of the app found no dates. Going back to an earlier version means emptying the dates of these rows first.';
-comment on column public.workspace_subscriptions.paid_period_started_at is
-  'With paid_period_ends_at: the last period whose invoice is known to be paid. The current period is paid when both dates match it.';
-comment on column public.workspace_subscriptions.paid_period_ends_at is
-  'See paid_period_started_at.';
-comment on column public.workspace_subscriptions.period_checked_at is
-  'When the app last asked the payment provider about the current period. It also keeps two requests from asking at once.';
 
 -- The only place in SQL that knows the grace. It mirrors
 -- PAID_PERIOD_GRACE_DAYS in src/modules/billing/entitlements.ts; change both

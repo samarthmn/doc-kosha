@@ -1876,6 +1876,22 @@ export type ExtensionPlanStanding =
   "none" | "trial" | "active" | "late" | "ended";
 
 /**
+ * Version 3. Whether the stored paid period is the one that runs now.
+ * - `current`: it is. A renewed plan has its new period as soon as the payment
+ *   provider says the plan is active; the invoice can follow later.
+ * - `unknown`: the plan counts as active, but its stored period is over or was
+ *   never stored, because the message about the renewal is late. Nothing that
+ *   counts by period may start then, and nothing else may be used up in its
+ *   place: try again. See `currentPeriod` of `readForWorkspace`.
+ * - `stopped`: the same, and the provider says that the plan is not active any
+ *   more: a payment is overdue, or the plan ended. The message that changes
+ *   `standing` is on its way. Only `readForWorkspace` can find this.
+ * - `none`: nothing counts by period: the plan is not `active`, it was given
+ *   by hand without dates, or the app stores no dates.
+ */
+export type ExtensionPeriodState = "current" | "unknown" | "stopped" | "none";
+
+/**
  * A workspace's subscription, read-only. `planId` is the subscription's plan
  * even when the subscription no longer gives access to it (`free` without a
  * subscription); decide with `paidActive` or `trialActive`.
@@ -1905,11 +1921,8 @@ export type ExtensionWorkspaceBilling = {
    */
   periodStartedAt: string | null;
   periodEndsAt: string | null;
-  /**
-   * Version 3. The invoice of exactly this period is paid, or nothing was
-   * due. False while it is open or not known, and when the dates are null.
-   */
-  periodPaid: boolean;
+  /** Version 3. Whether these dates are the period that runs now. */
+  periodState: ExtensionPeriodState;
   /**
    * Version 3. The plan's normal price for one month in whole US cents: on a
    * yearly plan the discounted yearly price divided by 12. Without discount
@@ -1954,9 +1967,14 @@ export type ExtensionBillingHost = {
    * daily check, a hook). Never show it to somebody without checking who they
    * are. 503 `SERVICE_UNAVAILABLE` when it cannot be read: then nothing is
    * known, so do not treat the plan as ended.
+   *
+   * With `currentPeriod`, a stored period that is over is read from the
+   * payment provider first, on every call until it has answered. That can
+   * take some seconds.
    */
   readForWorkspace: (
     workspaceId: string,
+    options?: { currentPeriod?: boolean },
   ) => Promise<ServiceResult<{ billing: ExtensionWorkspaceBilling }>>;
   /**
    * A one-time payment checkout for the workspace. Core refuses a caller

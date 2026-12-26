@@ -1,7 +1,7 @@
 import type Stripe from "stripe";
 
 import type { StripeMode } from "../stripePriceIds";
-import { readPeriodPayment, type SubscriptionRow } from "./billingPeriod";
+import type { SubscriptionRow } from "./billingPeriod";
 import { isLiveSubscription, retrieveSubscription } from "./openSubscriptions";
 import {
   buildWorkspaceSubscriptionPayload,
@@ -104,13 +104,8 @@ export const applyReportedSubscription = async (args: {
       return { applied: false, previous, saved: previous };
     }
 
-    const payload = buildWorkspaceSubscriptionPayload(
-      workspaceId,
-      current,
-      mode,
-    );
     const saved = await saveWorkspaceSubscriptionIfUnchanged(
-      { ...payload, ...(await readPeriodPayment(stripe, payload, previous)) },
+      buildWorkspaceSubscriptionPayload(workspaceId, current, mode),
       previous,
     );
     if (saved) return { applied: true, previous, saved };

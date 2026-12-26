@@ -148,7 +148,7 @@ the switch off, also empty the dates this version stored:
 ```sql
 update public.workspace_subscriptions
 set current_period_started_at = null, current_period_ends_at = null,
-    period_checked_at = null, period_from_item = false, updated_at = now()
+    period_from_item = false, updated_at = now()
 where period_from_item and provider = 'stripe'
   and provider_subscription_id is not null;
 ```

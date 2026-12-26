@@ -2,11 +2,7 @@ import type { ExtensionHookPayloads } from "@dockosha/extension-api";
 import { after } from "next/server";
 
 import { normalizeStatus } from "../entitlements";
-import {
-  hasSamePeriod,
-  isStoredPeriodPaid,
-  type SubscriptionRow,
-} from "./billingPeriod";
+import { hasSamePeriod, type SubscriptionRow } from "./billingPeriod";
 import { readStoredPlanId, resolvePlanStanding } from "./planStanding";
 
 const isUnchanged = (
@@ -17,8 +13,7 @@ const isUnchanged = (
   previous.billing_interval === saved.billing_interval &&
   previous.status === saved.status &&
   previous.provider_subscription_id === saved.provider_subscription_id &&
-  hasSamePeriod(previous, saved) &&
-  isStoredPeriodPaid(previous) === isStoredPeriodPaid(saved);
+  hasSamePeriod(previous, saved);
 
 /** Next's `after` throws outside a request (scripts and tests). */
 const runAfterResponse = (task: () => Promise<void>): void => {

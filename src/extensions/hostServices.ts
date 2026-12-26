@@ -1307,10 +1307,11 @@ export const createExtensionAuditHost = (
 /** The workspace's plan and subscription, or 503 when it cannot be read. */
 const readBilling = async (
   workspaceId: string,
+  askStripe: boolean,
 ): Promise<ServiceResult<{ billing: ExtensionWorkspaceBilling }>> => {
   const billing = await (
     await load.billingStatus()
-  ).readWorkspaceBillingStatus(workspaceId);
+  ).readWorkspaceBillingStatus(workspaceId, undefined, { askStripe });
   if (!billing) {
     return serviceFailure(
       503,
@@ -1324,7 +1325,8 @@ const readBilling = async (
 /**
  * `billing.workspaceBilling`: the workspace's plan and subscription, read
  * from the billing module, for a member of the workspace.
- * `billing.readForWorkspace`: the same without a caller.
+ * `billing.readForWorkspace`: the same without a caller. With
+ * `currentPeriod` it asks Stripe when the stored period is over.
  * `createOneTimeCheckout`: `createOneTimeCheckoutForAddon` in
  * `src/modules/billing/server/oneTimeCheckout.ts`.
  */
@@ -1337,15 +1339,18 @@ export const createExtensionBillingHost = (
     async (caller: ServiceCaller) => {
       const member = await memberCaller(caller);
       if (!member.ok) return member;
-      return readBilling(member.caller.workspaceId);
+      return readBilling(member.caller.workspaceId, false);
     },
   ),
   readForWorkspace: guarded<ExtensionBillingHost["readForWorkspace"]>(
     addonId,
     "billing.readForWorkspace",
-    async (workspaceId) =>
+    async (workspaceId, options) =>
       typeof workspaceId === "string" && UUID_PATTERN.test(workspaceId)
-        ? readBilling(workspaceId.toLowerCase())
+        ? readBilling(
+            workspaceId.toLowerCase(),
+            options?.currentPeriod === true,
+          )
         : serviceInvalidInput("The workspace is not valid."),
   ),
   createOneTimeCheckout: guarded<ExtensionBillingHost["createOneTimeCheckout"]>(
