@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type {
   ExtensionRedactionSuggestion,
   ExtensionRedactionSuggestionInput,
+  ExtensionRedactionSuggestionSource,
 } from "@dockosha/extension-api";
 import type { DocumentProcessingProvider } from "@dockosha/provider-interface";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -25,6 +26,7 @@ import {
   engineFailureSchema,
   toPublicEngineErrorResponse,
 } from "@/server/engineErrors";
+import { formatPageList } from "@/modules/documents/pageList";
 import {
   createOperationDeadline,
   remainingOperationTimeMs,
@@ -46,6 +48,7 @@ import {
   type ServiceCaller,
   type ServiceFailure,
   type ServiceResult,
+  type ServiceSuccess,
 } from "@/server/serviceCaller";
 import { deleteMany, putBuffer } from "@/server/storage";
 import {
@@ -59,11 +62,24 @@ import {
   type RunAfterResponse,
 } from "@/modules/documents/server/documentLifecycle";
 import {
+  classifyPageEngineFailure,
+  downloadPermittedRendition,
+  resolvePermittedRendition,
+  type PermittedRenditionDeps,
+  type RenditionUnavailableStatus,
+} from "@/modules/documents/server/permittedRendition";
+import {
   redactionAreasSchema,
+  refused,
   runDocumentRedaction,
   type DocumentRedactionDeps,
+  type DocumentRedactionRefusal,
   type RedactionArea,
 } from "@/modules/documents/server/redaction";
+import {
+  findPicturePages,
+  type PageImagesProvider,
+} from "@/modules/documents/server/redactionPictures";
 import { isStoragePathReferenced } from "@/modules/documents/server/uploadCompletions";
 import {
   computeVersionRef,
@@ -74,7 +90,9 @@ import {
 
 // Redaction suggestions (Pre-AI item 21).
 //
-// A suggestion set names regions to remove from one version of a document.
+// A suggestion set names regions to remove from one version of a document,
+// and the pages nothing was looked for on. Its page numbers are checked
+// against the real page count of that version when it arrives.
 // Nothing is removed until a person approves suggestions one by one in the
 // redaction studio and applies them. Applying:
 //
@@ -83,7 +101,9 @@ import {
 //    the document's current version all agree, and that at least one
 //    suggestion is approved;
 // 2. sends only the approved regions through the same server logic as
-//    `/api/documents/redaction` (`runDocumentRedaction`);
+//    `/api/documents/redaction` (`runDocumentRedaction`). A region that
+//    touches a picture removes all of it, so that needs the person's
+//    confirmation first (PICTURE_WILL_BE_REMOVED);
 // 3. reads the engine output's text inside every approved region (item 16's
 //    `pageText` with regions). If any glyph, visible or hidden, remains in a
 //    region, if the engine failed, or if the installed engine cannot read
@@ -91,9 +111,10 @@ import {
 //    covered but readable result is never kept;
 // 4. stores the output as a new file and replaces the document's current
 //    file through the versioning service (the previous file stays in version
-//    history as for any redaction-replace), only while the checked version
-//    is still current: a change after the check fails as VERSION_CHANGED
-//    and saves nothing;
+//    history as for any redaction-replace). One transaction saves it, only
+//    while the checked version is still current (else VERSION_CHANGED) and
+//    the caller may still edit the document (else FORBIDDEN). A refused save
+//    also deletes the new file;
 // 5. marks the set applied, invalidates the document's derived content and
 //    fires `document.redacted` (item 18).
 //
@@ -101,9 +122,10 @@ import {
 // engine. A set made for an earlier version is out of date and is refused
 // for review and apply.
 
-export const REDACTION_SUGGESTION_SOURCES = ["synthetic"] as const;
-export type RedactionSuggestionSource =
-  (typeof REDACTION_SUGGESTION_SOURCES)[number];
+const REDACTION_SUGGESTION_SOURCES = [
+  "ai",
+  "synthetic",
+] as const satisfies readonly ExtensionRedactionSuggestionSource[];
 
 export const REDACTION_SUGGESTIONS_MAX_PER_SET = 800;
 export const REDACTION_SUGGESTION_LABEL_MAX = 120;
@@ -118,7 +140,11 @@ export type RedactionSuggestionSetView = {
   id: string;
   documentId: string;
   versionRef: VersionRef;
-  source: RedactionSuggestionSource;
+  source: ExtensionRedactionSuggestionSource;
+  /** Pages of that version; null for a set stored before it was kept. */
+  pageCount: number | null;
+  /** Zero-based pages nothing was looked for on. */
+  uncheckedPages: number[];
   createdAt: string;
   appliedAt: string | null;
   appliedVersionRef: VersionRef | null;
@@ -161,9 +187,16 @@ const regionSchema = z
     "The region must stay inside the page (0 to 100 percent).",
   );
 
+const MAX_PAGES = 100_000;
+const pageIndexSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_PAGES - 1);
+
 const suggestionInputSchema = z
   .object({
-    pageIndex: z.number().int().min(0).max(99_999),
+    pageIndex: pageIndexSchema,
     region: regionSchema,
     label: z
       .string()
@@ -178,12 +211,17 @@ const submitInputSchema = z
     versionRef: versionRefSchema,
     suggestions: z
       .array(suggestionInputSchema)
-      .min(1)
       .max(REDACTION_SUGGESTIONS_MAX_PER_SET),
+    uncheckedPages: z.array(pageIndexSchema).max(MAX_PAGES).optional(),
     requestKey: z.string().trim().min(1).max(200).optional(),
-    source: z.enum(REDACTION_SUGGESTION_SOURCES).optional(),
+    source: z.enum(REDACTION_SUGGESTION_SOURCES),
   })
-  .strict();
+  .strict()
+  .refine(
+    (input) =>
+      input.suggestions.length > 0 || (input.uncheckedPages ?? []).length > 0,
+    "Name at least one suggestion or one page that was not checked.",
+  );
 
 const stateSchema = z.enum(["pending", "approved", "rejected"]);
 
@@ -206,6 +244,8 @@ const storedSetSchema = z.object({
   documentId: z.string().uuid(),
   versionRef: z.string().refine(isVersionRef),
   source: z.enum(REDACTION_SUGGESTION_SOURCES),
+  pageCount: z.number().int().positive().nullable(),
+  uncheckedPages: z.array(z.number().int().nonnegative()),
   createdAt: z.string(),
   appliedAt: z.string().nullable(),
   appliedVersionRef: z.string().refine(isVersionRef).nullable(),
@@ -222,6 +262,8 @@ const failureCodeSchema = z.enum([
   "DOCUMENT_DELETING",
   "REQUEST_KEY_REUSED",
   "INVALID_INPUT",
+  "PAGE_COUNT_UNKNOWN",
+  "PAGE_OUT_OF_RANGE",
   "SET_APPLIED",
   "SET_BUSY",
   "NOTHING_APPROVED",
@@ -287,7 +329,7 @@ type SuggestionsDatabase = {
     Tables: Record<string, never>;
     Views: Record<string, never>;
     Functions: {
-      submit_redaction_suggestions: {
+      store_redaction_suggestions: {
         Args: {
           p_user_id: string;
           p_actor: Json;
@@ -298,6 +340,8 @@ type SuggestionsDatabase = {
           p_source: string;
           p_request_key: string | null;
           p_suggestions: Json;
+          p_unchecked_pages: number[];
+          p_page_count: number | null;
         };
         Returns: Json;
       };
@@ -351,10 +395,14 @@ type TextCheckProvider = Pick<DocumentProcessingProvider, "capabilities"> & {
   pageText?: DocumentProcessingProvider["pageText"];
 };
 
+type SuggestionsProvider = TextCheckProvider &
+  PageImagesProvider &
+  Pick<DocumentProcessingProvider, "pageCount">;
+
 export type RedactionSuggestionsDeps = DocumentRedactionDeps & {
   createServiceClient?: () => ServiceClient;
   hasPermission?: typeof callerHasPermission;
-  provider?: TextCheckProvider;
+  provider?: SuggestionsProvider;
   put?: typeof putBuffer;
   remove?: typeof deleteMany;
   isReferenced?: typeof isStoragePathReferenced;
@@ -393,6 +441,18 @@ const REFUSALS: Record<SuggestionFailureCode, () => ServiceFailure> = {
       "REQUEST_KEY_REUSED",
     ),
   INVALID_INPUT: () => serviceInvalidInput("The suggestions are not valid."),
+  PAGE_COUNT_UNKNOWN: () =>
+    serviceFailure(
+      503,
+      "PAGE_COUNT_UNKNOWN",
+      "The document's pages could not be counted, so nothing was stored. Try again shortly.",
+    ),
+  PAGE_OUT_OF_RANGE: () =>
+    serviceFailure(
+      400,
+      "PAGE_OUT_OF_RANGE",
+      "A suggestion or an unchecked page is past the end of the document.",
+    ),
   SET_APPLIED: () =>
     serviceConflict(
       "These suggestions were already applied.",
@@ -437,6 +497,8 @@ const toSetView = (
   documentId: set.documentId,
   versionRef: set.versionRef,
   source: set.source,
+  pageCount: set.pageCount,
+  uncheckedPages: [...set.uncheckedPages],
   createdAt: set.createdAt,
   appliedAt: set.appliedAt,
   appliedVersionRef: set.appliedVersionRef,
@@ -497,16 +559,96 @@ const canOnScope = (
 export type SubmitRedactionSuggestionsInput = {
   documentId: string;
   versionRef: string;
+  /** May be empty only with `uncheckedPages`. */
   suggestions: readonly ExtensionRedactionSuggestionInput[];
+  /** Zero-based pages nothing was looked for on. */
+  uncheckedPages?: readonly number[];
   requestKey?: string;
-  source?: RedactionSuggestionSource;
+  source: ExtensionRedactionSuggestionSource;
+};
+
+const RENDITION_REFUSALS: Record<
+  RenditionUnavailableStatus,
+  () => ServiceFailure
+> = {
+  not_accessible: () => serviceNotFound(),
+  not_converted: () =>
+    serviceConflict(
+      "This file has no finished PDF version yet, so it can't be redacted.",
+      "NOT_CONVERTED",
+    ),
+  unsupported_format: () =>
+    serviceFailure(
+      422,
+      "UNSUPPORTED_FORMAT",
+      "This file can't be read as a PDF, so it can't be redacted.",
+    ),
+};
+
+/**
+ * The page count of the version's PDF, counted by the engine. The stored
+ * count is not used: it can be missing or come from a browser. Reads the file
+ * only for a caller who may edit the document.
+ */
+const countVersionPages = async (
+  who: ServiceCaller,
+  documentId: string,
+  versionRef: VersionRef,
+  deps: RedactionSuggestionsDeps,
+): Promise<ServiceResult<{ pageCount: number }>> => {
+  const renditionDeps: PermittedRenditionDeps = {
+    createServiceClient: deps.createServiceClient,
+    hasPermission: deps.hasPermission,
+    downloadBounded: deps.download,
+  };
+  const deadline = createOperationDeadline(REDACTION_OPERATION_TIMEOUT_MS);
+  const resolved = await resolvePermittedRendition(
+    who,
+    documentId,
+    renditionDeps,
+  );
+  if (!resolved.ok) return resolved;
+  if (resolved.lookup.kind === "unavailable") {
+    return RENDITION_REFUSALS[resolved.lookup.status]();
+  }
+  const rendition = resolved.lookup.rendition;
+  if (rendition.versionRef !== versionRef) return REFUSALS.VERSION_CHANGED();
+  const mayEdit = await canOnScope(
+    who,
+    rendition.dataRoomId,
+    "edit",
+    deps.hasPermission ?? callerHasPermission,
+  );
+  if (!mayEdit) return REFUSALS.FORBIDDEN();
+
+  const downloaded = await downloadPermittedRendition(
+    rendition,
+    { deadline, operation: "page_count" },
+    renditionDeps,
+  );
+  if (!downloaded.ok) return downloaded;
+  const timeoutMs = remainingOperationTimeMs(deadline);
+  if (timeoutMs <= 0) return REFUSALS.PAGE_COUNT_UNKNOWN();
+  const counted = await (deps.provider ?? documentProcessingProvider).pageCount(
+    downloaded.bytes,
+    timeoutMs,
+  );
+  if (!counted.ok) {
+    const outcome = classifyPageEngineFailure(counted, "page_text");
+    if (outcome.kind === "failure") return outcome.failure;
+    return outcome.status === "unsupported_format"
+      ? RENDITION_REFUSALS.unsupported_format()
+      : REFUSALS.PAGE_COUNT_UNKNOWN();
+  }
+  return serviceOk({ pageCount: counted.pageCount });
 };
 
 /**
  * Stores a set of suggestions for the document's current version, for a
  * person to review. The caller's user needs edit rights on the document;
- * `versionRef` must be the current one (409 VERSION_CHANGED). The same
- * `requestKey` from the same actor returns the first set.
+ * `versionRef` must be the current one (409 VERSION_CHANGED), and every page
+ * must exist in it (400 PAGE_OUT_OF_RANGE). The same `requestKey` from the
+ * same actor returns the first set.
  */
 export const submitRedactionSuggestions = async (
   caller: ServiceCaller,
@@ -527,25 +669,37 @@ export const submitRedactionSuggestions = async (
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     return serviceInvalidInput(
-      issue?.message && issue.path.includes("region")
+      issue?.message &&
+        (issue.path.includes("region") || issue.path.length === 0)
         ? issue.message
         : "The suggestions are not valid. Each needs a page, a region inside the page (0 to 100 percent) and a label.",
     );
   }
+  const documentId = parsed.data.documentId.toLowerCase();
 
   try {
+    // Without a count the database still answers first whether the caller may
+    // submit, whether the key was used and whether the version is current.
+    const counted = await countVersionPages(
+      who,
+      documentId,
+      parsed.data.versionRef,
+      deps,
+    );
     const { data, error } = await suggestionsClientOf(deps).rpc(
-      "submit_redaction_suggestions",
+      "store_redaction_suggestions",
       {
         p_user_id: who.userId.toLowerCase(),
         p_actor: callerAuditActorJson(who),
         p_actor_key: actorKeyOf(who),
         p_workspace_id: who.workspaceId.toLowerCase(),
-        p_document_id: parsed.data.documentId.toLowerCase(),
+        p_document_id: documentId,
         p_version_ref: parsed.data.versionRef,
-        p_source: parsed.data.source ?? "synthetic",
+        p_source: parsed.data.source,
         p_request_key: parsed.data.requestKey ?? null,
         p_suggestions: parsed.data.suggestions as unknown as Json,
+        p_unchecked_pages: parsed.data.uncheckedPages ?? [],
+        p_page_count: counted.ok ? counted.pageCount : null,
       },
     );
     if (error) {
@@ -557,7 +711,12 @@ export const submitRedactionSuggestions = async (
       console.error("[redaction.suggestions] unexpected submit answer");
       return serviceServerError("Failed to store the suggestions.");
     }
-    if (!answer.data.ok) return REFUSALS[answer.data.code]();
+    if (!answer.data.ok) {
+      // Only the count was missing: say why.
+      return answer.data.code === "PAGE_COUNT_UNKNOWN" && !counted.ok
+        ? counted
+        : REFUSALS[answer.data.code]();
+    }
     const set = answer.data.set;
     return serviceOk({
       setId: set.id,
@@ -716,6 +875,17 @@ export type ApplyRedactionSuggestionsInput = {
    * answer is 409 REDACTION_WARNING.
    */
   acceptWarnings?: boolean;
+  /**
+   * Save although whole pictures go with the regions that touch them.
+   * Without it the answer is 409 PICTURE_WILL_BE_REMOVED with the pages, and
+   * nothing is saved. Set it only after the person has confirmed.
+   */
+  confirmPictures?: boolean;
+};
+
+/** `pages` (zero-based) comes with PICTURE_WILL_BE_REMOVED. */
+export type RedactionApplyFailure = ServiceFailure & {
+  pages?: readonly number[];
 };
 
 export type AppliedRedactionSuggestions = {
@@ -733,8 +903,36 @@ const applyInputSchema = z
     setId: uuidSchema,
     versionRef: versionRefSchema,
     acceptWarnings: z.boolean().optional(),
+    confirmPictures: z.boolean().optional(),
   })
   .strict();
+
+const pictureRefusal = (pages: number[]) =>
+  refused(
+    409,
+    `An approved region touches a picture on ${formatPageList(pages)}, or this can't be ruled out. The whole picture would be removed. Nothing was saved; confirm to remove it.`,
+    "PICTURE_WILL_BE_REMOVED",
+    pages,
+  );
+
+const refusalToFailure = (
+  refusal: DocumentRedactionRefusal,
+): RedactionApplyFailure => {
+  const failure = serviceFailure(
+    refusal.status,
+    refusal.code ??
+      (refusal.status === 403 ? "FORBIDDEN" : "REDACTION_REFUSED"),
+    refusal.error,
+  );
+  return refusal.pages ? { ...failure, pages: refusal.pages } : failure;
+};
+
+const wait = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Tries for removing a file nobody uses, with a short pause in between. */
+const DISCARD_ATTEMPTS = 3;
+const DISCARD_PAUSE_MS = 250;
 
 const textCheckUnavailable = () =>
   serviceFailure(
@@ -850,6 +1048,11 @@ const mapReplaceError = (error: unknown): ServiceFailure | null => {
       "DOCUMENT_MOVED",
     );
   }
+  if (isDocumentVersioningError(error) && error.code === "edit_right_lost") {
+    return serviceForbidden(
+      "You can no longer edit this document, so nothing was saved.",
+    );
+  }
   // The document's version changed after the check (DK-82 N4).
   if (isDocumentVersioningError(error) && error.code === "version_changed") {
     return REFUSALS.VERSION_CHANGED();
@@ -860,13 +1063,18 @@ const mapReplaceError = (error: unknown): ServiceFailure | null => {
 /**
  * Applies the set's approved suggestions to the document's current version
  * and replaces it with the checked, redacted file. Nothing is saved unless
- * the engine succeeded and no text remains inside any approved region.
+ * the engine succeeded, no text remains inside any approved region, the
+ * person confirmed every whole picture that goes, and the caller may still
+ * edit the document.
  */
 export const applyRedactionSuggestions = async (
   caller: ServiceCaller,
   input: ApplyRedactionSuggestionsInput,
   deps: RedactionSuggestionsDeps = {},
-): Promise<ServiceResult<{ applied: AppliedRedactionSuggestions }>> => {
+): Promise<
+  | ServiceSuccess<{ applied: AppliedRedactionSuggestions }>
+  | RedactionApplyFailure
+> => {
   const parsedCaller = parseServiceCaller(caller);
   if (!parsedCaller.ok) return parsedCaller;
   const who = parsedCaller.caller;
@@ -932,28 +1140,37 @@ export const applyRedactionSuggestions = async (
     if (!uploaded) return;
     const target = uploaded;
     uploaded = null;
-    try {
-      // When this check fails, the file is kept: an unused file is harmless.
-      const referenced = await (deps.isReferenced ?? isStoragePathReferenced)({
-        workspaceId,
-        storagePath: target.path,
-      });
-      if (referenced) return;
-      await (deps.remove ?? deleteMany)({
-        keys: [
-          {
-            logicalBucket:
-              target.bucket === DATA_ROOM_STORAGE_BUCKET_NAME
-                ? DATA_ROOM_STORAGE_BUCKET_NAME
-                : STORAGE_BUCKET_NAME,
-            path: target.path,
-          },
-        ],
-      });
-    } catch (error) {
-      console.error("[redaction.suggestions] unused upload not removed", {
-        error,
-      });
+    for (let attempt = 1; ; attempt += 1) {
+      let problem: unknown;
+      try {
+        // While this check fails, the file is kept: it may be in use.
+        const referenced = await (deps.isReferenced ?? isStoragePathReferenced)(
+          { workspaceId, storagePath: target.path },
+        );
+        if (referenced) return;
+        const removed = await (deps.remove ?? deleteMany)({
+          keys: [
+            {
+              logicalBucket:
+                target.bucket === DATA_ROOM_STORAGE_BUCKET_NAME
+                  ? DATA_ROOM_STORAGE_BUCKET_NAME
+                  : STORAGE_BUCKET_NAME,
+              path: target.path,
+            },
+          ],
+        });
+        if (removed.ok) return;
+        problem = { status: removed.status };
+      } catch (error) {
+        problem = error;
+      }
+      if (attempt >= DISCARD_ATTEMPTS) {
+        console.error("[redaction.suggestions] unused upload not removed", {
+          error: problem,
+        });
+        return;
+      }
+      await wait(DISCARD_PAUSE_MS * attempt);
     }
   };
 
@@ -975,6 +1192,8 @@ export const applyRedactionSuggestions = async (
     }
 
     const hasPermission = deps.hasPermission ?? callerHasPermission;
+    const provider = deps.provider ?? documentProcessingProvider;
+    const confirmPictures = parsed.data.confirmPictures === true;
     // 2. The same server logic as /api/documents/redaction.
     const redacted = await runDocumentRedaction(
       {
@@ -985,18 +1204,26 @@ export const applyRedactionSuggestions = async (
         deadline,
         canEdit: (doc) =>
           canOnScope(who, doc.data_room_id ?? null, "edit", hasPermission),
+        inspectSource: async (doc, pdf) => {
+          if (doc.storage_path !== claim.storagePath) {
+            const changed = REFUSALS.VERSION_CHANGED();
+            return refused(changed.status, changed.message, changed.code);
+          }
+          if (confirmPictures) return null;
+          const pages = await findPicturePages(
+            provider,
+            pdf,
+            regions.data,
+            () => remainingOperationTimeMs(deadline),
+          );
+          return pages.length > 0 ? pictureRefusal(pages) : null;
+        },
       },
       deps,
     );
     if (!redacted.ok) {
       await release(false, null);
-      if (redacted.kind === "refused") {
-        return serviceFailure(
-          redacted.status,
-          redacted.status === 403 ? "FORBIDDEN" : "REDACTION_REFUSED",
-          redacted.error,
-        );
-      }
+      if (redacted.kind === "refused") return refusalToFailure(redacted);
       const publicFailure = toPublicEngineErrorResponse(redacted.failure);
       return serviceFailure(
         publicFailure.status,
@@ -1004,19 +1231,29 @@ export const applyRedactionSuggestions = async (
         `${publicFailure.body.message} Nothing was saved.`,
       );
     }
-    if (redacted.document.storage_path !== claim.storagePath) {
-      await release(false, null);
-      return REFUSALS.VERSION_CHANGED();
-    }
-    if (
-      redacted.warningCodes.includes("over_redaction") &&
-      parsed.data.acceptWarnings !== true
-    ) {
-      await release(false, null);
-      return serviceConflict(
-        "The engine reports that it may have removed more than the approved regions. Nothing was saved; confirm to save this result anyway.",
-        "REDACTION_WARNING",
+    if (redacted.warningCodes.includes("over_redaction")) {
+      const pictures = redacted.overRedactions.filter(
+        ({ kind }) => kind === "image_xobject" || kind === "inline_image",
       );
+      // The engine removed part of a picture the check above did not find.
+      if (pictures.length > 0 && !confirmPictures) {
+        await release(false, null);
+        const pages = [...new Set(pictures.map(({ pageIndex }) => pageIndex))];
+        return refusalToFailure(
+          pictureRefusal(pages.sort((first, second) => first - second)),
+        );
+      }
+      // Confirmed pictures are no news; everything else is.
+      const onlyPictures =
+        pictures.length > 0 &&
+        pictures.length === redacted.overRedactions.length;
+      if (!onlyPictures && parsed.data.acceptWarnings !== true) {
+        await release(false, null);
+        return serviceConflict(
+          "The engine reports that it may have removed more than the approved regions. Nothing was saved; confirm to save this result anyway.",
+          "REDACTION_WARNING",
+        );
+      }
     }
 
     // The bytes that are saved, copied before the engine reads the output
@@ -1025,7 +1262,7 @@ export const applyRedactionSuggestions = async (
 
     // 3. No readable text may remain inside an approved region.
     const textFailure = await checkRedactedText(
-      deps.provider ?? documentProcessingProvider,
+      provider,
       redacted.pdfBytes,
       regions.data,
       remainingOperationTimeMs(deadline),
@@ -1037,6 +1274,27 @@ export const applyRedactionSuggestions = async (
 
     // 4. Store the checked output and replace the current file.
     const doc = redacted.document;
+    // Looked at once more before a file is stored. The save below decides.
+    const before = await loadDocumentScope(
+      supabase,
+      workspaceId,
+      claim.documentId,
+    );
+    if (!before.ok) {
+      await release(false, null);
+      return serviceServerError("Failed to apply the suggestions.");
+    }
+    if (!before.row || before.row.storage_path !== claim.storagePath) {
+      await release(false, null);
+      return REFUSALS.VERSION_CHANGED();
+    }
+    if (
+      !(await canOnScope(who, before.row.data_room_id, "edit", hasPermission))
+    ) {
+      await release(false, null);
+      return REFUSALS.FORBIDDEN();
+    }
+
     const inRoom = doc.data_room_id !== null;
     const title = safeFileSegment(doc.title ?? "document");
     const storagePath = buildStoragePath({
@@ -1050,6 +1308,8 @@ export const applyRedactionSuggestions = async (
       ),
     });
     const bucket = inRoom ? DATA_ROOM_STORAGE_BUCKET_NAME : STORAGE_BUCKET_NAME;
+    // Set before the upload: one that fails or times out may still be stored.
+    uploaded = { bucket, path: storagePath };
     const put = await (deps.put ?? putBuffer)({
       logicalBucket: bucket,
       path: storagePath,
@@ -1057,6 +1317,7 @@ export const applyRedactionSuggestions = async (
       contentType: "application/pdf",
     });
     if (!put.ok) {
+      await discardUpload();
       await release(false, null);
       console.error("[redaction.suggestions] upload failed", {
         status: put.status,
@@ -1067,24 +1328,6 @@ export const applyRedactionSuggestions = async (
         "File storage is not available, so nothing was saved. Try again shortly.",
       );
     }
-    uploaded = { bucket, path: storagePath };
-
-    // The document must still be the version that was redacted.
-    const before = await loadDocumentScope(
-      supabase,
-      workspaceId,
-      claim.documentId,
-    );
-    if (!before.ok) {
-      await discardUpload();
-      await release(false, null);
-      return serviceServerError("Failed to apply the suggestions.");
-    }
-    if (!before.row || before.row.storage_path !== claim.storagePath) {
-      await discardUpload();
-      await release(false, null);
-      return REFUSALS.VERSION_CHANGED();
-    }
 
     let previousStoragePath: string | null = claim.storagePath;
     try {
@@ -1094,6 +1337,8 @@ export const applyRedactionSuggestions = async (
         // Saved only while the checked version is still current: a change
         // after the check fails as out of date (DK-82 N4).
         expectedStoragePath: claim.storagePath,
+        // Their edit right is checked in the same transaction.
+        editorUserId: userId,
         // A rename or a move made meanwhile stays.
         nameFromCurrent: ensurePdfFileName,
         uploaded: {

@@ -14,6 +14,7 @@ import {
   Eye,
   ListChecks,
   ShieldCheck,
+  WarningCircle,
   X,
 } from "@phosphor-icons/react";
 
@@ -35,6 +36,7 @@ import { InlineError } from "@/components/ui/inline-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { showError } from "@/lib/toast";
+import { formatPageList } from "@/modules/documents/pageList";
 
 // Review of redaction suggestions beside the redaction studio (Pre-AI item
 // 21). Each suggestion is a region on one page; the studio draws them on the
@@ -42,8 +44,11 @@ import { showError } from "@/lib/toast";
 // and approve or reject them one by one. Only approved regions are applied,
 // on the server, through the same redaction engine as the studio, and the
 // server refuses to save a result in which text is still readable inside an
-// approved region. A set made for an earlier version of the document is
-// shown as out of date and cannot be reviewed or applied.
+// approved region. A region that touches a picture removes all of it, so the
+// server first asks to confirm that. A set made for an earlier version of the
+// document is shown as out of date and cannot be reviewed or applied. Pages
+// nothing was looked for on stand above the suggestions, so that nobody takes
+// them for clean.
 
 export type SuggestionState = "pending" | "approved" | "rejected";
 
@@ -68,6 +73,10 @@ export type RedactionSuggestionSet = {
   documentId: string;
   versionRef: string;
   source: string;
+  /** Null for a set stored before it was kept. */
+  pageCount: number | null;
+  /** Zero-based. */
+  uncheckedPages: number[];
   createdAt: string;
   appliedAt: string | null;
   appliedVersionRef: string | null;
@@ -81,7 +90,7 @@ type LoadState =
   | { kind: "error"; message: string }
   | { kind: "ready"; versionRef: string; sets: RedactionSuggestionSet[] };
 
-type ApiError = { error?: string; code?: string };
+type ApiError = { error?: string; code?: string; pages?: number[] };
 
 const SUGGESTIONS_PATH = "/api/documents/redaction/suggestions";
 
@@ -90,6 +99,7 @@ const readError = async (response: Response, fallback: string) => {
   return {
     message: payload?.error || fallback,
     code: payload?.code ?? null,
+    pages: payload?.pages ?? [],
   };
 };
 
@@ -219,10 +229,32 @@ export type RedactionSuggestionsController = ReturnType<
   typeof useRedactionSuggestions
 >;
 
+/** What the person has confirmed so far. */
+type ApplyConsent = { acceptWarnings: boolean; confirmPictures: boolean };
+
+const NO_CONSENT: ApplyConsent = {
+  acceptWarnings: false,
+  confirmPictures: false,
+};
+
 type ApplyOutcome =
   | { kind: "applied" }
   | { kind: "warning"; message: string }
+  | { kind: "pictures"; pages: number[] }
   | { kind: "failed" };
+
+/** A question the server asked before it saves. */
+type ApplyQuestion = {
+  set: RedactionSuggestionSet;
+  consent: ApplyConsent;
+} & (
+  { kind: "warning"; message: string } | { kind: "pictures"; pages: number[] }
+);
+
+const SOURCE_LABEL: Partial<Record<string, string>> = {
+  ai: "Suggested by DocKosha AI",
+  synthetic: "Test suggestions",
+};
 
 const STATE_LABEL: Record<SuggestionState, string> = {
   pending: "Pending",
@@ -252,6 +284,91 @@ export const describeSuggestionsApply = (
     "Nothing is saved if any text can still be read inside an approved region.",
   ].join(" ");
 
+/** The question before a whole picture goes. */
+export const describePictureRemoval = (pages: readonly number[]): string =>
+  [
+    `An approved region touches a picture on ${formatPageList(pages) || "a page"}, or this can't be ruled out.`,
+    "A picture can't be cut: all of it is removed, also the part outside the region.",
+    "Nothing has been saved yet.",
+  ].join(" ");
+
+/** "1 page was not checked" */
+export const describeUncheckedCount = (count: number): string =>
+  count === 1 ? "1 page was not checked" : `${count} pages were not checked`;
+
+/** What nobody may conclude from the pages without suggestions. */
+export const describeCheckedPages = (
+  set: Pick<
+    RedactionSuggestionSet,
+    "pageCount" | "uncheckedPages" | "suggestions"
+  >,
+): string => {
+  if (set.pageCount !== null && set.uncheckedPages.length >= set.pageCount) {
+    return "No page of this document was checked completely.";
+  }
+  return set.suggestions.length === 0
+    ? "On the other pages nothing was suggested. Something can still be missed there, so read them too."
+    : "Something can be missed on the other pages, so read them too.";
+};
+
+/** Longer lists scroll in their own box. */
+const LONG_PAGE_LIST = 240;
+
+const UncheckedPagesNote: React.FC<{ set: RedactionSuggestionSet }> = ({
+  set,
+}) => {
+  if (set.uncheckedPages.length === 0) return null;
+  const pages = formatPageList(set.uncheckedPages);
+  const isLong = pages.length > LONG_PAGE_LIST;
+  return (
+    <div
+      role="note"
+      data-testid="redaction-unchecked-pages"
+      className="flex items-start gap-2 rounded bg-destructive/[0.06] p-3"
+    >
+      <WarningCircle
+        size={18}
+        className="mt-0.5 shrink-0 text-destructive"
+        aria-hidden="true"
+      />
+      <div className="min-w-0 space-y-1 text-xs">
+        <p className="text-sm font-medium">
+          Not checked: {set.uncheckedPages.length === 1 ? pages : null}
+          {set.uncheckedPages.length > 1
+            ? `${set.uncheckedPages.length} pages`
+            : null}
+        </p>
+        {set.uncheckedPages.length > 1 ? (
+          <p
+            className={cn(
+              "break-words",
+              isLong &&
+                "max-h-24 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )}
+            {...(isLong
+              ? {
+                  tabIndex: 0,
+                  role: "group",
+                  "aria-label": "Pages not checked",
+                }
+              : {})}
+          >
+            {pages.charAt(0).toUpperCase() + pages.slice(1)}
+          </p>
+        ) : null}
+        <p className="text-muted-foreground">
+          Nobody looked for sensitive content there, for example because the
+          page is a scan. It may still be on{" "}
+          {set.uncheckedPages.length === 1 ? "this page" : "these pages"}. Read{" "}
+          {set.uncheckedPages.length === 1 ? "it" : "them"} yourself before you
+          share the document.
+        </p>
+        <p className="text-muted-foreground">{describeCheckedPages(set)}</p>
+      </div>
+    </div>
+  );
+};
+
 type RedactionSuggestionsPanelProps = {
   workspaceId: string;
   controller: RedactionSuggestionsController;
@@ -279,18 +396,30 @@ export const RedactionSuggestionsPanel: React.FC<
   const [confirmSet, setConfirmSet] = useState<RedactionSuggestionSet | null>(
     null,
   );
-  const [warningSet, setWarningSet] = useState<{
-    set: RedactionSuggestionSet;
-    message: string;
-  } | null>(null);
+  // The question stays while its dialog closes, so its words do not change.
+  const [question, setQuestion] = useState<ApplyQuestion | null>(null);
+  const [isQuestionOpen, setIsQuestionOpen] = useState(false);
   const [applyingSetId, setApplyingSetId] = useState<string | null>(null);
   const [applyError, setApplyError] = useState<string | null>(null);
   const rowRefs = useRef<Map<string, HTMLLIElement>>(new Map());
+  const applyButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const askedSetIdRef = useRef<string | null>(null);
+
+  // The dialogs open without a trigger, so closing one has no button to give
+  // the focus back to.
+  const returnFocusToApply = useCallback((event: Event) => {
+    const button = askedSetIdRef.current
+      ? applyButtonRefs.current.get(askedSetIdRef.current)
+      : undefined;
+    if (!button) return;
+    event.preventDefault();
+    button.focus();
+  }, []);
 
   const apply = useCallback(
     async (
       set: RedactionSuggestionSet,
-      acceptWarnings: boolean,
+      consent: ApplyConsent,
     ): Promise<ApplyOutcome> => {
       setApplyingSetId(set.id);
       setApplyError(null);
@@ -304,7 +433,7 @@ export const RedactionSuggestionsPanel: React.FC<
             workspaceId,
             setId: set.id,
             versionRef: set.versionRef,
-            acceptWarnings,
+            ...consent,
           }),
         });
         if (!response.ok) {
@@ -315,6 +444,9 @@ export const RedactionSuggestionsPanel: React.FC<
           if (failure.code === "REDACTION_WARNING") {
             return { kind: "warning", message: failure.message };
           }
+          if (failure.code === "PICTURE_WILL_BE_REMOVED") {
+            return { kind: "pictures", pages: failure.pages };
+          }
           setApplyError(failure.message);
           showError(failure.message);
           void reload();
@@ -324,9 +456,10 @@ export const RedactionSuggestionsPanel: React.FC<
         return { kind: "applied" };
       } catch {
         const message =
-          "The suggestions could not be applied. Check your connection; nothing was saved.";
+          "The connection was lost, so it is not certain whether the redacted document was saved. Reload the page to see.";
         setApplyError(message);
         showError(message);
+        void reload();
         return { kind: "failed" };
       } finally {
         setApplyingSetId(null);
@@ -336,10 +469,17 @@ export const RedactionSuggestionsPanel: React.FC<
   );
 
   const runApply = useCallback(
-    async (set: RedactionSuggestionSet, acceptWarnings: boolean) => {
-      const outcome = await apply(set, acceptWarnings);
-      if (outcome.kind === "warning") {
-        setWarningSet({ set, message: outcome.message });
+    async (set: RedactionSuggestionSet, consent: ApplyConsent) => {
+      const outcome = await apply(set, consent);
+      if (outcome.kind === "warning" || outcome.kind === "pictures") {
+        setQuestion({ set, consent, ...outcome });
+        setIsQuestionOpen(true);
+      } else if (outcome.kind === "failed") {
+        // The button was disabled meanwhile, which takes the focus off it.
+        window.requestAnimationFrame(() => {
+          if (document.activeElement !== document.body) return;
+          applyButtonRefs.current.get(set.id)?.focus();
+        });
       }
     },
     [apply],
@@ -418,6 +558,7 @@ export const RedactionSuggestionsPanel: React.FC<
     const actionable = isActionableSet(set);
     const isApplying = applyingSetId === set.id;
     const titleId = `suggestion-set-${set.id}`;
+    const sourceLabel = SOURCE_LABEL[set.source];
 
     return (
       <section
@@ -428,13 +569,16 @@ export const RedactionSuggestionsPanel: React.FC<
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h3 id={titleId} className="text-sm font-medium">
-              {set.suggestions.length === 1
-                ? "1 suggestion"
-                : `${set.suggestions.length} suggestions`}
+              {set.suggestions.length === 0
+                ? `Nothing suggested, ${describeUncheckedCount(set.uncheckedPages.length)}`
+                : set.suggestions.length === 1
+                  ? "1 suggestion"
+                  : `${set.suggestions.length} suggestions`}
             </h3>
             <p className="text-xs text-muted-foreground">
-              {formatCreatedAt(set.createdAt)}
-              {set.source === "synthetic" ? " · Test suggestions" : ""}
+              {[sourceLabel, formatCreatedAt(set.createdAt)]
+                .filter(Boolean)
+                .join(" · ")}
             </p>
           </div>
           {set.appliedAt ? (
@@ -455,134 +599,150 @@ export const RedactionSuggestionsPanel: React.FC<
           </p>
         ) : null}
 
-        <ul
-          aria-label="Suggested regions"
-          className="max-h-[320px] space-y-2 overflow-y-auto pr-1"
-        >
-          {set.suggestions.map((suggestion, index) => {
-            const isPending = pendingIds.has(suggestion.id);
-            const isFocused = focusedSuggestionId === suggestion.id;
-            const canReview = actionable && !disabled && !isPending;
-            return (
-              <li
-                key={suggestion.id}
-                ref={(element) => {
-                  if (element) rowRefs.current.set(suggestion.id, element);
-                  else rowRefs.current.delete(suggestion.id);
-                }}
-                tabIndex={0}
-                data-testid="redaction-suggestion"
-                data-state={suggestion.state}
-                aria-label={`${suggestion.label}, page ${suggestion.pageIndex + 1}, ${STATE_LABEL[suggestion.state]}`}
-                onKeyDown={(event) => handleRowKeyDown(event, set, index)}
-                className={cn(
-                  "space-y-2 rounded border border-border/60 p-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  isFocused && "border-primary/70 bg-primary/5",
-                )}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">
-                      {suggestion.label}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Page {suggestion.pageIndex + 1}
-                    </p>
+        <UncheckedPagesNote set={set} />
+
+        {set.suggestions.length > 0 ? (
+          <ul
+            aria-label="Suggested regions"
+            className="max-h-[320px] space-y-2 overflow-y-auto pr-1"
+          >
+            {set.suggestions.map((suggestion, index) => {
+              const isPending = pendingIds.has(suggestion.id);
+              const isFocused = focusedSuggestionId === suggestion.id;
+              const canReview = actionable && !disabled && !isPending;
+              return (
+                <li
+                  key={suggestion.id}
+                  ref={(element) => {
+                    if (element) rowRefs.current.set(suggestion.id, element);
+                    else rowRefs.current.delete(suggestion.id);
+                  }}
+                  tabIndex={0}
+                  data-testid="redaction-suggestion"
+                  data-state={suggestion.state}
+                  aria-label={`${suggestion.label}, page ${suggestion.pageIndex + 1}, ${STATE_LABEL[suggestion.state]}`}
+                  onKeyDown={(event) => handleRowKeyDown(event, set, index)}
+                  className={cn(
+                    "space-y-2 rounded border border-border/60 p-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    isFocused && "border-primary/70 bg-primary/5",
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">
+                        {suggestion.label}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Page {suggestion.pageIndex + 1}
+                      </p>
+                    </div>
+                    <Badge
+                      variant={
+                        suggestion.state === "approved" ? "default" : "outline"
+                      }
+                      className={cn(
+                        "shrink-0",
+                        suggestion.state === "rejected" &&
+                          "text-muted-foreground",
+                      )}
+                    >
+                      {STATE_LABEL[suggestion.state]}
+                    </Badge>
                   </div>
-                  <Badge
-                    variant={
-                      suggestion.state === "approved" ? "default" : "outline"
-                    }
-                    className={cn(
-                      "shrink-0",
-                      suggestion.state === "rejected" &&
-                        "text-muted-foreground",
-                    )}
-                  >
-                    {STATE_LABEL[suggestion.state]}
-                  </Badge>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 px-2"
-                    disabled={set.outOfDate}
-                    onClick={() => onShowSuggestion(suggestion)}
-                    aria-label={`Show "${suggestion.label}" on page ${suggestion.pageIndex + 1}`}
-                  >
-                    <Eye className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-                    Show
-                  </Button>
-                  {suggestion.state !== "approved" ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2"
-                      disabled={!canReview}
-                      onClick={() => void review(suggestion.id, "approved")}
-                      aria-label={`Approve "${suggestion.label}"`}
-                    >
-                      <Check className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-                      Approve
-                    </Button>
-                  ) : null}
-                  {suggestion.state !== "rejected" ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2"
-                      disabled={!canReview}
-                      onClick={() => void review(suggestion.id, "rejected")}
-                      aria-label={`Reject "${suggestion.label}"`}
-                    >
-                      <X className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-                      Reject
-                    </Button>
-                  ) : null}
-                  {suggestion.state !== "pending" ? (
+                  <div className="flex flex-wrap gap-1.5">
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
                       className="h-7 px-2"
-                      disabled={!canReview}
-                      onClick={() => void review(suggestion.id, "pending")}
-                      aria-label={`Undo the review of "${suggestion.label}"`}
+                      disabled={set.outOfDate}
+                      onClick={() => onShowSuggestion(suggestion)}
+                      aria-label={`Show "${suggestion.label}" on page ${suggestion.pageIndex + 1}`}
                     >
-                      <ArrowCounterClockwise
-                        className="mr-1 h-3.5 w-3.5"
-                        aria-hidden="true"
-                      />
-                      Undo
+                      <Eye className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                      Show
                     </Button>
-                  ) : null}
-                  {isPending ? (
-                    <CircleNotch
-                      className="h-4 w-4 animate-spin self-center text-muted-foreground"
-                      aria-label="Saving"
-                    />
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                    {suggestion.state !== "approved" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2"
+                        disabled={!canReview}
+                        onClick={() => void review(suggestion.id, "approved")}
+                        aria-label={`Approve "${suggestion.label}"`}
+                      >
+                        <Check
+                          className="mr-1 h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                        Approve
+                      </Button>
+                    ) : null}
+                    {suggestion.state !== "rejected" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2"
+                        disabled={!canReview}
+                        onClick={() => void review(suggestion.id, "rejected")}
+                        aria-label={`Reject "${suggestion.label}"`}
+                      >
+                        <X className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                        Reject
+                      </Button>
+                    ) : null}
+                    {suggestion.state !== "pending" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2"
+                        disabled={!canReview}
+                        onClick={() => void review(suggestion.id, "pending")}
+                        aria-label={`Undo the review of "${suggestion.label}"`}
+                      >
+                        <ArrowCounterClockwise
+                          className="mr-1 h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                        Undo
+                      </Button>
+                    ) : null}
+                    {isPending ? (
+                      <CircleNotch
+                        className="h-4 w-4 animate-spin self-center text-muted-foreground"
+                        aria-label="Saving"
+                      />
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
 
-        <p className="text-xs text-muted-foreground" aria-live="polite">
-          {approved.length} approved · {rejected.length} rejected · {pending}{" "}
-          pending
-        </p>
+        {set.suggestions.length > 0 ? (
+          <p className="text-xs text-muted-foreground" aria-live="polite">
+            {approved.length} approved · {rejected.length} rejected · {pending}{" "}
+            pending
+          </p>
+        ) : null}
 
-        {actionable ? (
+        {actionable && set.suggestions.length > 0 ? (
           <Button
+            ref={(element) => {
+              if (element) applyButtonRefs.current.set(set.id, element);
+              else applyButtonRefs.current.delete(set.id);
+            }}
             type="button"
             className="w-full"
             disabled={disabled || approved.length === 0 || isApplying}
-            onClick={() => setConfirmSet(set)}
+            onClick={() => {
+              askedSetIdRef.current = set.id;
+              setConfirmSet(set);
+            }}
           >
             {isApplying ? (
               <>
@@ -637,14 +797,15 @@ export const RedactionSuggestionsPanel: React.FC<
               />
             }
             title="No suggestions"
-            description="Suggested regions appear here when they are made for this document."
+            description="Suggested regions appear here when they are made for this document. No suggestions does not mean that nothing sensitive is in it."
           />
         ) : (
           <>
             <p className="text-xs text-muted-foreground">
               Review each region, then apply the approved ones. Rejected and
-              pending regions are left as they are. Keys: ↑ ↓ to move, Enter to
-              show, A approve, R reject, U undo.
+              pending regions are left as they are. Suggestions can miss
+              something, so read the document as well. Keys: ↑ ↓ to move, Enter
+              to show, A approve, R reject, U undo.
             </p>
             {applyError ? (
               <p role="alert" className="text-sm text-destructive">
@@ -662,11 +823,14 @@ export const RedactionSuggestionsPanel: React.FC<
           if (!open) setConfirmSet(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent onCloseAutoFocus={returnFocusToApply}>
           <AlertDialogHeader>
             <AlertDialogTitle>Apply approved suggestions?</AlertDialogTitle>
             <AlertDialogDescription>
               {describeSuggestionsApply(keepsPreviousVersion)}
+              {confirmSet && confirmSet.uncheckedPages.length > 0
+                ? ` ${describeUncheckedCount(confirmSet.uncheckedPages.length)} and may still hold sensitive content.`
+                : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -675,7 +839,7 @@ export const RedactionSuggestionsPanel: React.FC<
               onClick={() => {
                 const set = confirmSet;
                 setConfirmSet(null);
-                if (set) void runApply(set, false);
+                if (set) void runApply(set, NO_CONSENT);
               }}
             >
               Apply and replace
@@ -684,30 +848,38 @@ export const RedactionSuggestionsPanel: React.FC<
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog
-        open={warningSet !== null}
-        onOpenChange={(open) => {
-          if (!open) setWarningSet(null);
-        }}
-      >
-        <AlertDialogContent>
+      <AlertDialog open={isQuestionOpen} onOpenChange={setIsQuestionOpen}>
+        <AlertDialogContent onCloseAutoFocus={returnFocusToApply}>
           <AlertDialogHeader>
-            <AlertDialogTitle>Review redaction result</AlertDialogTitle>
-            <AlertDialogDescription>
-              {warningSet?.message ??
-                "The engine may have removed more than the approved regions."}
+            <AlertDialogTitle>
+              {question?.kind === "pictures"
+                ? "Remove whole pictures?"
+                : "Review redaction result"}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="max-h-[50dvh] overflow-y-auto break-words">
+              {question?.kind === "pictures"
+                ? describePictureRemoval(question.pages)
+                : (question?.message ??
+                  "The engine may have removed more than the approved regions.")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                const pendingWarning = warningSet;
-                setWarningSet(null);
-                if (pendingWarning) void runApply(pendingWarning.set, true);
+                setIsQuestionOpen(false);
+                if (!question) return;
+                void runApply(question.set, {
+                  ...question.consent,
+                  ...(question.kind === "pictures"
+                    ? { confirmPictures: true }
+                    : { acceptWarnings: true }),
+                });
               }}
             >
-              Save anyway
+              {question?.kind === "pictures"
+                ? "Remove pictures and replace"
+                : "Save anyway"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

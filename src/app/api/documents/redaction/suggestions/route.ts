@@ -7,11 +7,11 @@ import {
   listRedactionSuggestions,
   reviewRedactionSuggestion,
   submitRedactionSuggestions,
+  type RedactionApplyFailure,
 } from "@/modules/documents/server/redactionSuggestions";
 import {
   memberCallerFromSessionUser,
   type ServiceCaller,
-  type ServiceFailure,
 } from "@/server/serviceCaller";
 
 // Redaction suggestions for the signed-in member (Pre-AI item 21).
@@ -20,7 +20,10 @@ import {
 // POST { action: "submit", ... }           store a synthetic set (testing;
 //                                          editors only)
 // POST { action: "review", ... }           approve, reject or reset one
-// POST { action: "apply", ... }            apply the approved suggestions
+// POST { action: "apply", ... }            apply the approved suggestions;
+//                                          409 PICTURE_WILL_BE_REMOVED with
+//                                          the zero-based `pages` until it
+//                                          comes with confirmPictures
 //
 // The service checks the member's rights on every call.
 
@@ -54,6 +57,7 @@ const bodySchema = z.discriminatedUnion("action", [
         }),
       )
       .max(800),
+    uncheckedPages: z.array(z.number()).max(100_000).optional(),
   }),
   z.object({
     action: z.literal("review"),
@@ -67,12 +71,17 @@ const bodySchema = z.discriminatedUnion("action", [
     setId: z.string().uuid(),
     versionRef: z.string().max(64),
     acceptWarnings: z.boolean().optional(),
+    confirmPictures: z.boolean().optional(),
   }),
 ]);
 
-const failureResponse = (failure: ServiceFailure) =>
+const failureResponse = (failure: RedactionApplyFailure) =>
   NextResponse.json(
-    { error: failure.message, code: failure.code },
+    {
+      error: failure.message,
+      code: failure.code,
+      ...(failure.pages ? { pages: failure.pages } : {}),
+    },
     { status: failure.status, headers: NO_STORE },
   );
 
@@ -144,6 +153,7 @@ export async function POST(req: NextRequest) {
           documentId: body.documentId,
           versionRef: body.versionRef,
           suggestions: body.suggestions,
+          uncheckedPages: body.uncheckedPages,
           requestKey: body.requestKey,
           source: "synthetic",
         });
@@ -173,6 +183,7 @@ export async function POST(req: NextRequest) {
             setId: body.setId,
             versionRef: body.versionRef,
             acceptWarnings: body.acceptWarnings,
+            confirmPictures: body.confirmPictures,
           },
           { runAfterResponse: after },
         );

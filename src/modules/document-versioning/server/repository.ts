@@ -1,8 +1,11 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
 import { fetchAllRows, ROOM_LIST_MAX_ROWS } from "@/lib/pagedQuery";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { hasEntitlementNow } from "@/modules/billing/entitlements";
 import { mapWorkspaceSubscriptionRow } from "@/modules/billing/subscriptionMapper";
 import type {
+  Json,
   Tables,
   TablesInsert,
   TablesUpdate,
@@ -255,6 +258,123 @@ export const insertArchivedVersion = async (
   return data as DocumentVersionRow;
 };
 
+// `replace_document_file_as_editor`
+// (20261227100400_ai_redaction_suggestions.sql) through a narrow local schema:
+// the generated types are regenerated once at integration.
+type EditorReplaceDatabase = {
+  public: {
+    Tables: Record<string, never>;
+    Views: Record<string, never>;
+    Functions: {
+      replace_document_file_as_editor: {
+        Args: {
+          p_user_id: string;
+          p_workspace_id: string;
+          p_document_id: string;
+          p_expected_storage_path: string;
+          p_expected_title: string | null;
+          p_title: string | null;
+          p_file_type: string;
+          p_storage_path: string;
+          p_converted_storage_path: string | null;
+          p_conversion_status: string;
+          p_size_bytes: number;
+          p_num_pages: number | null;
+        };
+        Returns: Json;
+      };
+    };
+    Enums: Record<string, never>;
+    CompositeTypes: Record<string, never>;
+  };
+};
+
+const editorReplaceAnswerSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    document: z.object({
+      id: z.string(),
+      workspace_id: z.string(),
+      data_room_id: z.string().nullable(),
+      folder_id: z.string().nullable(),
+      title: z.string(),
+      file_type: z.string(),
+      storage_path: z.string(),
+      converted_storage_path: z.string().nullable(),
+      conversion_status: z.string(),
+      size_bytes: z.number(),
+      created_at: z.string(),
+      created_by: z.string(),
+    }),
+  }),
+  z.object({
+    ok: z.literal(false),
+    code: z.enum(["NOT_FOUND", "FORBIDDEN", "VERSION_CHANGED"]),
+  }),
+]);
+
+/**
+ * Replaces the current file while `editorUserId` may edit the document and
+ * the expected file and name are still current. One transaction checks all
+ * three and saves.
+ */
+const replaceCurrentFileAsEditor = async (params: {
+  editorUserId: string;
+  documentId: string;
+  workspaceId: string;
+  expectedStoragePath: string;
+  expectedTitle?: string;
+  title?: string;
+  fileType: string;
+  storagePath: string;
+  convertedStoragePath: string | null;
+  conversionStatus: string;
+  sizeBytes: number;
+  numPages?: number | null;
+}): Promise<DocumentWithScope> => {
+  const admin =
+    createSupabaseServiceClient() as unknown as SupabaseClient<EditorReplaceDatabase>;
+  const { data, error } = await admin.rpc("replace_document_file_as_editor", {
+    p_user_id: params.editorUserId,
+    p_workspace_id: params.workspaceId,
+    p_document_id: params.documentId,
+    p_expected_storage_path: params.expectedStoragePath,
+    p_expected_title: params.expectedTitle ?? null,
+    p_title: params.title ?? null,
+    p_file_type: params.fileType,
+    p_storage_path: params.storagePath,
+    p_converted_storage_path: params.convertedStoragePath,
+    p_conversion_status: params.conversionStatus,
+    p_size_bytes: params.sizeBytes,
+    p_num_pages: params.numPages ?? null,
+  });
+  if (error) {
+    throwVersioningRepositoryError(error, "Failed to update current document");
+  }
+  const answer = editorReplaceAnswerSchema.safeParse(data);
+  if (!answer.success) {
+    throw new Error("Unexpected answer when the document was replaced");
+  }
+  if (answer.data.ok) return answer.data.document;
+  switch (answer.data.code) {
+    case "NOT_FOUND":
+      throw new DocumentVersioningError(
+        "document_not_found",
+        "Document not found",
+      );
+    case "FORBIDDEN":
+      throw new DocumentVersioningError(
+        "edit_right_lost",
+        "The person may not edit this document any more",
+      );
+    case "VERSION_CHANGED":
+      throw new DocumentVersioningError(
+        "version_changed",
+        "The document's current file changed",
+      );
+  }
+};
+
 export const updateDocumentCurrentFromUpload = async (params: {
   documentId: string;
   workspaceId: string;
@@ -276,7 +396,29 @@ export const updateDocumentCurrentFromUpload = async (params: {
   expectedStoragePath?: string;
   /** With `expectedStoragePath`: also only while this is still the name. */
   expectedTitle?: string;
+  /**
+   * With `expectedStoragePath`, and with neither folder nor room: the update
+   * is made only while this person may edit the document; otherwise it throws
+   * `edit_right_lost`.
+   */
+  editorUserId?: string;
 }): Promise<DocumentWithScope> => {
+  if (params.editorUserId !== undefined) {
+    const { editorUserId, expectedStoragePath } = params;
+    if (
+      expectedStoragePath === undefined ||
+      params.folderId !== undefined ||
+      params.dataRoomId !== undefined
+    ) {
+      throw new Error("An editor's replacement must stay in its place");
+    }
+    return replaceCurrentFileAsEditor({
+      ...params,
+      editorUserId,
+      expectedStoragePath,
+    });
+  }
+
   const admin = createSupabaseServiceClient();
   const payload: TablesUpdate<"documents"> = {
     title: params.title,
