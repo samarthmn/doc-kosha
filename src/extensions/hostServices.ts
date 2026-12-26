@@ -1326,7 +1326,8 @@ const readBilling = async (
  * `billing.workspaceBilling`: the workspace's plan and subscription, read
  * from the billing module, for a member of the workspace.
  * `billing.readForWorkspace`: the same without a caller. With
- * `currentPeriod` it asks Stripe when the stored period is over.
+ * `currentPeriod` it asks Stripe when the stored period is over or the first
+ * payment after a trial is due.
  * `createOneTimeCheckout`: `createOneTimeCheckoutForAddon` in
  * `src/modules/billing/server/oneTimeCheckout.ts`.
  */

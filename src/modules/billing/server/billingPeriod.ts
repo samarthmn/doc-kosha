@@ -3,12 +3,15 @@ import type Stripe from "stripe";
 import { usesBillingPeriodDates } from "@/lib/changedPathSwitches";
 import type { Tables, TablesInsert } from "@/types/generated/supabase";
 
-// The paid period of a Stripe subscription: where its dates are.
+// The paid period of a Stripe subscription: where its dates are, and whether
+// the first one after a trial is paid.
 
 /** Added by 20261227100100_subscription_periods.sql. */
 type PeriodColumns = {
   /** The dates come from the subscription item; earlier versions had none. */
   period_from_item?: boolean;
+  /** When the first period after the trial was known to be paid. */
+  first_payment_at?: string | null;
 };
 
 export type SubscriptionRow = Tables<"workspace_subscriptions"> & PeriodColumns;
@@ -79,6 +82,72 @@ export const hasSamePeriod = (
 ): boolean =>
   isSameMoment(a.current_period_started_at, b.current_period_started_at) &&
   isSameMoment(a.current_period_ends_at, b.current_period_ends_at);
+
+const DAY_SECONDS = 24 * 60 * 60;
+/** Shorter than every month: a period that starts later is a renewal. */
+const FIRST_PERIOD_STARTS_WITHIN_MS = 27 * DAY_SECONDS * 1000;
+/** Stripe may write the dates of one change a moment apart. */
+const SAME_MOMENT_SECONDS = 60;
+
+/**
+ * Whether this is the first period after a trial and its payment is not known.
+ * Stripe calls the plan `active` as soon as the trial ends, and asks for the
+ * money about an hour later, also when there is no card. A renewal needs no
+ * such check: the customer has paid before. Without a stored period, as with
+ * BILLING_PERIOD_DATES=off, the time since the trial decides.
+ */
+export const awaitsFirstPayment = (
+  row: SubscriptionRow,
+  now: Date,
+): boolean => {
+  const trialEnd = toTime(row.trial_ends_at);
+  if (
+    trialEnd === null ||
+    row.status !== "active" ||
+    row.provider !== "stripe" ||
+    !row.provider_subscription_id
+  ) {
+    return false;
+  }
+  const paidAt = toTime(row.first_payment_at);
+  if (paidAt !== null && paidAt >= trialEnd) return false;
+  const start = readStoredPeriod(row)?.start ?? now.getTime();
+  return start < trialEnd + FIRST_PERIOD_STARTS_WITHIN_MS;
+};
+
+/**
+ * Asks Stripe for the paid invoice of the period that began with the end of
+ * the trial. The invoice of the trial itself has a line of 0, and a change of
+ * plan can make one whose total is a credit; neither is a payment. A first
+ * period that a discount made free counts as paid.
+ */
+export const isFirstPeriodPaid = async (
+  stripe: Stripe,
+  subscriptionId: string,
+  trialEndsAt: string,
+  options: Stripe.RequestOptions,
+): Promise<boolean> => {
+  const trialEnd = new Date(trialEndsAt).getTime() / 1000;
+  const invoices = await stripe.invoices.list(
+    {
+      subscription: subscriptionId,
+      status: "paid",
+      created: { gte: Math.floor(trialEnd) - DAY_SECONDS },
+      limit: 100,
+    },
+    options,
+  );
+  return invoices.data.some(
+    (invoice) =>
+      invoice.status === "paid" &&
+      invoice.total >= 0 &&
+      (invoice.lines?.data ?? []).some(
+        (line) =>
+          line.amount > 0 &&
+          Math.abs(line.period.start - trialEnd) <= SAME_MOMENT_SECONDS,
+      ),
+  );
+};
 
 /**
  * The subscription an invoice belongs to. API versions since March 2025 name

@@ -2,7 +2,7 @@ import Stripe from "stripe";
 
 import { usesBillingPeriodDates } from "@/lib/changedPathSwitches";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
-import type { TablesInsert } from "@/types/generated/supabase";
+import type { TablesInsert, TablesUpdate } from "@/types/generated/supabase";
 import {
   BillingInterval,
   PaidPlanId,
@@ -192,6 +192,25 @@ export const saveWorkspaceSubscriptionIfUnchanged = async (
     announceSubscriptionChange(previous, data);
   }
   return data;
+};
+
+/**
+ * Remembers that the first period after the trial is paid. Nothing else in the
+ * row changes, so a message that is saved at the same time is not disturbed.
+ */
+export const saveFirstPayment = async (
+  row: SubscriptionRow,
+  firstPaymentAt: string,
+): Promise<void> => {
+  const update: Pick<SubscriptionRow, "first_payment_at"> = {
+    first_payment_at: firstPaymentAt,
+  };
+  const { error } = await createSupabaseServiceClient()
+    .from("workspace_subscriptions")
+    .update(update as TablesUpdate<"workspace_subscriptions">)
+    .eq("workspace_id", row.workspace_id)
+    .eq("provider_subscription_id", row.provider_subscription_id ?? "");
+  if (error) throw error;
 };
 
 /**

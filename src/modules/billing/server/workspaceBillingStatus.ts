@@ -11,7 +11,9 @@ import { getMonthlyPriceCents } from "../displayPrices";
 import { normalizeStatus } from "../entitlements";
 import { isPaidPlanId } from "../types";
 import {
+  awaitsFirstPayment,
   hasSamePeriod,
+  isFirstPeriodPaid,
   readStoredPeriod,
   type SubscriptionRow,
 } from "./billingPeriod";
@@ -22,6 +24,7 @@ import { getStripeConfig } from "./stripeClient";
 import {
   buildWorkspaceSubscriptionPayload,
   readWorkspaceSubscription,
+  saveFirstPayment,
   saveWorkspaceSubscriptionIfUnchanged,
 } from "./subscriptionSync";
 
@@ -30,7 +33,7 @@ import {
 // decision stays `workspace_has_feature` (src/server/workspaceFeature.ts).
 // The caller checks who may read it.
 
-/** The caller waits for the answer, so a slow Stripe is given up on early. */
+/** The caller waits for each answer, so a slow Stripe is given up on early. */
 const PERIOD_REQUEST: Stripe.RequestOptions = {
   timeout: 3_000,
   maxNetworkRetries: 0,
@@ -112,6 +115,33 @@ const readPeriod = async (
   return askStripe ? askStripeForPeriod(row, now) : { row, state: "unknown" };
 };
 
+/**
+ * Asks Stripe for the first payment after a trial and remembers it. Without an
+ * answer it is not known, so the workspace goes on waiting for it.
+ */
+const askStripeForFirstPayment = async (
+  row: SubscriptionRow,
+  now: Date,
+): Promise<SubscriptionRow> => {
+  const { provider_subscription_id: id, trial_ends_at: trialEndsAt } = row;
+  if (!id || !trialEndsAt) return row;
+  try {
+    const { stripe } = getStripeConfig();
+    if (!(await isFirstPeriodPaid(stripe, id, trialEndsAt, PERIOD_REQUEST))) {
+      return row;
+    }
+    const firstPaymentAt = now.toISOString();
+    await saveFirstPayment(row, firstPaymentAt);
+    return { ...row, first_payment_at: firstPaymentAt };
+  } catch (error) {
+    console.error("[billing] could not read the first payment from Stripe", {
+      workspaceId: row.workspace_id,
+      error,
+    });
+    return row;
+  }
+};
+
 const describeBilling = (
   workspaceId: string,
   row: SubscriptionRow | null,
@@ -122,6 +152,8 @@ const describeBilling = (
   const billingInterval = row?.billing_interval === "year" ? "year" : "month";
   const standing = resolvePlanStanding(row, now);
   // The dates of a trial, or of a plan that is over, are no paid period.
+  const firstPaymentDue =
+    row !== null && standing === "active" && awaitsFirstPayment(row, now);
   const period =
     row && (standing === "active" || standing === "late")
       ? readStoredPeriod(row)
@@ -143,7 +175,9 @@ const describeBilling = (
     monthlyPriceCents: isPaidPlanId(planId)
       ? getMonthlyPriceCents(planId, billingInterval)
       : null,
-    canPurchase: standing === "active" && oneTimePaymentsAvailable(),
+    firstPaymentDue,
+    canPurchase:
+      standing === "active" && !firstPaymentDue && oneTimePaymentsAvailable(),
   };
 };
 
@@ -153,7 +187,8 @@ const describeBilling = (
  *
  * When the stored period is over or missing although the plan is active, it is
  * read from Stripe first, on every call until Stripe has answered. That can
- * take some seconds, so do not call this while a page renders. With
+ * take some seconds, so do not call this while a page renders. The first
+ * payment after a trial is asked for in the same way, until it is there. With
  * `askStripe: false` nothing but the database is read. Without an answer the
  * period is `unknown` and the plan keeps its access.
  */
@@ -166,7 +201,17 @@ export const readWorkspaceBillingStatus = async (
     const stored = await readWorkspaceSubscription(workspaceId);
     if (!stored) return describeBilling(workspaceId, null, "none", now);
     const { row, state } = await readPeriod(stored, now, askStripe);
-    return describeBilling(workspaceId, row, state, now);
+    // Not when Stripe has just failed, or said that the plan does not run.
+    const asksForPayment =
+      askStripe &&
+      (state === "current" || state === "none") &&
+      awaitsFirstPayment(row, now);
+    return describeBilling(
+      workspaceId,
+      asksForPayment ? await askStripeForFirstPayment(row, now) : row,
+      state,
+      now,
+    );
   } catch (error) {
     console.error("[billing] workspace subscription read failed", {
       workspaceId,

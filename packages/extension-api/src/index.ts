@@ -1924,6 +1924,14 @@ export type ExtensionWorkspaceBilling = {
   /** Version 3. Whether these dates are the period that runs now. */
   periodState: ExtensionPeriodState;
   /**
+   * Version 3. The trial is over and the plan is active, but the first payment
+   * is not known yet. The provider collects it about an hour later, also from
+   * somebody without a card. Give nothing that costs money until then. Only
+   * `readForWorkspace` with `currentPeriod` asks the provider, so it can stay
+   * true elsewhere until somebody asked. Never true for a renewal.
+   */
+  firstPaymentDue: boolean;
+  /**
    * Version 3. The plan's normal price for one month in whole US cents: on a
    * yearly plan the discounted yearly price divided by 12. Without discount
    * codes and tax. Null for the Free plan.
@@ -1968,9 +1976,9 @@ export type ExtensionBillingHost = {
    * are. 503 `SERVICE_UNAVAILABLE` when it cannot be read: then nothing is
    * known, so do not treat the plan as ended.
    *
-   * With `currentPeriod`, a stored period that is over is read from the
-   * payment provider first, on every call until it has answered. That can
-   * take some seconds.
+   * With `currentPeriod`, a stored period that is over and a first payment
+   * that is due are read from the payment provider first, on every call until
+   * they are known. That can take some seconds.
    */
   readForWorkspace: (
     workspaceId: string,
