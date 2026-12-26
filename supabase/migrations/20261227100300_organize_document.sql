@@ -37,6 +37,10 @@
 -- other and do not block each other for good. Only the titles of a folder made
 -- here are locked last: nobody else knows that folder yet.
 --
+-- The right to edit is checked first, so that nothing is said to somebody
+-- without it, and once more after the last lock: it can be lost while a line
+-- waits for another one.
+--
 -- Audit: the actor is set for the transaction, and the triggers on documents
 -- and folders write the entries. This function writes none itself.
 
@@ -315,6 +319,11 @@ begin
       );
     end if;
 
+    -- Every lock is held now. Raised, not returned, as below.
+    if not public.organize_user_can_edit_scope(p_user_id, p_workspace_id, v_old.data_room_id) then
+      raise exception 'the right to edit is gone' using errcode = 'DKO03';
+    end if;
+
     -- Checked under the lock, so of two lines that want one name the second
     -- is refused. Raised, not returned: folders made above must go too.
     if exists (
@@ -344,6 +353,8 @@ begin
       );
     when sqlstate 'DKO02' or foreign_key_violation then
       return public.organize_refusal('NOT_FOUND', 'Destination folder not found');
+    when sqlstate 'DKO03' then
+      return public.organize_refusal('FORBIDDEN', 'You cannot edit documents here.');
     when sqlstate 'P0006' then
       return public.organize_refusal(
         'DELETION_IN_PROGRESS',
