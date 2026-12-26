@@ -17,8 +17,8 @@ import { z } from "zod";
 import { fetchAllRows, IncompleteListError } from "@/lib/pagedQuery";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
-  callerHasPermission,
   parseServiceCaller,
+  readCallerPermission,
   serviceFailure,
   serviceInvalidInput,
   serviceNotFound,
@@ -40,7 +40,7 @@ import {
 // functions check the signed-in person's access, which the service role always
 // passes, so each operation first checks the caller's user with item 1's
 // helpers (`user_can_access_data_room`, `user_can_access_workspace_documents`)
-// through `callerHasPermission`. A room or document the user may not read
+// through `readCallerPermission`. A room or document the user may not read
 // answers 404, the same as a missing one.
 //
 // Filtering is the app's, because it happens when events are recorded and in
@@ -297,12 +297,13 @@ export const loadDocumentScope = async (
   if (!document.data) return serviceNotFound("Document not found");
 
   const roomId = document.data.data_room_id;
-  const allowed = await callerHasPermission(
+  const allowed = await readCallerPermission(
     caller,
     roomId
       ? { kind: "data_room.read", roomId }
       : { kind: "workspace_documents.read" },
   );
+  if (allowed === null) throw new AnalyticsReadError("access");
   if (!allowed) return serviceNotFound("Document not found");
 
   const linkRows = await fetchAllRows((from, to) => {
@@ -464,10 +465,11 @@ export const readRoomAnalytics = (
     input,
     roomInputSchema,
     async (supabase, parsedCaller, parsedInput) => {
-      const allowed = await callerHasPermission(parsedCaller, {
+      const allowed = await readCallerPermission(parsedCaller, {
         kind: "data_room.read",
         roomId: parsedInput.dataRoomId,
       });
+      if (allowed === null) throw new AnalyticsReadError("access");
       if (!allowed) return serviceNotFound("Data room not found");
 
       const period = resolveAnalyticsPeriod(parsedInput);

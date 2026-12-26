@@ -44,6 +44,7 @@ import {
   callerAuditActor,
   callerAuditActorDisplay,
   callerHasPermission,
+  readCallerPermission,
   parseServiceCaller,
   type CallerPermission,
   serviceFailure,
@@ -234,13 +235,14 @@ export const createExtensionFeaturesHost = (
         installed: access.installed === true,
         enabled: access.enabled === true,
         allowed: access.allowed === true,
+        ...(access.unreadable === true ? { unreadable: true as const } : {}),
       };
     } catch (error) {
       processLogger.error(
         `[extension:${addonId}] host features.access failed`,
         { error },
       );
-      return { ...NO_FEATURE_ACCESS };
+      return { ...NO_FEATURE_ACCESS, unreadable: true };
     }
   },
 });
@@ -266,7 +268,7 @@ const toCallerPermission = (right: ExtensionRight): CallerPermission | null => {
   }
 };
 
-/** `callerHasPermission` in `src/server/serviceCaller.ts`. Fails closed. */
+/** `readCallerPermission` in `src/server/serviceCaller.ts`. */
 export const createExtensionRightsService = (
   addonId: string,
 ): ExtensionRightsService => ({
@@ -287,9 +289,10 @@ export const createExtensionRightsService = (
       }
       const permission = toCallerPermission(right);
       if (!permission) return serviceInvalidInput("Unknown right.");
-      return serviceOk({
-        allowed: await callerHasPermission(parsed.caller, permission),
-      });
+      const allowed = await readCallerPermission(parsed.caller, permission);
+      return allowed === null
+        ? serviceServerError("The right could not be read. Please try again.")
+        : serviceOk({ allowed });
     },
   ),
 });

@@ -36,7 +36,8 @@ import {
   callerAuditActor,
   callerAuditActorDisplay,
   callerAuditActorJson,
-  callerHasPermission,
+  readCallerPermission,
+  type CallerPermissionReader,
   parseServiceCaller,
   serviceConflict,
   serviceFailure,
@@ -401,7 +402,7 @@ type SuggestionsProvider = TextCheckProvider &
 
 export type RedactionSuggestionsDeps = DocumentRedactionDeps & {
   createServiceClient?: () => ServiceClient;
-  hasPermission?: typeof callerHasPermission;
+  hasPermission?: CallerPermissionReader;
   provider?: SuggestionsProvider;
   put?: typeof putBuffer;
   remove?: typeof deleteMany;
@@ -538,8 +539,8 @@ const canOnScope = (
   caller: ServiceCaller,
   dataRoomId: string | null,
   right: "read" | "edit",
-  hasPermission: typeof callerHasPermission,
-): Promise<boolean> =>
+  hasPermission: CallerPermissionReader,
+): Promise<boolean | null> =>
   dataRoomId
     ? hasPermission(caller, {
         kind: right === "read" ? "data_room.read" : "data_room.edit",
@@ -617,8 +618,11 @@ const countVersionPages = async (
     who,
     rendition.dataRoomId,
     "edit",
-    deps.hasPermission ?? callerHasPermission,
+    deps.hasPermission ?? readCallerPermission,
   );
+  if (mayEdit === null) {
+    return serviceServerError("Failed to load the document.");
+  }
   if (!mayEdit) return REFUSALS.FORBIDDEN();
 
   const downloaded = await downloadPermittedRendition(
@@ -774,8 +778,11 @@ export const listRedactionSuggestions = async (
       who,
       scope.row.data_room_id,
       "read",
-      deps.hasPermission ?? callerHasPermission,
+      deps.hasPermission ?? readCallerPermission,
     );
+    if (allowed === null) {
+      return serviceServerError("Failed to load the document.");
+    }
     if (!allowed) return serviceNotFound();
 
     const { data, error } = await (
@@ -1191,7 +1198,7 @@ export const applyRedactionSuggestions = async (
       );
     }
 
-    const hasPermission = deps.hasPermission ?? callerHasPermission;
+    const hasPermission = deps.hasPermission ?? readCallerPermission;
     const provider = deps.provider ?? documentProcessingProvider;
     const confirmPictures = parsed.data.confirmPictures === true;
     // 2. The same server logic as /api/documents/redaction.
@@ -1202,8 +1209,13 @@ export const applyRedactionSuggestions = async (
         documentId: claim.documentId,
         redactions: regions.data,
         deadline,
-        canEdit: (doc) =>
-          canOnScope(who, doc.data_room_id ?? null, "edit", hasPermission),
+        canEdit: async (doc) =>
+          (await canOnScope(
+            who,
+            doc.data_room_id ?? null,
+            "edit",
+            hasPermission,
+          )) === true,
         inspectSource: async (doc, pdf) => {
           if (doc.storage_path !== claim.storagePath) {
             const changed = REFUSALS.VERSION_CHANGED();

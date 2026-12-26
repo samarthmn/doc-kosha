@@ -332,16 +332,23 @@ const WORKSPACE_RIGHTS_FUNCTION = {
   "workspace.owner": "user_is_workspace_owner",
 } as const satisfies Record<string, UserRightsFunction>;
 
-/**
- * Whether the caller's user has the right now, in the caller's workspace.
- * Room rights also require the room to belong to `caller.workspaceId`. Fails
- * closed: an invalid caller or id, a database error or a thrown error gives
- * false. Key and grant scopes are the add-on's to check before calling.
- */
-export const callerHasPermission = async (
+/** Null: the database did not say. Never a yes, and not a lasting no either. */
+export type CallerPermissionReader = (
   caller: ServiceCaller,
   permission: CallerPermission,
-): Promise<boolean> => {
+) => Promise<boolean | null>;
+
+/**
+ * Whether the caller's user has the right now, in the caller's workspace.
+ * Room rights also require the room to belong to `caller.workspaceId`. An
+ * invalid caller or id gives false; a database error or a thrown error gives
+ * null, so that work can be tried again instead of being refused for good.
+ * Key and grant scopes are the add-on's to check before calling.
+ */
+export const readCallerPermission: CallerPermissionReader = async (
+  caller,
+  permission,
+) => {
   const parsed = serviceCallerSchema.safeParse(caller);
   if (!parsed.success) return false;
   const { userId, workspaceId } = parsed.data;
@@ -373,7 +380,7 @@ export const callerHasPermission = async (
           .maybeSingle();
         if (room.error) {
           console.error("[service-caller] room lookup failed", room.error);
-          return false;
+          return null;
         }
         if (!room.data) return false;
         answer = await rights.rpc(
@@ -393,7 +400,7 @@ export const callerHasPermission = async (
         kind: permission.kind,
         error: answer.error,
       });
-      return false;
+      return null;
     }
     return answer.data === true;
   } catch (error) {
@@ -401,6 +408,13 @@ export const callerHasPermission = async (
       kind: permission.kind,
       error,
     });
-    return false;
+    return null;
   }
 };
+
+/** The same, closed: a right that cannot be read counts as missing. */
+export const callerHasPermission = async (
+  caller: ServiceCaller,
+  permission: CallerPermission,
+): Promise<boolean> =>
+  (await readCallerPermission(caller, permission)) === true;

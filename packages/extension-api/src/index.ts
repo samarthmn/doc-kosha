@@ -220,10 +220,18 @@ export type ExtensionFeatureAccess = {
   installed: boolean;
   enabled: boolean;
   allowed: boolean;
+  /**
+   * Version 3: something could not be read, so a false may be wrong. Still no
+   * access now, but "try again later" instead of "not open" or "not paid".
+   */
+  unreadable?: true;
 };
 
 export type ExtensionFeaturesHost = {
-  /** Fails closed: an unknown feature or any error answers all false. */
+  /**
+   * Fails closed: an unknown feature answers all false, and `allowed` is false
+   * whenever something could not be read (`unreadable`).
+   */
   access: (
     workspaceId: string,
     feature: string,
@@ -247,8 +255,9 @@ export type ExtensionRightsService = {
    * Whether the caller's user has the right now. For deciding what to offer
    * or what to accept before any work; every other service checks the rights
    * it needs itself. A read right covers analytics, an edit right covers
-   * renaming, moving and redacting. A room of another workspace, a missing
-   * room and any error answer `allowed: false`.
+   * renaming, moving and redacting. A room of another workspace and a missing
+   * room answer `allowed: false`. 500 `SERVER_ERROR` when the right could not be
+   * read: not a yes, and not a lasting no.
    */
   check: ServiceOperation<{ right: ExtensionRight }, { allowed: boolean }>;
 };

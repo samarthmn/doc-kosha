@@ -10,7 +10,7 @@ import { z } from "zod";
 import { serverEnv } from "@/lib/env";
 import { IncompleteListError } from "@/lib/pagedQuery";
 import {
-  callerHasPermission,
+  readCallerPermission,
   serviceInvalidInput,
   serviceNotFound,
   serviceOk,
@@ -241,10 +241,11 @@ const loadVisitsScope = async (
     });
   }
 
-  const allowed = await callerHasPermission(caller, {
+  const allowed = await readCallerPermission(caller, {
     kind: "data_room.read",
     roomId: scope.dataRoomId,
   });
+  if (allowed === null) throw new AnalyticsReadError("access");
   if (!allowed) return serviceNotFound("Data room not found");
 
   // As on the room's screen: every file in the room now, through any link, and

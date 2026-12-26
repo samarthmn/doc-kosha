@@ -9,7 +9,7 @@ import {
   restApiEnabled,
 } from "@/lib/featureSwitches";
 import type { createSupabaseServerClient } from "@/lib/supabase/serverClient";
-import { hasWorkspaceFeature } from "@/server/workspaceFeature";
+import { readWorkspaceFeature } from "@/server/workspaceFeature";
 import {
   isPaidFeature,
   PAID_FEATURE_KEYS,
@@ -28,12 +28,15 @@ import { isPaidFeatureInstalled } from "../installedFeatures";
  *   everyone, or for named workspaces of which this is one); a feature without
  *   a switch is always enabled.
  * - `allowed`: all three. Only `allowed` permits the feature.
+ * - `unreadable`: set when something could not be read. `allowed` is false
+ *   then, but asking again may give another answer.
  */
 export type FeatureAccess = {
   eligible: boolean;
   installed: boolean;
   enabled: boolean;
   allowed: boolean;
+  unreadable?: true;
 };
 
 const NO_FEATURE_ACCESS: FeatureAccess = Object.freeze({
@@ -102,7 +105,7 @@ export const isPaidFeatureOpenToEveryone = (feature: string): boolean =>
   readFeatureSwitch(feature, ({ openToEveryone }) => openToEveryone());
 
 export type FeatureAccessCheckDeps = {
-  hasWorkspaceFeature?: typeof hasWorkspaceFeature;
+  hasWorkspaceFeature?: typeof readWorkspaceFeature;
   isPaidFeatureInstalled?: typeof isPaidFeatureInstalled;
   isPaidFeatureEnabled?: typeof isPaidFeatureEnabled;
 };
@@ -120,12 +123,13 @@ export async function getFeatureAccess(
 ): Promise<FeatureAccess> {
   if (!isPaidFeature(feature)) return { ...NO_FEATURE_ACCESS };
 
-  const checkEligible = deps.hasWorkspaceFeature ?? hasWorkspaceFeature;
+  const checkEligible = deps.hasWorkspaceFeature ?? readWorkspaceFeature;
   const checkInstalled = deps.isPaidFeatureInstalled ?? isPaidFeatureInstalled;
   const checkEnabled = deps.isPaidFeatureEnabled ?? isPaidFeatureEnabled;
 
   let installed = false;
   let enabled = false;
+  let unreadable = false;
   try {
     installed = checkInstalled(feature) === true;
     enabled = checkEnabled(feature, workspaceId) === true;
@@ -133,14 +137,18 @@ export async function getFeatureAccess(
     console.error("[feature] feature installation or switch check failed", err);
     installed = false;
     enabled = false;
+    unreadable = true;
   }
 
   let eligible = false;
   try {
-    eligible = (await checkEligible(workspaceId, feature)) === true;
+    const answer = await checkEligible(workspaceId, feature);
+    eligible = answer === true;
+    if (answer === null) unreadable = true;
   } catch (err) {
     console.error("[feature] feature eligibility check failed", err);
     eligible = false;
+    unreadable = true;
   }
 
   return {
@@ -148,6 +156,7 @@ export async function getFeatureAccess(
     installed,
     enabled,
     allowed: eligible && installed && enabled,
+    ...(unreadable ? { unreadable: true as const } : {}),
   };
 }
 

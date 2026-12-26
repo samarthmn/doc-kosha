@@ -20,7 +20,8 @@ import {
   type OperationDeadline,
 } from "@/server/operationDeadline";
 import {
-  callerHasPermission,
+  readCallerPermission,
+  type CallerPermissionReader,
   parseServiceCaller,
   serviceFailure,
   serviceOk,
@@ -58,7 +59,7 @@ import {
 // - anything else (audio, video, archives): no rendition.
 //
 // The caller's user must be able to read the document's scope now (item 1's
-// `callerHasPermission`), and the document must not be part of an active
+// `readCallerPermission`), and the document must not be part of an active
 // deletion. A missing document, a document of another workspace and a
 // document the caller cannot read all answer `not_accessible`, so an id from
 // elsewhere reveals nothing. Results never carry the storage path or bucket.
@@ -120,7 +121,7 @@ type RecentFiles = RecentItems<Uint8Array>;
 
 export type PermittedRenditionDeps = {
   createServiceClient?: () => ServiceClient;
-  hasPermission?: typeof callerHasPermission;
+  hasPermission?: CallerPermissionReader;
   downloadBounded?: typeof downloadToBufferBounded;
   /** Null keeps no file. A `downloadBounded` of its own keeps none either. */
   recentFiles?: RecentFiles | null;
@@ -193,8 +194,8 @@ const loadDocumentRow = async (
 const callerCanRead = (
   caller: ServiceCaller,
   row: DocumentRow,
-  hasPermission: typeof callerHasPermission,
-): Promise<boolean> =>
+  hasPermission: CallerPermissionReader,
+): Promise<boolean | null> =>
   row.data_room_id
     ? hasPermission(caller, {
         kind: "data_room.read",
@@ -336,8 +337,11 @@ export const resolvePermittedRendition = async (
     const allowed = await callerCanRead(
       checkedCaller,
       loaded.row,
-      deps.hasPermission ?? callerHasPermission,
+      deps.hasPermission ?? readCallerPermission,
     );
+    if (allowed === null) {
+      return serviceServerError("Failed to load the document.");
+    }
     if (!allowed) return unavailable("not_accessible");
 
     const deletion = await isBeingDeleted(
