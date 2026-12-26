@@ -1868,7 +1868,9 @@ export type ExtensionSubscriptionStatus =
  * - `active`: paid and inside its period, or up to 7 days after its stored
  *   end while the message about the renewal is late.
  * - `late`: a payment is overdue, or those 7 days are over without news. It
- *   can still become `active` again.
+ *   can still become `active` again. `readForWorkspace` with `currentPeriod`
+ *   also says so when the provider calls the plan inactive and the message
+ *   about it is still on its way.
  * - `ended`: a paid plan that is over for good. Only a new one brings the
  *   workspace back.
  */
@@ -1883,13 +1885,10 @@ export type ExtensionPlanStanding =
  *   never stored, because the message about the renewal is late. Nothing that
  *   counts by period may start then, and nothing else may be used up in its
  *   place: try again. See `currentPeriod` of `readForWorkspace`.
- * - `stopped`: the same, and the provider says that the plan is not active any
- *   more: a payment is overdue, or the plan ended. The message that changes
- *   `standing` is on its way. Only `readForWorkspace` can find this.
  * - `none`: nothing counts by period: the plan is not `active`, it was given
  *   by hand without dates, or the app stores no dates.
  */
-export type ExtensionPeriodState = "current" | "unknown" | "stopped" | "none";
+export type ExtensionPeriodState = "current" | "unknown" | "none";
 
 /**
  * A workspace's subscription, read-only. `planId` is the subscription's plan

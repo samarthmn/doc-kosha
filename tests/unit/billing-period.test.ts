@@ -334,7 +334,7 @@ test("a plan that does not run at Stripe any more gives no new period, and only 
     storeOver();
     state.subscription = subscriptionWith({ status: now });
     const answer = await read();
-    assert.equal(answer?.periodState, "stopped", now);
+    assert.equal(answer?.standing, "late", now);
     assert.equal(answer?.paidActive, true, now);
     assert.equal(row().status, "active", now);
     assert.equal(at("current_period_ends_at"), iso(OVER), now);

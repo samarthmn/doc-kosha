@@ -53,15 +53,19 @@ const hasPeriodAtStripe = (row: SubscriptionRow): boolean =>
   row.status === "active" &&
   isPaidPlanId(readStoredPlanId(row));
 
-type KnownPeriod = { row: SubscriptionRow; state: ExtensionPeriodState };
+type KnownPeriod = {
+  row: SubscriptionRow;
+  /** `stopped`: Stripe says that the plan is not active any more. */
+  state: ExtensionPeriodState | "stopped";
+};
 
 /**
  * Reads the period from Stripe and saves it. A renewed plan is `active` from
  * the first second of its new period; the invoice follows about an hour
  * later, and a payment that fails makes the plan overdue. So the status
- * decides, not the invoice. It never takes access away: when Stripe says the
- * plan is not active any more, the row stays as it is, and the message about
- * that change is what ends the plan. Requests at the same moment each ask;
+ * decides, not the invoice. When Stripe says that the plan is not active any
+ * more, the row stays as it is: the message about that change is what ends the
+ * plan everywhere. The answer to the add-on already says `late`. Requests at the same moment each ask;
  * the first answer is saved and the others find it.
  */
 const askStripeForPeriod = async (
@@ -145,12 +149,12 @@ const askStripeForFirstPayment = async (
 const describeBilling = (
   workspaceId: string,
   row: SubscriptionRow | null,
-  periodState: ExtensionPeriodState,
+  state: KnownPeriod["state"],
   now: Date,
 ): ExtensionWorkspaceBilling => {
   const planId = readStoredPlanId(row);
   const billingInterval = row?.billing_interval === "year" ? "year" : "month";
-  const standing = resolvePlanStanding(row, now);
+  const standing = state === "stopped" ? "late" : resolvePlanStanding(row, now);
   // The dates of a trial, or of a plan that is over, are no paid period.
   const firstPaymentDue =
     row !== null && standing === "active" && awaitsFirstPayment(row, now);
@@ -171,7 +175,7 @@ const describeBilling = (
     standing,
     periodStartedAt: period ? new Date(period.start).toISOString() : null,
     periodEndsAt: period ? new Date(period.end).toISOString() : null,
-    periodState: standing === "active" ? periodState : "none",
+    periodState: standing === "active" && state !== "stopped" ? state : "none",
     monthlyPriceCents: isPaidPlanId(planId)
       ? getMonthlyPriceCents(planId, billingInterval)
       : null,
@@ -190,7 +194,8 @@ const describeBilling = (
  * take some seconds, so do not call this while a page renders. The first
  * payment after a trial is asked for in the same way, until it is there. With
  * `askStripe: false` nothing but the database is read. Without an answer the
- * period is `unknown` and the plan keeps its access.
+ * period is `unknown` and the plan keeps its access. When Stripe says that the
+ * plan is not active any more, it is `late` until the message about it arrives.
  */
 export const readWorkspaceBillingStatus = async (
   workspaceId: string,
