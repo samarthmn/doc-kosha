@@ -12,10 +12,10 @@ import {
   type BillingHarness,
 } from "./helpers/billingHarness";
 
-// The paid period of a subscription: read from the subscription item, stored
-// with whether its invoice is paid, and kept right when messages come late,
-// twice or in the wrong order. The database and Stripe are stand-ins; the
-// billing code is the real one.
+// The paid period of a subscription: read from the subscription item, started
+// at the renewal, and kept right when messages come late, twice or in the
+// wrong order. The first period after a trial also waits for its payment. The
+// database and Stripe are stand-ins; the billing code is the real one.
 
 const DAY = 24 * 60 * 60;
 const NOW = Math.floor(Date.now() / 1000);
@@ -29,14 +29,19 @@ type Invoice = {
   amount: number;
   start: number;
   end: number;
+  /** What was due after discounts and credits; the amount if not named. */
+  total?: number;
+  created?: number;
 };
 
 /** What the stand-in Stripe answers. */
 const state: {
-  subscription: Subscription;
+  subscription: Subscription | "fails";
   invoices: Invoice[] | "fails";
   asked: string[];
 } = { subscription: {}, invoices: [], asked: [] };
+const SUBSCRIPTION = "/v1/subscriptions/sub_1";
+const INVOICES = "/v1/invoices";
 
 const subscriptionWith = (more: Subscription = {}): Subscription => ({
   id: "sub_1",
@@ -76,23 +81,33 @@ before(async () => {
       response.writeHead(code, { "content-type": "application/json" });
       response.end(JSON.stringify(body));
     };
-    if (url.pathname === "/v1/subscriptions/sub_1") {
+    if (url.pathname === SUBSCRIPTION && state.subscription !== "fails") {
       return send(200, state.subscription);
     }
-    if (url.pathname === "/v1/invoices" && state.invoices !== "fails") {
-      const data = state.invoices.map((invoice, index) => ({
-        id: `in_${index}`,
-        object: "invoice",
-        status: invoice.status,
-        lines: {
-          data: [
-            {
-              amount: invoice.amount,
-              period: { start: invoice.start, end: invoice.end },
-            },
-          ],
-        },
-      }));
+    if (url.pathname === INVOICES && state.invoices !== "fails") {
+      // Stripe itself leaves out what the app does not ask for.
+      const wanted = url.searchParams.get("status");
+      const since = Number(url.searchParams.get("created[gte]") ?? 0);
+      const data = state.invoices
+        .map((invoice, index) => ({
+          id: `in_${index}`,
+          object: "invoice",
+          status: invoice.status,
+          created: invoice.created ?? invoice.start,
+          total: invoice.total ?? invoice.amount,
+          lines: {
+            data: [
+              {
+                amount: invoice.amount,
+                period: { start: invoice.start, end: invoice.end },
+              },
+            ],
+          },
+        }))
+        .filter(
+          (invoice) =>
+            (!wanted || invoice.status === wanted) && invoice.created >= since,
+        );
       return send(200, { object: "list", data, has_more: false });
     }
     return send(400, { error: { message: "simulated failure" } });
@@ -142,7 +157,18 @@ const row = () => billing.row() as Record<string, unknown>;
 const at = (column: string) =>
   row()[column] ? iso(Date.parse(String(row()[column])) / 1000) : null;
 const updated = () =>
-  process_("customer.subscription.updated", { ...state.subscription });
+  process_("customer.subscription.updated", {
+    ...(state.subscription as Subscription),
+  });
+const read = (now?: Date) =>
+  status.readWorkspaceBillingStatus(WORKSPACE_ID, now);
+/** The stored period ended two hours ago, and no message has come since. */
+const OVER = NOW - 2 * 60 * 60;
+const storeOver = () =>
+  store({
+    current_period_started_at: iso(OVER - 30 * DAY),
+    current_period_ends_at: iso(OVER),
+  });
 
 test("the normal monthly price of all six plans", async () => {
   const { getMonthlyPriceCents } =
@@ -159,13 +185,15 @@ test("the normal monthly price of all six plans", async () => {
   ]);
 });
 
-test("a message stores the period of the subscription item and that it is paid", async () => {
+test("a message stores the period of the subscription item, whatever its invoice says", async () => {
   store();
+  state.invoices = [{ status: "draft", amount: 1_990, start: START, end: END }];
   await updated();
   assert.equal(at("current_period_started_at"), iso(START));
   assert.equal(at("current_period_ends_at"), iso(END));
   assert.equal(row().period_from_item, true);
-  assert.equal(at("paid_period_ends_at"), iso(END));
+  assert.equal(state.asked.includes(INVOICES), false);
+  assert.equal((await read())?.periodState, "current");
 });
 
 test("dates on the subscription itself, as older versions of Stripe send, still count", async () => {
@@ -180,73 +208,27 @@ test("dates on the subscription itself, as older versions of Stripe send, still 
   assert.equal(row().period_from_item, false);
 });
 
-test("only a paid invoice for exactly this period makes it paid", async () => {
-  for (const [label, invoices] of Object.entries({
-    "no invoice": [],
-    "an upgrade for the rest of the period": [
-      { status: "paid", amount: 500, start: NOW, end: END },
-    ],
-    "a credit": [{ status: "paid", amount: -500, start: START, end: END }],
-    "the period before": [
-      { status: "paid", amount: 1_990, start: START - 30 * DAY, end: START },
-    ],
-    "an open invoice": [
-      { status: "open", amount: 1_990, start: START, end: END },
-    ],
-    "Stripe does not answer": "fails" as const,
-  })) {
-    store();
-    state.invoices = invoices;
-    await updated();
-    assert.equal(at("current_period_ends_at"), iso(END), label);
-    assert.equal(at("paid_period_ends_at"), null, label);
-  }
-  // A period that costs nothing has a paid invoice of 0.
-  store();
-  state.invoices = [{ status: "paid", amount: 0, start: START, end: END }];
-  await updated();
-  assert.equal(at("paid_period_ends_at"), iso(END));
-});
-
-test("a period that was paid stays paid, and Stripe is not asked again", async () => {
-  store();
-  await updated();
-  state.invoices = "fails";
-  state.asked = [];
-  await updated();
-  await process_("invoice.payment_succeeded", {
-    object: "invoice",
-    parent: { subscription_details: { subscription: "sub_1" } },
-  });
-  assert.equal(at("paid_period_ends_at"), iso(END));
-  assert.equal(state.asked.includes("/v1/invoices"), false);
-});
-
 test("an invoice names its subscription in the old and in the new place", async () => {
   const { readInvoiceSubscriptionId } =
     await import("../../src/modules/billing/server/billingPeriod");
-  const read = (invoice: unknown) =>
+  const idOf = (invoice: unknown) =>
     readInvoiceSubscriptionId(invoice as Stripe.Invoice);
-  assert.equal(read({ subscription: "sub_old" }), "sub_old");
-  assert.equal(read({ subscription: { id: "sub_open" } }), "sub_open");
+  assert.equal(idOf({ subscription: "sub_old" }), "sub_old");
+  assert.equal(idOf({ subscription: { id: "sub_open" } }), "sub_open");
   assert.equal(
-    read({ parent: { subscription_details: { subscription: "sub_new" } } }),
+    idOf({ parent: { subscription_details: { subscription: "sub_new" } } }),
     "sub_new",
   );
-  assert.equal(read({ parent: null }), null);
+  assert.equal(idOf({ parent: null }), null);
 });
 
 test("a payment message without the old field renews the period", async () => {
-  store({
-    current_period_started_at: iso(START - 30 * DAY),
-    current_period_ends_at: iso(START),
-  });
+  storeOver();
   await process_("invoice.paid", {
     object: "invoice",
     parent: { subscription_details: { subscription: "sub_1" } },
   });
   assert.equal(at("current_period_ends_at"), iso(END));
-  assert.equal(at("paid_period_ends_at"), iso(END));
 });
 
 test("a save with an older period never replaces a later one", async () => {
@@ -273,8 +255,6 @@ test("BILLING_PERIOD_DATES=off keeps the previous handling", async () => {
   store();
   await updated();
   assert.equal(at("current_period_ends_at"), null, "no date from the item");
-  assert.equal(at("paid_period_ends_at"), null);
-  assert.equal(state.asked.includes("/v1/invoices"), false);
   state.asked = [];
   await process_("invoice.paid", {
     object: "invoice",
@@ -284,47 +264,219 @@ test("BILLING_PERIOD_DATES=off keeps the previous handling", async () => {
   const billingNow = await status.readWorkspaceBillingStatus(WORKSPACE_ID);
   assert.equal(billingNow?.paidActive, true);
   assert.equal(billingNow?.periodStartedAt, null);
+  assert.equal(billingNow?.periodState, "none");
   assert.deepEqual(state.asked, [], "and Stripe is not asked on demand");
 });
 
-test("the empty period of an existing customer is filled on demand, once", async () => {
+test("the empty period of an existing customer is filled on demand, and then Stripe is left alone", async () => {
   store();
-  const answers = await Promise.all(
-    [1, 2, 3].map(() => status.readWorkspaceBillingStatus(WORKSPACE_ID)),
-  );
-  assert.equal(
-    state.asked.filter((path) => path === "/v1/subscriptions/sub_1").length,
-    1,
-    "of requests at the same moment one asks",
-  );
-  assert.ok(answers.every((answer) => answer?.paidActive));
-  const known = await status.readWorkspaceBillingStatus(WORKSPACE_ID);
+  const known = await read();
   assert.equal(known?.periodStartedAt, iso(START));
   assert.equal(known?.periodEndsAt, iso(END));
   assert.equal(known?.periodState, "current");
   assert.equal(known?.monthlyPriceCents, 19_900);
-  assert.equal(state.asked.length, 2, "one subscription, one invoice list");
+  assert.equal(at("current_period_ends_at"), iso(END));
+  await read();
+  assert.deepEqual(state.asked, [SUBSCRIPTION], "one question in all");
 });
 
-test("asking Stripe never takes access away, and waits 10 minutes after a failure", async () => {
-  store();
-  state.subscription = subscriptionWith({ status: "canceled" });
-  const first = await status.readWorkspaceBillingStatus(WORKSPACE_ID);
-  assert.equal(first?.paidActive, true);
-  assert.equal(row().status, "active");
-  state.asked = [];
-  await status.readWorkspaceBillingStatus(WORKSPACE_ID);
-  assert.deepEqual(state.asked, []);
-  await status.readWorkspaceBillingStatus(
-    WORKSPACE_ID,
-    new Date(Date.now() + 11 * 60 * 1000),
+test("a renewal whose message is late: everybody who asks at that moment gets the new month", async () => {
+  storeOver();
+  // Stripe collects the money about an hour later.
+  state.invoices = [{ status: "draft", amount: 1_990, start: START, end: END }];
+  for (const answer of await Promise.all([read(), read(), read()])) {
+    assert.equal(answer?.periodState, "current");
+    assert.equal(answer?.periodStartedAt, iso(START));
+    assert.equal(answer?.firstPaymentDue, false);
+  }
+  assert.equal(
+    state.asked.includes(INVOICES),
+    false,
+    "a renewal does not look at invoices",
   );
-  assert.equal(state.asked.length, 1);
+});
+
+test("one failed question to Stripe: not known, and the next try asks again at once", async () => {
+  storeOver();
+  const real = state.subscription;
+  state.subscription = "fails";
+  const failed = await read();
+  assert.equal(failed?.periodState, "unknown");
+  assert.equal(failed?.paidActive, true, "the plan keeps its access");
+  state.subscription = real;
+  assert.equal((await read())?.periodState, "current");
+  // Stripe itself has not begun the new period yet.
+  storeOver();
+  state.subscription = subscriptionWith({
+    items: {
+      data: [
+        {
+          id: "si_1",
+          price: { id: PRICE.plusMonth },
+          current_period_start: OVER - 30 * DAY,
+          current_period_end: OVER,
+        },
+      ],
+    },
+  });
+  assert.equal((await read())?.periodState, "unknown");
+});
+
+test("a plan that does not run at Stripe any more gives no new period, and only its message takes access away", async () => {
+  for (const now of ["past_due", "unpaid", "canceled"]) {
+    storeOver();
+    state.subscription = subscriptionWith({ status: now });
+    const answer = await read();
+    assert.equal(answer?.periodState, "stopped", now);
+    assert.equal(answer?.paidActive, true, now);
+    assert.equal(row().status, "active", now);
+    assert.equal(at("current_period_ends_at"), iso(OVER), now);
+  }
+  await updated();
+  assert.equal(row().status, "canceled");
+  assert.equal((await read())?.periodState, "none");
+});
+
+test("without the wish to ask, only the database is read", async () => {
+  storeOver();
+  const quiet = await status.readWorkspaceBillingStatus(
+    WORKSPACE_ID,
+    undefined,
+    { askStripe: false },
+  );
+  assert.equal(quiet?.periodState, "unknown");
+  assert.deepEqual(state.asked, []);
+});
+
+/** The trial ended half an hour ago, and Stripe calls the plan active. */
+const HOUR = 60 * 60;
+const TRIAL_END = NOW - HOUR / 2;
+const FIRST_END = TRIAL_END + 30 * DAY;
+const afterTrial = (fields: Record<string, unknown> = {}) =>
+  store({
+    plan_id: "essential",
+    trial_started_at: iso(TRIAL_END - 7 * DAY),
+    trial_ends_at: iso(TRIAL_END),
+    current_period_started_at: iso(TRIAL_END),
+    current_period_ends_at: iso(FIRST_END),
+    ...fields,
+  });
+/** The trial's own invoice: paid, of 0, with the dates of the trial. */
+const TRIAL_INVOICE = {
+  status: "paid",
+  amount: 0,
+  start: TRIAL_END - 7 * DAY,
+  end: TRIAL_END,
+  created: TRIAL_END - 7 * DAY,
+};
+const first = (more: Partial<Invoice> = {}): Invoice => ({
+  status: "paid",
+  amount: 4_900,
+  start: TRIAL_END,
+  end: FIRST_END,
+  ...more,
+});
+
+test("after a trial, only the paid invoice of the first period is the first payment", async () => {
+  for (const [label, invoices] of Object.entries({
+    "no invoice yet": [TRIAL_INVOICE],
+    "not collected yet": [TRIAL_INVOICE, first({ status: "draft" })],
+    "the payment failed, or there is no card": [
+      TRIAL_INVOICE,
+      first({ status: "open" }),
+    ],
+    "a credit after a change of plan": [
+      TRIAL_INVOICE,
+      first({ start: NOW - 60, total: -3_000 }),
+    ],
+    "Stripe does not answer": "fails" as const,
+  })) {
+    afterTrial();
+    state.invoices = invoices;
+    state.asked = [];
+    for (let i = 0; i < 2; i += 1) {
+      const answer = await read();
+      assert.equal(answer?.firstPaymentDue, true, label);
+      assert.equal(answer?.canPurchase, false, label);
+      assert.equal(answer?.paidActive, true, `${label}: the plan itself runs`);
+      assert.equal(answer?.periodState, "current", label);
+    }
+    assert.equal(at("first_payment_at"), null, label);
+    assert.deepEqual(state.asked, [INVOICES, INVOICES], "asked on each try");
+  }
+});
+
+test("the first payment is remembered, also after Stripe goes away", async () => {
+  for (const [label, invoice] of Object.entries({
+    paid: first(),
+    // A discount code paid for it.
+    "free by a discount": first({ total: 0 }),
+    "a year": first({ amount: 41_160, end: TRIAL_END + 365 * DAY }),
+  })) {
+    afterTrial();
+    state.invoices = [TRIAL_INVOICE, invoice];
+    state.asked = [];
+    assert.equal((await read())?.firstPaymentDue, false, label);
+    assert.ok(row().first_payment_at, label);
+    state.invoices = "fails";
+    assert.equal((await read())?.firstPaymentDue, false, label);
+    assert.deepEqual(state.asked, [INVOICES], `${label}: asked once`);
+  }
+});
+
+test("a renewal after a trial does not ask for a payment, and a new trial does", async () => {
+  // 27 days is shorter than every month.
+  const start = TRIAL_END - 28 * DAY;
+  afterTrial({ trial_ends_at: iso(start) });
+  state.invoices = "fails";
+  assert.equal((await read())?.firstPaymentDue, false);
+  assert.deepEqual(state.asked, []);
+  // A payment from before this trial is not its first payment.
+  afterTrial({ first_payment_at: iso(TRIAL_END - 100 * DAY) });
+  assert.equal((await read())?.firstPaymentDue, true);
+  // Somebody who never had a trial has paid at the checkout.
+  store({
+    current_period_started_at: iso(START),
+    current_period_ends_at: iso(END),
+  });
+  assert.equal((await read())?.firstPaymentDue, false);
+});
+
+test("the end of a trial whose message is late waits for the payment too, also with BILLING_PERIOD_DATES=off", async () => {
+  state.subscription = subscriptionWith({
+    trial_start: TRIAL_END - 7 * DAY,
+    trial_end: TRIAL_END,
+    items: {
+      data: [
+        {
+          id: "si_1",
+          price: { id: PRICE.essentialMonth },
+          current_period_start: TRIAL_END,
+          current_period_end: FIRST_END,
+        },
+      ],
+    },
+  });
+  state.invoices = [TRIAL_INVOICE, first({ status: "draft" })];
+  afterTrial({
+    current_period_started_at: iso(TRIAL_END - 7 * DAY),
+    current_period_ends_at: iso(TRIAL_END),
+  });
+  const waiting = await read();
+  assert.equal(waiting?.periodState, "current");
+  assert.equal(waiting?.firstPaymentDue, true);
+
+  env.BILLING_PERIOD_DATES = "off";
+  afterTrial({ current_period_started_at: null, current_period_ends_at: null });
+  assert.equal((await read())?.firstPaymentDue, true);
+  state.invoices = [TRIAL_INVOICE, first()];
+  assert.equal((await read())?.firstPaymentDue, false);
 });
 
 test("where a plan stands, at the edge of the 7 days and after its end", async () => {
   const at = async (fields: Record<string, unknown>, now: number) => {
-    store({ period_checked_at: iso(now), ...fields });
+    store(fields);
+    state.subscription = "fails";
     return status.readWorkspaceBillingStatus(WORKSPACE_ID, new Date(now * 1e3));
   };
   const period = {

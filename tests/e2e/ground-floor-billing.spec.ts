@@ -552,8 +552,6 @@ test.describe("Ground floor: checkout, plan changes and trials @ground-floor @bi
       return {
         start: seconds("current_period_started_at"),
         end: seconds("current_period_ends_at"),
-        paidStart: seconds("paid_period_started_at"),
-        paidEnd: seconds("paid_period_ends_at"),
       };
     };
     const now = Math.floor(Date.now() / 1000);
@@ -568,42 +566,27 @@ test.describe("Ground floor: checkout, plan changes and trials @ground-floor @bi
     expect((await update(fake.subscriptions.get(subscriptionId))).status).toBe(
       200,
     );
-    expect(await stored()).toEqual({
-      start: past.start,
-      end: past.end,
-      paidStart: past.start,
-      paidEnd: past.end,
-    });
+    expect(await stored()).toEqual(past);
     expect(await access(owner.page, owner.workspaceId)).toMatchObject({
       plan: "plus",
       api: true,
       sql: true,
     });
 
-    // The new period is stored at once, but counts as paid only with its
-    // invoice. The same payment message twice gives the same period.
+    // The new period is stored at once, before its invoice is paid. The same
+    // payment message twice gives the same period.
     const next = { start: past.end, end: past.end + 30 * DAY };
     fake.setSubscription(subscriptionId, { period: next });
     expect((await update(fake.subscriptions.get(subscriptionId))).status).toBe(
       200,
     );
-    expect(await stored()).toEqual({
-      start: next.start,
-      end: next.end,
-      paidStart: past.start,
-      paidEnd: past.end,
-    });
+    expect(await stored()).toEqual(next);
     const invoice = fake.payPeriod(subscriptionId);
     for (let i = 0; i < 2; i += 1) {
       expect(
         (await sendWebhook(owner.page, "invoice.paid", invoice)).status,
       ).toBe(200);
-      expect(await stored()).toEqual({
-        start: next.start,
-        end: next.end,
-        paidStart: next.start,
-        paidEnd: next.end,
-      });
+      expect(await stored()).toEqual(next);
     }
 
     // Eight days after the stored end, the grace is over.

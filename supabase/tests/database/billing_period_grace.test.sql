@@ -44,8 +44,8 @@ select is(public.workspace_has_feature(id, 'rest_api'), paid, 'paid feature: ' |
 select ok(public.subscription_period_is_current(null), 'no end is current');
 select is(
   (select count(*)::int from information_schema.columns where table_schema = 'public' and table_name = 'workspace_subscriptions'
-   and column_name in ('period_from_item', 'paid_period_started_at', 'paid_period_ends_at', 'period_checked_at')),
-  4, 'the row can say where its dates come from and what is paid'
+   and column_name in ('period_from_item', 'first_payment_at')),
+  2, 'the row can say where its dates come from and when the first payment was known'
 );
 
 select * from finish();

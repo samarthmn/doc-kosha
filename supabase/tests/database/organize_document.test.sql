@@ -93,6 +93,35 @@ select is(pg_temp.line('d1', 'Blocked', path => array['Made for it', 'Deeper'], 
 select is(pg_temp.state(), (select s from with_lease), 'takes the folders back');
 drop trigger block_line on public.documents;
 
+-- The right goes while the line is at work, as when it waits for another line.
+insert into auth.users (
+  instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+  raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
+  confirmation_token, email_change, email_change_token_new, recovery_token
+)
+values (
+  '00000000-0000-0000-0000-000000000000', '8d000000-0000-4000-8000-000000000003',
+  'authenticated', 'authenticated', 'organize-editor@example.test', '', now(),
+  '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, now(), now(), '', '', '', ''
+);
+insert into public.workspace_members (workspace_id, user_id, documents_access, data_rooms_access_all)
+values ('8d000000-0000-4000-8000-0000000000a1', '8d000000-0000-4000-8000-000000000003', 'none', 'editor');
+create function pg_temp.revoke() returns trigger language plpgsql as $$
+begin
+  if new.name = 'Too late' then
+    update public.workspace_members set data_rooms_access_all = 'viewer'
+    where user_id = '8d000000-0000-4000-8000-000000000003';
+  end if;
+  return new;
+end;
+$$;
+create trigger revoke_in_between after insert on public.folders for each row execute function pg_temp.revoke();
+select is(pg_temp.line('d1', 'Mine', path => array['Too late'], move => true, who => '8d000000-0000-4000-8000-000000000003')->>'code', 'FORBIDDEN', 'an editor whose right went meanwhile is refused');
+select is(pg_temp.state(), (select s from with_lease), 'with no new name, place or folder');
+drop trigger revoke_in_between on public.folders;
+select is(pg_temp.line('d2', 'Still mine', who => '8d000000-0000-4000-8000-000000000003')->>'ok', 'true', 'an editor who has the right is not refused');
+update public.documents set title = 'copy.pdf' where id = '8d000000-0000-4000-8000-0000000000d2';
+
 -- Done, once ---------------------------------------------------------------------------------
 
 create temporary table done on commit drop as
@@ -108,7 +137,7 @@ select is(
     public.document_version_ref('8d000000-0000-4000-8000-0000000000a1', '8d000000-0000-4000-8000-0000000000d1', 'workspaces/o/1.pdf'),
     'scan0042.pdf', null, 'Lease 2026', true, null, array['Leases', 'Signed'])->>'changed',
   'false', 'the same request again changes nothing');
-select is((select count(*)::int from public.folders where name = 'Signed'), 1, 'and makes no second folder');
+select is((select count(*)::int from public.folders where name = 'Signed' and workspace_id = '8d000000-0000-4000-8000-0000000000a1'), 1, 'and makes no second folder');
 select is(
   (select string_agg(public.audit_event_action(event_type, resource_type, metadata), ', ' order by public.audit_event_action(event_type, resource_type, metadata))
    from public.audit_events where document_id = '8d000000-0000-4000-8000-0000000000d1' and event_type = 'update'),
