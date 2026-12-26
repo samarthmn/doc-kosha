@@ -1,11 +1,7 @@
 import Stripe from "stripe";
 
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
-import type {
-  Tables,
-  TablesInsert,
-  TablesUpdate,
-} from "@/types/generated/supabase";
+import type { TablesInsert, TablesUpdate } from "@/types/generated/supabase";
 import {
   BillingInterval,
   PaidPlanId,
@@ -14,6 +10,17 @@ import {
 } from "../types";
 import { StripeMode, getPlanIntervalFromPriceId } from "../stripePriceIds";
 import { syncWorkspaceDataRoomLimits } from "../workspaceLimitEnforcer";
+import {
+  hasSamePeriod,
+  readItemPeriod,
+  readStoredPeriod,
+  readSubscriptionPeriod,
+  usesBillingPeriodDates,
+  type SubscriptionPayload,
+  type SubscriptionRow,
+  type SubscriptionUpdate,
+} from "./billingPeriod";
+import { announceSubscriptionChange } from "./subscriptionChange";
 
 const toIso = (unixSeconds?: number | null) =>
   unixSeconds ? new Date(unixSeconds * 1000).toISOString() : null;
@@ -68,25 +75,17 @@ export const buildWorkspaceSubscriptionPayload = (
   workspaceId: string,
   subscription: Stripe.Subscription,
   mode: StripeMode,
-): TablesInsert<"workspace_subscriptions"> => {
+): SubscriptionPayload => {
   const { planId, interval } = resolvePlanAndInterval(subscription, mode);
 
   const trialStartedAt = toIso(subscription.trial_start);
   const trialEndsAt = toIso(subscription.trial_end);
   const nowIso = new Date().toISOString();
 
-  const currentPeriodStart =
-    (
-      subscription as Stripe.Subscription & {
-        current_period_start?: number;
-      }
-    ).current_period_start ?? null;
-  const currentPeriodEnd =
-    (
-      subscription as Stripe.Subscription & {
-        current_period_end?: number;
-      }
-    ).current_period_end ?? null;
+  const ownPeriod = readSubscriptionPeriod(subscription);
+  const itemPeriod = usesBillingPeriodDates()
+    ? readItemPeriod(subscription)
+    : null;
 
   return {
     workspace_id: workspaceId,
@@ -102,42 +101,68 @@ export const buildWorkspaceSubscriptionPayload = (
     trial_started_at: trialStartedAt,
     trial_ends_at: trialEndsAt,
     trial_used_at: trialStartedAt ?? null,
-    current_period_started_at: toIso(currentPeriodStart),
-    current_period_ends_at: toIso(currentPeriodEnd),
+    current_period_started_at: toIso(itemPeriod?.start ?? ownPeriod.start),
+    current_period_ends_at: toIso(itemPeriod?.end ?? ownPeriod.end),
+    // Earlier versions of the app would have left these dates empty.
+    period_from_item: itemPeriod !== null && ownPeriod.end === null,
     cancel_at_period_end: subscription.cancel_at_period_end ?? false,
     updated_at: nowIso,
   };
 };
 
+const MAX_SAVE_ATTEMPTS = 5;
+
+/** The generated types do not know the period columns yet. */
+const asInsert = (
+  payload: SubscriptionPayload,
+): TablesInsert<"workspace_subscriptions"> => payload;
+const asUpdate = (
+  update: SubscriptionUpdate,
+): TablesUpdate<"workspace_subscriptions"> => update;
+
+/**
+ * Whether the row already has a later period of the same subscription. A
+ * subscription's periods only move forward, so the payload is then outdated.
+ */
+const isOutdatedPeriod = (
+  payload: SubscriptionPayload,
+  stored: SubscriptionRow,
+): boolean => {
+  if (payload.provider_subscription_id !== stored.provider_subscription_id) {
+    return false;
+  }
+  const next = readStoredPeriod(payload);
+  const current = readStoredPeriod(stored);
+  return next !== null && current !== null && next.start < current.start;
+};
+
+/**
+ * Saves a subscription the caller just read from or changed at Stripe, and
+ * returns the stored row. A row that already has a later period is kept.
+ */
 export const upsertWorkspaceSubscription = async (
-  payload:
-    | TablesInsert<"workspace_subscriptions">
-    | TablesUpdate<"workspace_subscriptions">,
-) => {
-  const admin = createSupabaseServiceClient();
-  const { data, error } = await admin
-    .from("workspace_subscriptions")
-    .upsert(payload as TablesInsert<"workspace_subscriptions">, {
-      onConflict: "workspace_id",
-    })
-    .select("*")
-    .maybeSingle();
-  if (error) {
-    throw error;
-  }
-  if (data?.workspace_id && data?.plan_id) {
-    await syncWorkspaceDataRoomLimits(
-      data.workspace_id,
-      data.plan_id as PlanId,
+  payload: SubscriptionPayload,
+): Promise<SubscriptionRow | null> => {
+  for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt += 1) {
+    const previous = await readWorkspaceSubscription(payload.workspace_id);
+    if (previous && isOutdatedPeriod(payload, previous)) return previous;
+
+    const isNewPeriod = !previous || !hasSamePeriod(payload, previous);
+    const saved = await saveWorkspaceSubscriptionIfUnchanged(
+      isNewPeriod && usesBillingPeriodDates()
+        ? { ...payload, period_checked_at: null }
+        : payload,
+      previous,
     );
+    if (saved) return saved;
   }
-  return data;
+  throw new Error("The workspace subscription kept changing while saving");
 };
 
 /** The stored subscription row. Throws when it cannot be read. */
 export const readWorkspaceSubscription = async (
   workspaceId: string,
-): Promise<Tables<"workspace_subscriptions"> | null> => {
+): Promise<SubscriptionRow | null> => {
   const { data, error } = await createSupabaseServiceClient()
     .from("workspace_subscriptions")
     .select("*")
@@ -149,22 +174,22 @@ export const readWorkspaceSubscription = async (
 
 /**
  * Saves the payload only if the row is still the one that was read (null: no
- * row yet). Returns null when it changed meanwhile, so the caller can decide
- * again.
+ * row yet), and tells the add-on what changed. Returns null when the row
+ * changed meanwhile, so the caller can decide again.
  */
 export const saveWorkspaceSubscriptionIfUnchanged = async (
-  payload: TablesInsert<"workspace_subscriptions">,
-  previous: Tables<"workspace_subscriptions"> | null,
-): Promise<Tables<"workspace_subscriptions"> | null> => {
+  payload: SubscriptionPayload,
+  previous: SubscriptionRow | null,
+): Promise<SubscriptionRow | null> => {
   const table = createSupabaseServiceClient().from("workspace_subscriptions");
   const { data, error } = previous
     ? await table
-        .update(payload)
+        .update(asInsert(payload))
         .eq("workspace_id", previous.workspace_id)
         .eq("updated_at", previous.updated_at)
         .select("*")
         .maybeSingle()
-    : await table.insert(payload).select("*").maybeSingle();
+    : await table.insert(asInsert(payload)).select("*").maybeSingle();
   if (error) {
     const UNIQUE_VIOLATION = "23505";
     if (!previous && error.code === UNIQUE_VIOLATION) return null;
@@ -175,7 +200,29 @@ export const saveWorkspaceSubscriptionIfUnchanged = async (
       data.workspace_id,
       data.plan_id as PlanId,
     );
+    announceSubscriptionChange(previous, data);
   }
+  return data;
+};
+
+/**
+ * Marks the row as being checked against Stripe. Of several requests that
+ * read the same row only one gets it back; the others get null.
+ */
+export const claimSubscriptionPeriodCheck = async (
+  row: SubscriptionRow,
+  now: Date,
+): Promise<SubscriptionRow | null> => {
+  const checkedAt = row.period_checked_at ?? null;
+  const { data, error } = await createSupabaseServiceClient()
+    .from("workspace_subscriptions")
+    .update(asUpdate({ period_checked_at: now.toISOString() }))
+    .eq("workspace_id", row.workspace_id)
+    .eq("updated_at", row.updated_at)
+    .filter("period_checked_at", checkedAt ? "eq" : "is", checkedAt)
+    .select("*")
+    .maybeSingle();
+  if (error) throw error;
   return data;
 };
 

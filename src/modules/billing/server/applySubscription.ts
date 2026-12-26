@@ -1,15 +1,13 @@
 import type Stripe from "stripe";
 
-import type { Tables } from "@/types/generated/supabase";
 import type { StripeMode } from "../stripePriceIds";
+import { readPeriodPayment, type SubscriptionRow } from "./billingPeriod";
 import { isLiveSubscription, retrieveSubscription } from "./openSubscriptions";
 import {
   buildWorkspaceSubscriptionPayload,
   readWorkspaceSubscription,
   saveWorkspaceSubscriptionIfUnchanged,
 } from "./subscriptionSync";
-
-type SubscriptionRow = Tables<"workspace_subscriptions">;
 
 type BillingPeriod = {
   current_period_start?: number;
@@ -81,8 +79,9 @@ type AppliedSubscription = {
 /**
  * Saves a subscription Stripe reported, when it is the workspace's own. A
  * message about any other subscription changes nothing, and repeating one is
- * harmless. If the row changes while a message is handled, the decision is
- * made again from the new row.
+ * harmless. Stripe is asked after the row was read, and if the row changes
+ * while a message is handled, the decision is made again from the new row. So
+ * a late message never replaces a newer plan or period.
  */
 export const applyReportedSubscription = async (args: {
   stripe: Stripe;
@@ -105,8 +104,13 @@ export const applyReportedSubscription = async (args: {
       return { applied: false, previous, saved: previous };
     }
 
+    const payload = buildWorkspaceSubscriptionPayload(
+      workspaceId,
+      current,
+      mode,
+    );
     const saved = await saveWorkspaceSubscriptionIfUnchanged(
-      buildWorkspaceSubscriptionPayload(workspaceId, current, mode),
+      { ...payload, ...(await readPeriodPayment(stripe, payload, previous)) },
       previous,
     );
     if (saved) return { applied: true, previous, saved };
