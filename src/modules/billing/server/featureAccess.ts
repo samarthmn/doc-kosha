@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import {
-  aiProcessingEnabled,
-  mcpAccessEnabled,
+  aiProcessingEnabledFor,
+  aiProcessingOpenToEveryone,
+  mcpAccessEnabledFor,
+  mcpAccessOpenToEveryone,
   restApiEnabled,
 } from "@/lib/featureSwitches";
 import type { createSupabaseServerClient } from "@/lib/supabase/serverClient";
@@ -22,8 +24,9 @@ import { isPaidFeatureInstalled } from "../installedFeatures";
  *   subscription inside its period, not a trial).
  * - `installed`: Core serves the feature itself, or the linked add-on's
  *   manifest lists its key.
- * - `enabled`: the feature's server switch is on; a feature without a switch
- *   is always enabled.
+ * - `enabled`: the feature's server switch is on for this workspace (for
+ *   everyone, or for named workspaces of which this is one); a feature without
+ *   a switch is always enabled.
  * - `allowed`: all three. Only `allowed` permits the feature.
  */
 export type FeatureAccess = {
@@ -40,31 +43,63 @@ const NO_FEATURE_ACCESS: FeatureAccess = Object.freeze({
   allowed: false,
 });
 
+type FeatureSwitch = {
+  /** On for this workspace. */
+  enabledFor: (workspaceId: string | null | undefined) => boolean;
+  /** On for every workspace. */
+  openToEveryone: () => boolean;
+};
+
 // The server switch behind each paid feature (src/lib/featureSwitches.ts).
 // null: the feature has no switch and is always enabled.
-const FEATURE_SWITCHES: Readonly<Record<PaidFeature, (() => boolean) | null>> =
-  {
-    audit_export: null,
-    rest_api: restApiEnabled,
-    mcp_access: mcpAccessEnabled,
-    ai_processing: aiProcessingEnabled,
-  };
+const FEATURE_SWITCHES: Readonly<Record<PaidFeature, FeatureSwitch | null>> = {
+  audit_export: null,
+  rest_api: { enabledFor: restApiEnabled, openToEveryone: restApiEnabled },
+  mcp_access: {
+    enabledFor: mcpAccessEnabledFor,
+    openToEveryone: mcpAccessOpenToEveryone,
+  },
+  ai_processing: {
+    enabledFor: aiProcessingEnabledFor,
+    openToEveryone: aiProcessingOpenToEveryone,
+  },
+};
 
-/**
- * True when the feature's server switch is on, or the feature has no switch.
- * An unknown feature, or a switch that cannot be read, gives false.
- */
-export const isPaidFeatureEnabled = (feature: string): boolean => {
+const readFeatureSwitch = (
+  feature: string,
+  read: (featureSwitch: FeatureSwitch) => boolean,
+): boolean => {
   if (!isPaidFeature(feature)) return false;
   const featureSwitch = FEATURE_SWITCHES[feature];
   if (featureSwitch === null) return true;
   try {
-    return featureSwitch();
+    return read(featureSwitch);
   } catch (err) {
     console.error("[feature] feature switch could not be read", err);
     return false;
   }
 };
+
+/**
+ * True when the feature's server switch is on for this workspace, or the
+ * feature has no switch. An unknown feature, or a switch that cannot be read,
+ * gives false; so does a switch open to named workspaces only when the
+ * workspace is missing, malformed or not named.
+ */
+export const isPaidFeatureEnabled = (
+  feature: string,
+  workspaceId: string | null | undefined,
+): boolean =>
+  readFeatureSwitch(feature, ({ enabledFor }) => enabledFor(workspaceId));
+
+/**
+ * True when the feature's server switch is on for every workspace, or the
+ * feature has no switch. Price lists and anything else that speaks to everyone
+ * ask this: a feature open to named workspaces only is not announced, not even
+ * to those workspaces.
+ */
+export const isPaidFeatureOpenToEveryone = (feature: string): boolean =>
+  readFeatureSwitch(feature, ({ openToEveryone }) => openToEveryone());
 
 export type FeatureAccessCheckDeps = {
   hasWorkspaceFeature?: typeof hasWorkspaceFeature;
@@ -93,7 +128,7 @@ export async function getFeatureAccess(
   let enabled = false;
   try {
     installed = checkInstalled(feature) === true;
-    enabled = checkEnabled(feature) === true;
+    enabled = checkEnabled(feature, workspaceId) === true;
   } catch (err) {
     console.error("[feature] feature installation or switch check failed", err);
     installed = false;
@@ -121,8 +156,15 @@ export type WorkspaceFeatureAccess = {
   entitled: boolean;
   /** The feature is installed in this build (Core or the add-on serves it). */
   installed: boolean;
-  /** The feature's server switch is on (features without a switch: true). */
+  /**
+   * The feature's server switch is on for this workspace (features without a
+   * switch: true).
+   */
   enabled: boolean;
+  /**
+   * The switch is on for every workspace, so a plan list may name the feature.
+   */
+  openToEveryone: boolean;
   /** The signed-in user owns the workspace. */
   isOwner: boolean;
 };
@@ -200,6 +242,7 @@ export async function handleWorkspaceFeaturesRequest(
               entitled: access.eligible,
               installed: access.installed,
               enabled: access.enabled,
+              openToEveryone: isPaidFeatureOpenToEveryone(feature),
               isOwner,
             },
           ];

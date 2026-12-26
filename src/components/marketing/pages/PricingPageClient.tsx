@@ -33,7 +33,10 @@ const freePlanId: PlanId = "free";
 
 interface PricingPageClientProps {
   initialPrices: DisplayPrices;
-  /** Paid features whose add-on this build has installed (server decision). */
+  /**
+   * Paid features this build has installed and offers to every workspace
+   * (server decision).
+   */
   installedPaidFeatures?: readonly PaidFeature[];
 }
 

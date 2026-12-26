@@ -11,7 +11,8 @@ import type { PlanId } from "@/modules/billing/types";
 
 // What the pricing page and the plan picker list for paid features. A feature
 // is listed on a plan only when the server reports its add-on installed and
-// the catalogue (the mirror of plan_features, which the entitlement check
+// its switch on for every workspace (not only for named ones), and the
+// catalogue (the mirror of plan_features, which the entitlement check
 // reads) includes it in that plan. A plan with a trial says under each feature
 // whether the trial includes it, as the entitlement check treats a trial: a
 // paid-only feature is not included. A plan without a trial shows no note.
@@ -32,11 +33,11 @@ const trialNoteFor = (planId: PlanId, feature: PaidFeature): string | null => {
 
 export const listedPaidFeatures = (
   planId: PlanId,
-  installed: readonly string[],
+  offered: readonly string[],
 ): readonly ListedPaidFeature[] =>
   PAID_FEATURE_KEYS.filter(
     (feature) =>
-      installed.includes(feature) && planIncludesFeature(planId, feature),
+      offered.includes(feature) && planIncludesFeature(planId, feature),
   ).map((feature) => ({
     key: feature,
     name: PAID_FEATURES[feature].name,

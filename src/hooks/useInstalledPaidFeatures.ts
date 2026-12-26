@@ -8,29 +8,38 @@ import {
   type PaidFeature,
 } from "@/modules/billing/features";
 
-// Which paid features are installed and switched on in this build, as the
-// server reports it in GET /api/billing/features. Plan lists use it so they
-// never advertise a feature the build cannot serve or the server has turned
-// off. Any failure answers "none".
+// Which paid features are installed in this build and switched on, as the
+// server reports it in GET /api/billing/features. Any failure answers "none".
+// - `installed`: on for this workspace. Screens use it to show the add-on's
+//   controls.
+// - `listed`: on for every workspace. Plan lists use it, so they never
+//   advertise a feature the build cannot serve, the server has turned off, or
+//   only some workspaces have.
 
 const ResponseSchema = z.object({
   features: z.record(
     z.string(),
-    z.object({ installed: z.boolean(), enabled: z.boolean() }),
+    z.object({
+      installed: z.boolean(),
+      enabled: z.boolean(),
+      openToEveryone: z.boolean().default(false),
+    }),
   ),
 });
 
-const NONE: readonly PaidFeature[] = [];
-
-type UseInstalledPaidFeaturesResult = {
+type PaidFeatureLists = {
   installed: readonly PaidFeature[];
+  listed: readonly PaidFeature[];
+};
+
+type UseInstalledPaidFeaturesResult = PaidFeatureLists & {
   isLoading: boolean;
 };
 
-type LoadedState = {
-  workspaceId: string;
-  installed: readonly PaidFeature[];
-};
+type LoadedState = PaidFeatureLists & { workspaceId: string };
+
+const NONE: readonly PaidFeature[] = [];
+const NO_LISTS: PaidFeatureLists = { installed: NONE, listed: NONE };
 
 export const useInstalledPaidFeatures = (
   workspaceId: string | null | undefined,
@@ -41,7 +50,7 @@ export const useInstalledPaidFeatures = (
     if (!workspaceId) return;
     const controller = new AbortController();
     const load = async () => {
-      let installed: readonly PaidFeature[] = NONE;
+      let lists: PaidFeatureLists = NO_LISTS;
       try {
         const params = new URLSearchParams({ workspaceId });
         const res = await fetch(`/api/billing/features?${params.toString()}`, {
@@ -52,26 +61,37 @@ export const useInstalledPaidFeatures = (
         if (res.ok) {
           const parsed = ResponseSchema.safeParse(await res.json());
           if (parsed.success) {
-            installed = PAID_FEATURE_KEYS.filter(
+            const { features } = parsed.data;
+            const installed = PAID_FEATURE_KEYS.filter(
               (feature) =>
-                parsed.data.features[feature]?.installed === true &&
-                parsed.data.features[feature]?.enabled === true,
+                features[feature]?.installed === true &&
+                features[feature]?.enabled === true,
             );
+            lists = {
+              installed,
+              listed: installed.filter(
+                (feature) => features[feature]?.openToEveryone === true,
+              ),
+            };
           }
         }
       } catch (err) {
         if (controller.signal.aborted) return;
         console.warn("[billing] failed to load installed paid features", err);
       }
-      if (!controller.signal.aborted) setLoaded({ workspaceId, installed });
+      if (!controller.signal.aborted) setLoaded({ workspaceId, ...lists });
     };
     void load();
     return () => controller.abort();
   }, [workspaceId]);
 
-  if (!workspaceId) return { installed: NONE, isLoading: false };
+  if (!workspaceId) return { ...NO_LISTS, isLoading: false };
   if (loaded?.workspaceId !== workspaceId) {
-    return { installed: NONE, isLoading: true };
+    return { ...NO_LISTS, isLoading: true };
   }
-  return { installed: loaded.installed, isLoading: false };
+  return {
+    installed: loaded.installed,
+    listed: loaded.listed,
+    isLoading: false,
+  };
 };

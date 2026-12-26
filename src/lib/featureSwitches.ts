@@ -3,12 +3,11 @@ import "server-only";
 import { serverEnv } from "@/lib/env";
 
 /**
- * Server-only off switches for the paths changed in Sprint 3, and the paid
- * feature switches of Pre-AI. Each Sprint 3 switch keeps the previous path
- * available for one release. An unset or unknown value always means the
- * default, so a typo never weakens or breaks a path, and never turns on a
- * feature that is off by default. Rollback must keep access restrictions: the
- * legacy paths enforce them too.
+ * Server-only switches: off switches that keep a changed path's previous
+ * behaviour available for one release, and the paid feature switches. An unset
+ * or unknown value always means the default, so a typo never weakens or breaks
+ * a path, and never turns on a feature that is off by default. Rollback must
+ * keep access restrictions: the legacy paths enforce them too.
  */
 
 export const PUBLIC_LINK_ACCESS_DECISION_MODES = ["shared", "legacy"] as const;
@@ -43,13 +42,24 @@ export const REST_API_MODES = ["on", "off"] as const;
 export type RestApiMode = (typeof REST_API_MODES)[number];
 export const DEFAULT_REST_API_MODE: RestApiMode = "on";
 
-export const MCP_ACCESS_MODES = ["off", "on"] as const;
+export const MCP_ACCESS_MODES = ["off", "named", "on"] as const;
 export type McpAccessMode = (typeof MCP_ACCESS_MODES)[number];
 export const DEFAULT_MCP_ACCESS_MODE: McpAccessMode = "off";
 
-export const AI_PROCESSING_MODES = ["off", "on"] as const;
+export const AI_PROCESSING_MODES = ["off", "named", "on"] as const;
 export type AiProcessingMode = (typeof AI_PROCESSING_MODES)[number];
 export const DEFAULT_AI_PROCESSING_MODE: AiProcessingMode = "off";
+
+export const BILLING_PERIOD_DATES_MODES = ["on", "off"] as const;
+export type BillingPeriodDatesMode =
+  (typeof BILLING_PERIOD_DATES_MODES)[number];
+export const DEFAULT_BILLING_PERIOD_DATES_MODE: BillingPeriodDatesMode = "on";
+
+export const MEMBER_ACCESS_WRITES_MODES = ["session", "service"] as const;
+export type MemberAccessWritesMode =
+  (typeof MEMBER_ACCESS_WRITES_MODES)[number];
+export const DEFAULT_MEMBER_ACCESS_WRITES_MODE: MemberAccessWritesMode =
+  "session";
 
 const pickMode = <T extends string>(
   value: string | undefined,
@@ -147,19 +157,64 @@ export const restApiMode = (): RestApiMode =>
 
 export const restApiEnabled = (): boolean => restApiMode() === "on";
 
+const WORKSPACE_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// The last list that was reported as malformed, so one mistake is logged once
+// per process and not on every request.
+let reportedNamedWorkspaces: string | null = null;
+
 /**
- * `MCP_ACCESS`: `off` (default) refuses MCP access for every workspace; `on`
- * allows it for eligible workspaces when its add-on is installed.
+ * `AI_NAMED_WORKSPACES`: the workspaces for which a switch set to `named` is
+ * on. Ids are separated by commas or white space. An entry that is not a whole
+ * workspace id names nobody and leaves the other entries as they are; there is
+ * no wildcard, and an empty list names nobody. Server-only: the list is never
+ * part of an answer.
+ */
+const isNamedWorkspace = (workspaceId: string | null | undefined): boolean => {
+  const wanted = workspaceId?.toLowerCase();
+  if (!wanted || !WORKSPACE_ID_PATTERN.test(wanted)) return false;
+
+  const raw = serverEnv.AI_NAMED_WORKSPACES ?? "";
+  const entries = raw
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter((entry) => entry.length > 0);
+  const ids = entries.filter((entry) => WORKSPACE_ID_PATTERN.test(entry));
+  if (ids.length < entries.length && reportedNamedWorkspaces !== raw) {
+    reportedNamedWorkspaces = raw;
+    console.warn(
+      `[feature] AI_NAMED_WORKSPACES: ${entries.length - ids.length} of ${entries.length} entries are not workspace ids and are ignored`,
+    );
+  }
+  return ids.includes(wanted);
+};
+
+/**
+ * `MCP_ACCESS`: `off` (default) refuses MCP access for every workspace;
+ * `named` allows it only for the workspaces in `AI_NAMED_WORKSPACES`; `on`
+ * allows it for every workspace. The workspace must also be eligible and the
+ * add-on installed.
  */
 export const mcpAccessMode = (): McpAccessMode =>
   pickMode(serverEnv.MCP_ACCESS, MCP_ACCESS_MODES, DEFAULT_MCP_ACCESS_MODE);
 
-export const mcpAccessEnabled = (): boolean => mcpAccessMode() === "on";
+/** On for everyone. False for `named`. */
+export const mcpAccessOpenToEveryone = (): boolean => mcpAccessMode() === "on";
+
+/** On for this workspace. Without a workspace id, only `on` counts. */
+export const mcpAccessEnabledFor = (
+  workspaceId: string | null | undefined,
+): boolean =>
+  mcpAccessOpenToEveryone() ||
+  (mcpAccessMode() === "named" && isNamedWorkspace(workspaceId));
 
 /**
  * `AI_PROCESSING`: `off` (default) refuses AI document processing for every
- * workspace; `on` allows it for eligible workspaces when its add-on is
- * installed. It does not affect the REST API.
+ * workspace; `named` allows it only for the workspaces in
+ * `AI_NAMED_WORKSPACES`; `on` allows it for every workspace. The workspace
+ * must also be eligible and the add-on installed. It does not affect the REST
+ * API.
  */
 export const aiProcessingMode = (): AiProcessingMode =>
   pickMode(
@@ -168,7 +223,45 @@ export const aiProcessingMode = (): AiProcessingMode =>
     DEFAULT_AI_PROCESSING_MODE,
   );
 
-export const aiProcessingEnabled = (): boolean => aiProcessingMode() === "on";
+/** On for everyone. False for `named`. */
+export const aiProcessingOpenToEveryone = (): boolean =>
+  aiProcessingMode() === "on";
+
+/** On for this workspace. Without a workspace id, only `on` counts. */
+export const aiProcessingEnabledFor = (
+  workspaceId: string | null | undefined,
+): boolean =>
+  aiProcessingOpenToEveryone() ||
+  (aiProcessingMode() === "named" && isNamedWorkspace(workspaceId));
+
+/**
+ * `BILLING_PERIOD_DATES`: `on` (default) reads and stores the billing period
+ * of each paid subscription; `off` keeps the previous handling of the period.
+ */
+export const billingPeriodDatesMode = (): BillingPeriodDatesMode =>
+  pickMode(
+    serverEnv.BILLING_PERIOD_DATES,
+    BILLING_PERIOD_DATES_MODES,
+    DEFAULT_BILLING_PERIOD_DATES_MODE,
+  );
+
+export const usesBillingPeriodDates = (): boolean =>
+  billingPeriodDatesMode() === "on";
+
+/**
+ * `MEMBER_ACCESS_WRITES`: `session` (default) writes changes to a member's
+ * access with the session of the person who makes them, so the audit log names
+ * that person; `service` keeps the previous writes with the service client.
+ */
+export const memberAccessWritesMode = (): MemberAccessWritesMode =>
+  pickMode(
+    serverEnv.MEMBER_ACCESS_WRITES,
+    MEMBER_ACCESS_WRITES_MODES,
+    DEFAULT_MEMBER_ACCESS_WRITES_MODE,
+  );
+
+export const usesSessionForMemberAccessWrites = (): boolean =>
+  memberAccessWritesMode() === "session";
 
 /**
  * `STAGING_JOB_OPERATORS`: the emails or user ids allowed to use the job time

@@ -74,13 +74,41 @@ Stripe's optional variables are `STRIPE_MODE` (one of `local`, `staging`,
 Three optional server-only switches control the paid features of the REST API,
 MCP and AI processing. They are read in `src/lib/featureSwitches.ts`. Values
 are case-insensitive; an unset, empty or unknown value means the default, so a
-typo never turns a feature on.
+typo never turns on a feature that is off by default.
 
-| Variable        | Values      | Default | Effect when off                                                                |
-| --------------- | ----------- | ------- | ------------------------------------------------------------------------------ |
-| `REST_API`      | `on`, `off` | `on`    | Every REST API request is refused for every workspace, existing keys included. |
-| `MCP_ACCESS`    | `off`, `on` | `off`   | MCP access is refused for every workspace.                                     |
-| `AI_PROCESSING` | `off`, `on` | `off`   | AI document processing is refused for every workspace.                         |
+| Variable        | Values               | Default | Effect when off                                                                |
+| --------------- | -------------------- | ------- | ------------------------------------------------------------------------------ |
+| `REST_API`      | `on`, `off`          | `on`    | Every REST API request is refused for every workspace, existing keys included. |
+| `MCP_ACCESS`    | `off`, `named`, `on` | `off`   | MCP access is refused for every workspace.                                     |
+| `AI_PROCESSING` | `off`, `named`, `on` | `off`   | AI document processing is refused for every workspace.                         |
+
+### Named workspaces
+
+`MCP_ACCESS` and `AI_PROCESSING` can be opened to a few workspaces before
+everyone gets them. With `named`, the feature is on only for the workspaces in
+`AI_NAMED_WORKSPACES`, and off for all others. One list serves both switches,
+and each switch has its own value.
+
+```bash
+AI_PROCESSING=named
+MCP_ACCESS=off
+AI_NAMED_WORKSPACES=6f1d2c3b-4a59-4e68-8f70-1a2b3c4d5e6f,0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+```
+
+- Write whole workspace ids, separated by commas. Spaces and line breaks also
+  separate them.
+- An entry that is not a workspace id is ignored, and the server log says how
+  many were. The other entries still count. There is no wildcard, and an empty
+  list names nobody.
+- The list has no effect with `off` or `on`.
+- The list stays on the server. The app tells a member only whether a feature
+  is on in their own workspace and whether it is open to every workspace.
+- The pricing page and the plan picker list a feature only when its switch is
+  `on`, also in a named workspace.
+- The values are read when the server starts, so a change needs a restart or a
+  new deployment.
+
+### When a feature is allowed
 
 A switch alone never grants a feature. The server allows a paid feature only
 when all three of these hold:
@@ -92,12 +120,25 @@ when all three of these hold:
   included during an Essential trial.
 - **Installed:** the linked add-on lists the feature in its manifest. Core
   alone installs none of them.
-- **Enabled:** its switch is on. Audit log export has no switch.
+- **Enabled:** its switch is on for the workspace. Audit log export has no
+  switch.
 
 The switches are independent: `AI_PROCESSING=off` does not affect the REST
 API, and `REST_API=off` does not affect audit log export. In the app, a
-switched-off feature shows a short note that it is turned off, never an
-upgrade prompt.
+feature that is off for the workspace is hidden or shows a short note that it
+is turned off, never an upgrade prompt.
+
+## Off switches for changed paths
+
+Some changes keep their previous behavior available for one release. These
+optional server-only switches are read in `src/lib/featureSwitches.ts` too. An
+unset, empty or unknown value means the default. `env.example` lists all of
+them.
+
+| Variable               | Values               | Default   | Effect of the previous value                                                                                                                      |
+| ---------------------- | -------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BILLING_PERIOD_DATES` | `on`, `off`          | `on`      | `off` keeps the previous handling of a paid subscription's billing period instead of reading and storing it.                                      |
+| `MEMBER_ACCESS_WRITES` | `session`, `service` | `session` | `service` writes changes to a member's access from the server instead of as the person who makes them, so the audit log may not name that person. |
 
 ## Custom domains
 

@@ -137,8 +137,9 @@ export const PlanPickerSection: React.FC<PlanPickerSectionProps> = ({
   const [planPrices, setPlanPrices] = useState<DisplayPrices | null>(null);
   const [isLoadingPrices, setIsLoadingPrices] = useState(true);
   // Paid features are listed only when the server reports their add-on
-  // installed, so no plan advertises something this build cannot serve.
-  const { installed: installedPaidFeatures, isLoading: isLoadingPaidFeatures } =
+  // installed and open to every workspace, so no plan advertises something
+  // this build cannot serve or that is not offered to everyone yet.
+  const { listed: offeredPaidFeatures, isLoading: isLoadingPaidFeatures } =
     useInstalledPaidFeatures(workspaceId);
   const isLoadingPlans = isLoadingPrices || isLoadingPaidFeatures;
   const [savingPlanId, setSavingPlanId] = useState<PlanId | null>(null);
@@ -486,7 +487,7 @@ export const PlanPickerSection: React.FC<PlanPickerSectionProps> = ({
         changeDirection={changeDirection}
         isLoading={savingPlanId === planId}
         disabledReason={disabledReason}
-        paidFeatures={listedPaidFeatures(planId, installedPaidFeatures)}
+        paidFeatures={listedPaidFeatures(planId, offeredPaidFeatures)}
         onSelect={handlePlanSelection}
       />
     );

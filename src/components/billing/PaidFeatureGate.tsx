@@ -27,8 +27,9 @@ export type PaidFeatureGateView =
   /** Render nothing: loading, error, or the add-on is not installed. */
   | "hidden"
   /**
-   * The feature is switched off on this server: a plain note for everyone,
-   * no upgrade action (a plan change would not turn it on).
+   * The feature is switched off on this server, or not open to this
+   * workspace: a plain note for everyone, no upgrade action (a plan change
+   * would not turn it on).
    */
   | "disabled"
   /** Entitled owner: render the paid control. */
@@ -41,7 +42,10 @@ export type PaidFeatureGateView =
 export type PaidFeatureGateState = {
   entitled: boolean;
   installed: boolean;
-  /** The feature's server switch is on (features without a switch: true). */
+  /**
+   * The feature's server switch is on for this workspace (features without a
+   * switch: true).
+   */
   enabled: boolean;
   isOwner: boolean;
   isLoading: boolean;
@@ -52,8 +56,9 @@ export type PaidFeatureGateState = {
  * Which view the gate shows. Loading shows nothing (no flash of the prompt)
  * and an error fails closed (no prompt and no control). Without the add-on
  * there is nothing to offer, so nothing is shown and nothing is claimed. A
- * feature switched off on the server is unavailable to everyone, whatever the
- * plan, so it shows a plain note instead of the control or an upgrade prompt.
+ * feature switched off for the workspace is unavailable to all its members,
+ * whatever the plan, so it shows a plain note instead of the control or an
+ * upgrade prompt.
  */
 export const paidFeatureGateView = (
   state: PaidFeatureGateState,
@@ -65,9 +70,12 @@ export const paidFeatureGateView = (
   return state.entitled ? "content" : "upgrade";
 };
 
-/** The note shown when a feature is switched off on the server. */
+/**
+ * The note shown when a feature is switched off for the workspace. It says
+ * nothing about other workspaces, because a switch can be on for some of them.
+ */
 export const paidFeatureDisabledText = (feature: PaidFeature): string =>
-  `${PAID_FEATURES[feature].name} is turned off on this DocKosha service right now, so it is not available in any workspace. Changing your plan does not change this.`;
+  `${PAID_FEATURES[feature].name} is turned off right now, so it is not available in this workspace. Changing your plan does not change this.`;
 
 // "Not now" lasts for the browser tab's session, per workspace and feature.
 const DISMISS_KEY_PREFIX = "dockosha:upgrade-prompt-dismissed";
