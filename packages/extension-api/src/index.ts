@@ -595,6 +595,8 @@ export type ExtensionOrganizeDocumentInput = {
  * - 409 `NAME_CHANGED`, `FOLDER_CHANGED`: it was renamed or moved since.
  * - 409 `DOCUMENT_NAME_TAKEN`: another file there has the name.
  * - 409 `DOCUMENT_PROCESSING`, `DELETION_IN_PROGRESS`.
+ * - 400 `TOO_MANY_FOLDERS`: the room or the library would have more than
+ *   1,000 folders. Existing folders can still be used.
  */
 export type ExtensionOrganizeErrorCode =
   | "INVALID_INPUT"
@@ -607,6 +609,7 @@ export type ExtensionOrganizeErrorCode =
   | "DOCUMENT_NAME_TAKEN"
   | "DOCUMENT_PROCESSING"
   | "DELETION_IN_PROGRESS"
+  | "TOO_MANY_FOLDERS"
   | "SERVER_ERROR";
 
 export type ExtensionDocumentsService = {
@@ -619,8 +622,10 @@ export type ExtensionDocumentsService = {
    * caller answers 404 `NOT_FOUND`. In `documents`, such files are left out
    * without a word, so compare the ids. `library` needs the read right for
    * the workspace's documents (else 403 `FORBIDDEN`). An empty scope answers
-   * an empty page. Every page repeats `scope`; ask with `limit: 1` to learn a
-   * folder's room first. The list reads the database only, no file.
+   * an empty page. A page can hold fewer files than `limit`, even none; only
+   * `nextCursor: null` ends the list. Every page repeats `scope`; ask with
+   * `limit: 1` to learn a folder's room first. The list reads the database
+   * only, no file.
    */
   listScope: ServiceOperation<
     ExtensionListScopeInput,
@@ -1094,8 +1099,8 @@ export type ExtensionAnalyticsVisit = {
   /** The UTC day, `YYYY-MM-DD`. */
   day: string;
   /**
-   * The same id as in `visitors`: one person (one email) has one id on every
-   * link, file and day of the workspace.
+   * One person (one email) has one id on every link, file and day of the
+   * workspace. It is not the id of `visitors`.
    */
   viewerKey: string;
   /** Shown to members only. Never pass it to a model or to an assistant. */
@@ -1582,6 +1587,11 @@ export type ExtensionRedactionService = {
    * Refusals: 409 `VERSION_CHANGED` when `versionRef` is not the document's
    * current one; version 3: 400 `PAGE_OUT_OF_RANGE` when a suggestion or an
    * unchecked page is past the end. Then nothing is stored.
+   * Version 3 opens the file to count its pages, so a call can take up to 90
+   * seconds, and refuses when that fails: 409 `NOT_CONVERTED`, 422
+   * `UNSUPPORTED_FORMAT`, 503 `PAGE_COUNT_UNKNOWN` or an
+   * `ExtensionReadErrorCode`. Also 409 `REQUEST_KEY_REUSED` for a known key
+   * with other suggestions, and 409 `DOCUMENT_DELETION_IN_PROGRESS`.
    *
    * An add-on cannot apply suggestions. When an approved area touches a
    * picture, the app asks the reviewer to confirm that the whole picture goes.

@@ -72,7 +72,7 @@ release offers both. With an engine that does not, both services answer
   the others are read. After 24 crashes the read gives up. A timeout is not
   split: waiting for a busy engine counts toward it, so it says nothing about
   the pages.
-- Page text is cached per document version under the kind `page_text_2`. The
+- Page text is cached per document version under the kind `page_text_3`. The
   number goes up when the rules for visible text change, so older stored text
   is never used again.
 

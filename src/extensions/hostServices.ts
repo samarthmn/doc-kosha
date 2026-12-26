@@ -56,7 +56,6 @@ import {
 import type { PageImageManifest } from "@/modules/documents/server/pageImages";
 import type { ExtensionEnqueueJobInput } from "@/server/jobs/access";
 import type { Json } from "@/types/generated/supabase";
-import * as pending from "./pendingServices";
 
 /**
  * The host members since version 2: Core services, jobs, rate limits, audit
@@ -112,13 +111,21 @@ const load = {
   documents: () => import("@/modules/documents/server/documentService"),
   startUpload: () => import("@/modules/documents/server/startUpload"),
   finishUpload: () => import("@/modules/documents/server/finishUpload"),
+  scopeList: () => import("@/modules/documents/server/scopeList"),
+  derivedContent: () => import("@/modules/documents/server/derivedContent"),
+  pageText: () => import("@/modules/documents/server/pageText"),
   pagePicture: () => import("@/modules/documents/server/pagePicture"),
   documentVersions: () => import("./documentVersions"),
+  redactionSuggestions: () =>
+    import("@/modules/documents/server/redactionSuggestions"),
+  billingStatus: () =>
+    import("@/modules/billing/server/workspaceBillingStatus"),
   oneTimeCheckout: () => import("@/modules/billing/server/oneTimeCheckout"),
   pageImages: () => import("@/modules/documents/server/pageImages"),
   links: () => import("@/modules/public-links/server/linkService"),
   linkAccess: () => import("@/modules/public-links/server/linkAccessService"),
   analytics: () => import("@/modules/advanced-analytics/server/analyticsRead"),
+  visits: () => import("@/modules/advanced-analytics/server/visits"),
   jobs: () => import("@/server/jobs/access"),
   jobBridge: () => import("./jobBridge"),
   extensionServer: () => import("./server"),
@@ -382,13 +389,16 @@ export const createExtensionDocumentsService = (
   listScope: guarded<ExtensionDocumentsService["listScope"]>(
     addonId,
     "documents.listScope",
-    (caller, input) => pending.listScopeDocuments(caller, input),
+    async (caller, input) =>
+      (await load.scopeList()).listScopeDocuments(caller, input),
   ),
   organize: guarded<ExtensionDocumentsService["organize"]>(
     addonId,
     "documents.organize",
     async (caller, input) => {
-      const result = await pending.organizeDocument(caller, input);
+      const result = await (
+        await load.organize()
+      ).organizeDocument(caller, input);
       if (!result.ok) return result;
       const read = await writtenDocument(caller, result.document.id);
       if (!read.ok) return read;
@@ -596,7 +606,8 @@ export const createExtensionAnalyticsService = (
   visits: guarded<ExtensionAnalyticsVisitsService["visits"]>(
     addonId,
     "analytics.visits",
-    (caller, input) => pending.readAnalyticsVisits(caller, input),
+    async (caller, input) =>
+      (await load.visits()).readAnalyticsVisits(caller, input),
   ),
   room: guarded<ExtensionAnalyticsService["room"]>(
     addonId,
@@ -646,14 +657,18 @@ export const createExtensionTextService = (
       const { documentId, ...options } = fields(
         input,
       ) as unknown as ExtensionPageTextInput;
-      return pending.getPageTextCached(caller, documentId, options);
+      return (await load.derivedContent()).getPageTextCached(
+        caller,
+        documentId,
+        options,
+      );
     },
   ),
   findPhrases: guarded<ExtensionTextService["findPhrases"]>(
     addonId,
     "text.findPhrases",
     async (caller, input) =>
-      pending.findPhrases(caller, input.documentId, {
+      (await load.pageText()).findPhrases(caller, input.documentId, {
         versionRef: input.versionRef,
         phrases: input.phrases,
       }),
@@ -797,7 +812,7 @@ export const createExtensionRedactionService = (
     addonId,
     "redaction.submitSuggestions",
     async (caller, input) =>
-      pending.submitRedactionSuggestions(caller, {
+      (await load.redactionSuggestions()).submitRedactionSuggestions(caller, {
         documentId: input.documentId,
         versionRef: input.versionRef,
         source: input.source,
@@ -1290,7 +1305,9 @@ export const createExtensionAuditHost = (
 const readBilling = async (
   workspaceId: string,
 ): Promise<ServiceResult<{ billing: ExtensionWorkspaceBilling }>> => {
-  const billing = await pending.readWorkspaceBillingStatus(workspaceId);
+  const billing = await (
+    await load.billingStatus()
+  ).readWorkspaceBillingStatus(workspaceId);
   if (!billing) {
     return serviceFailure(
       503,
