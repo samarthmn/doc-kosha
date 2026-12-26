@@ -116,12 +116,22 @@ export const awaitsFirstPayment = (
 };
 
 /**
- * Asks Stripe for a payment since the end of the trial. Any paid invoice with a
- * positive total counts, also the one for a plan chosen right after the trial.
- * Not when nothing was due: a change to a cheaper plan gives credit even for a
- * period nobody has paid yet, and that credit can cover the next change. The
- * invoice of the first period itself counts also when a discount made it free.
+ * Whether a paid invoice is the first payment after the trial:
+ * - Something was due: yes, whatever the invoice is for.
+ * - Nothing was due, and it is the regular invoice of the first period: yes. A
+ *   discount made it free, or the customer's own credit covers it.
+ * - Nothing was due on any other invoice, such as one for a change of plan: no.
+ *   Stripe gives credit for a period also when nobody has paid it yet, and that
+ *   credit can cover a change, but never the regular invoice, which is larger.
  */
+const isFirstPayment = (invoice: Stripe.Invoice, trialEnd: number): boolean =>
+  invoice.amount_due > 0 ||
+  (invoice.billing_reason === "subscription_cycle" &&
+    (invoice.lines?.data ?? []).some(
+      (line) => Math.abs(line.period.start - trialEnd) <= SAME_MOMENT_SECONDS,
+    ));
+
+/** Asks Stripe for the first payment since the end of the trial. */
 export const hasPaidSinceTrial = async (
   stripe: Stripe,
   subscriptionId: string,
@@ -139,18 +149,9 @@ export const hasPaidSinceTrial = async (
     },
     options,
   );
-  return invoices.data.some((invoice) => {
-    if (invoice.status !== "paid") return false;
-    if (invoice.total > 0 && invoice.amount_due !== 0) return true;
-    return (
-      invoice.total >= 0 &&
-      (invoice.lines?.data ?? []).some(
-        (line) =>
-          line.amount > 0 &&
-          Math.abs(line.period.start - trialEnd) <= SAME_MOMENT_SECONDS,
-      )
-    );
-  });
+  return invoices.data.some(
+    (invoice) => invoice.status === "paid" && isFirstPayment(invoice, trialEnd),
+  );
 };
 
 /**
