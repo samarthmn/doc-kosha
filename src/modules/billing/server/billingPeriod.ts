@@ -116,16 +116,22 @@ export const awaitsFirstPayment = (
 };
 
 /**
+ * The least Stripe charges, in US cents, like all prices of the app. It marks an
+ * invoice with less due as paid, collects nothing and adds it to the next one.
+ */
+const LEAST_CHARGE_CENTS = 50;
+
+/**
  * Whether a paid invoice is the first payment after the trial:
- * - Something was due: yes, whatever the invoice is for.
- * - Nothing was due, and it is the regular invoice of the first period: yes. A
+ * - Enough was due to be charged: yes, whatever the invoice is for.
+ * - Less was due, and it is the regular invoice of the first period: yes. A
  *   discount made it free, or the customer's own credit covers it.
- * - Nothing was due on any other invoice, such as one for a change of plan: no.
+ * - Less was due on any other invoice, such as one for a change of plan: no.
  *   Stripe gives credit for a period also when nobody has paid it yet, and that
  *   credit can cover a change, but never the regular invoice, which is larger.
  */
 const isFirstPayment = (invoice: Stripe.Invoice, trialEnd: number): boolean =>
-  invoice.amount_due > 0 ||
+  invoice.amount_due >= LEAST_CHARGE_CENTS ||
   (invoice.billing_reason === "subscription_cycle" &&
     (invoice.lines?.data ?? []).some(
       (line) => Math.abs(line.period.start - trialEnd) <= SAME_MOMENT_SECONDS,
