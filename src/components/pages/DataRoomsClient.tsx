@@ -55,7 +55,12 @@ import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
-import { DataRoomsActionsSlot } from "@/extensions/slotHosts";
+import { announceFilesChanged } from "@/extensions/panel";
+import {
+  DataRoomRowActions,
+  DataRoomsActionsSlot,
+  useDataRoomRowActions,
+} from "@/extensions/slotHosts";
 import { useDataRoomMetrics } from "@/hooks/useDataRoomMetrics";
 import { usePlanLimits } from "@/hooks/usePlanLimits";
 import { useWorkspaceMembership } from "@/hooks/useWorkspaceMembership";
@@ -153,6 +158,22 @@ const DataRoomsClient: React.FC = () => {
     const ids = new Set((dataRooms || []).map((room) => room.workspace_id));
     return ids.size === 1 ? Array.from(ids)[0] || null : null;
   }, [currentWorkspaceId, dataRooms]);
+
+  // Asked once here, for all rows.
+  const rowActionEntries = useDataRoomRowActions(resolvedWorkspaceId);
+  const renderRowActions = (
+    room: DataRoomRecord,
+    className?: string,
+  ): React.ReactNode =>
+    // After a change of workspace the old rooms stay for a moment.
+    room.workspace_id === resolvedWorkspaceId ? (
+      <DataRoomRowActions
+        entries={rowActionEntries}
+        workspaceId={room.workspace_id}
+        dataRoom={room}
+        className={className}
+      />
+    ) : null;
 
   const { refetchUsage } = usePlanLimits(resolvedWorkspaceId);
   const { membership } = useWorkspaceMembership(resolvedWorkspaceId);
@@ -342,6 +363,7 @@ const DataRoomsClient: React.FC = () => {
         return;
       }
 
+      announceFilesChanged();
       await fetchDataRooms();
       showSuccess("Data room deleted");
       void refetchUsage();
@@ -364,13 +386,16 @@ const DataRoomsClient: React.FC = () => {
   }, [resolvedWorkspaceId, globalWorkspaces, dataRooms]);
 
   return (
-    <PageContainer maxWidth="7xl" className="space-y-7 pb-24 md:pb-10">
+    <PageContainer
+      maxWidth="7xl"
+      className="space-y-7 pb-24 md:pb-10 page-narrow:px-4"
+    >
       <PageHeader
         title="Data Rooms"
         description="Create client-ready spaces with dedicated access controls and analytics."
         actions={
-          <>
-            <div className="relative w-full sm:w-auto">
+          <div className="contents page-narrow:flex page-narrow:w-full page-narrow:flex-wrap page-narrow:gap-2">
+            <div className="relative w-full sm:w-auto page-narrow:min-w-48 page-narrow:flex-1">
               <MagnifyingGlass
                 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
                 aria-hidden
@@ -379,7 +404,7 @@ const DataRoomsClient: React.FC = () => {
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder="Search data rooms…"
-                className="h-9 w-full bg-card/35 pl-9 sm:w-64"
+                className="h-9 w-full bg-card/35 pl-9 sm:w-64 page-narrow:w-full"
                 aria-label="Search data rooms"
               />
             </div>
@@ -400,9 +425,9 @@ const DataRoomsClient: React.FC = () => {
               workspaceId={resolvedWorkspaceId}
               canCreate={canCreateDataRooms}
             />
-          </>
+          </div>
         }
-        className="mb-6"
+        className="mb-6 page-narrow:flex-col page-narrow:items-stretch"
       />
       <div data-guide="data-rooms-table">
         {isLoading ? (
@@ -448,7 +473,7 @@ const DataRoomsClient: React.FC = () => {
         ) : (
           <div className="space-y-4">
             {/* Mobile Card List */}
-            <div className="space-y-3 md:hidden">
+            <div className="space-y-3 md:hidden page-narrow:block">
               {paginatedRooms.map((room) => {
                 const metrics = metricsById[room.id];
                 const created = format(new Date(room.created_at), "PP");
@@ -473,6 +498,7 @@ const DataRoomsClient: React.FC = () => {
                           {room.description || "No description"}
                         </p>
                       </div>
+                      {renderRowActions(room, "-mt-1 ml-auto")}
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button
@@ -567,7 +593,7 @@ const DataRoomsClient: React.FC = () => {
               })}
             </div>
 
-            <div className="dk-nocturne-surface hidden overflow-hidden rounded-lg bg-card/30 md:block">
+            <div className="dk-nocturne-surface hidden overflow-hidden rounded-lg bg-card/30 md:block page-narrow:hidden">
               <div className="relative w-full overflow-auto">
                 <table className="w-full caption-bottom text-sm">
                   <caption className="sr-only">Data rooms</caption>
@@ -652,6 +678,7 @@ const DataRoomsClient: React.FC = () => {
                                 />
                                 Open
                               </Button>
+                              {renderRowActions(room)}
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                   <Button
@@ -733,7 +760,7 @@ const DataRoomsClient: React.FC = () => {
                 </table>
               </div>
             </div>
-            <div className="flex flex-col gap-3 rounded-lg border border-border/60 bg-card/20 px-3 py-2.5 text-sm md:flex-row md:items-center md:justify-between">
+            <div className="flex flex-col gap-3 rounded-lg border border-border/60 bg-card/20 px-3 py-2.5 text-sm md:flex-row md:items-center md:justify-between page-narrow:flex-col page-narrow:items-stretch">
               <p className="text-muted-foreground">
                 Showing {showingStart}-{showingEnd} of {filteredRooms.length}{" "}
                 data rooms
@@ -792,6 +819,7 @@ const DataRoomsClient: React.FC = () => {
             });
             router.push(`/data-rooms/${savedRoom.id}/documents`);
           } else {
+            announceFilesChanged();
             void fetchDataRooms();
           }
           void refetchUsage();
