@@ -745,9 +745,10 @@ const InternalDocumentViewerShell: React.FC<
                       <TabsTrigger
                         value={PANEL_TAB}
                         onClick={(event) => {
-                          if (isPanelOpen) return;
                           event.currentTarget.focus();
-                          openPanel();
+                          // Also when the panel is open already: the tab of a
+                          // document means this document.
+                          openPanel({ documentId: doc.id });
                         }}
                       >
                         {panel.icon ? (

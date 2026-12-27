@@ -2497,7 +2497,9 @@ export type ExtensionPanelProps = {
   /**
    * What the last `app.openPanel(request)` asked for, null when it asked for
    * nothing. A new object for each call, so the same request twice shows. Null
-   * again when the person goes to another place by hand.
+   * again when the person goes to another place by hand. The app itself asks
+   * only with `{ documentId }`: the person pressed the panel's tab on the page
+   * of this document.
    */
   request: ExtensionJsonObject | null;
   dock: ExtensionPanelDock;
