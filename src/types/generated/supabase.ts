@@ -2040,6 +2040,9 @@ export type Database = {
         Row: {
           actor: Json
           attempts: number
+          cancel_requested_at: string | null
+          cleanup_attempts: number
+          cleanup_pending: boolean
           created_at: string
           finished_at: string | null
           id: string
@@ -2061,6 +2064,9 @@ export type Database = {
         Insert: {
           actor?: Json
           attempts?: number
+          cancel_requested_at?: string | null
+          cleanup_attempts?: number
+          cleanup_pending?: boolean
           created_at?: string
           finished_at?: string | null
           id?: string
@@ -2082,6 +2088,9 @@ export type Database = {
         Update: {
           actor?: Json
           attempts?: number
+          cancel_requested_at?: string | null
+          cleanup_attempts?: number
+          cleanup_pending?: boolean
           created_at?: string
           finished_at?: string | null
           id?: string
@@ -2694,6 +2703,97 @@ export type Database = {
           workspace_id?: string
         }
         Relationships: []
+      }
+      document_derived_content: {
+        Row: {
+          blob_bucket: string | null
+          blob_bytes: number | null
+          blob_content_type: string | null
+          blob_path: string | null
+          created_at: string
+          document_id: string
+          id: string
+          invalidated_at: string | null
+          invalidated_reason: string | null
+          item_key: string
+          kind: string
+          payload: Json | null
+          rendition: string
+          version_ref: string
+          workspace_id: string
+        }
+        Insert: {
+          blob_bucket?: string | null
+          blob_bytes?: number | null
+          blob_content_type?: string | null
+          blob_path?: string | null
+          created_at?: string
+          document_id: string
+          id?: string
+          invalidated_at?: string | null
+          invalidated_reason?: string | null
+          item_key?: string
+          kind: string
+          payload?: Json | null
+          rendition: string
+          version_ref: string
+          workspace_id: string
+        }
+        Update: {
+          blob_bucket?: string | null
+          blob_bytes?: number | null
+          blob_content_type?: string | null
+          blob_path?: string | null
+          created_at?: string
+          document_id?: string
+          id?: string
+          invalidated_at?: string | null
+          invalidated_reason?: string | null
+          item_key?: string
+          kind?: string
+          payload?: Json | null
+          rendition?: string
+          version_ref?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "document_derived_content_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      document_file_replacements: {
+        Row: {
+          document_id: string
+          id: string
+          replaced_at: string
+          storage_path: string
+        }
+        Insert: {
+          document_id: string
+          id?: string
+          replaced_at: string
+          storage_path: string
+        }
+        Update: {
+          document_id?: string
+          id?: string
+          replaced_at?: string
+          storage_path?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "document_file_replacements_document_id_fkey"
+            columns: ["document_id"]
+            isOneToOne: false
+            referencedRelation: "documents"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       document_versions: {
         Row: {
@@ -4436,16 +4536,19 @@ export type Database = {
           created_at: string
           feature: string
           plan_id: string
+          requires_paid_subscription: boolean
         }
         Insert: {
           created_at?: string
           feature: string
           plan_id: string
+          requires_paid_subscription?: boolean
         }
         Update: {
           created_at?: string
           feature?: string
           plan_id?: string
+          requires_paid_subscription?: boolean
         }
         Relationships: []
       }
@@ -4553,6 +4656,163 @@ export type Database = {
           window_start?: string
         }
         Relationships: []
+      }
+      redaction_suggestion_sets: {
+        Row: {
+          actor: Json
+          actor_key: string
+          applied_at: string | null
+          applied_by: string | null
+          applied_version_ref: string | null
+          apply_started_at: string | null
+          apply_token: string | null
+          created_at: string
+          document_id: string
+          id: string
+          page_count: number | null
+          request_hash: string | null
+          request_key: string | null
+          source: string
+          submitted_by: string
+          unchecked_pages: number[]
+          version_ref: string
+          workspace_id: string
+        }
+        Insert: {
+          actor: Json
+          actor_key: string
+          applied_at?: string | null
+          applied_by?: string | null
+          applied_version_ref?: string | null
+          apply_started_at?: string | null
+          apply_token?: string | null
+          created_at?: string
+          document_id: string
+          id?: string
+          page_count?: number | null
+          request_hash?: string | null
+          request_key?: string | null
+          source?: string
+          submitted_by: string
+          unchecked_pages?: number[]
+          version_ref: string
+          workspace_id: string
+        }
+        Update: {
+          actor?: Json
+          actor_key?: string
+          applied_at?: string | null
+          applied_by?: string | null
+          applied_version_ref?: string | null
+          apply_started_at?: string | null
+          apply_token?: string | null
+          created_at?: string
+          document_id?: string
+          id?: string
+          page_count?: number | null
+          request_hash?: string | null
+          request_key?: string | null
+          source?: string
+          submitted_by?: string
+          unchecked_pages?: number[]
+          version_ref?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "redaction_suggestion_sets_document_id_fkey"
+            columns: ["document_id"]
+            isOneToOne: false
+            referencedRelation: "documents"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "redaction_suggestion_sets_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      redaction_suggestions: {
+        Row: {
+          created_at: string
+          document_id: string
+          id: string
+          label: string
+          ordinal: number
+          page_index: number
+          region_height: number
+          region_left: number
+          region_top: number
+          region_width: number
+          reviewed_at: string | null
+          reviewed_by: string | null
+          set_id: string
+          state: string
+          updated_at: string
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          document_id: string
+          id?: string
+          label: string
+          ordinal: number
+          page_index: number
+          region_height: number
+          region_left: number
+          region_top: number
+          region_width: number
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          set_id: string
+          state?: string
+          updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          document_id?: string
+          id?: string
+          label?: string
+          ordinal?: number
+          page_index?: number
+          region_height?: number
+          region_left?: number
+          region_top?: number
+          region_width?: number
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          set_id?: string
+          state?: string
+          updated_at?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "redaction_suggestions_document_id_fkey"
+            columns: ["document_id"]
+            isOneToOne: false
+            referencedRelation: "documents"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "redaction_suggestions_set_id_fkey"
+            columns: ["set_id"]
+            isOneToOne: false
+            referencedRelation: "redaction_suggestion_sets"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "redaction_suggestions_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       room_zip_jobs: {
         Row: {
@@ -5309,6 +5569,8 @@ export type Database = {
           created_at: string
           current_period_ends_at: string | null
           current_period_started_at: string | null
+          first_payment_at: string | null
+          period_from_item: boolean
           plan_id: string
           provider: string
           provider_customer_id: string | null
@@ -5326,6 +5588,8 @@ export type Database = {
           created_at?: string
           current_period_ends_at?: string | null
           current_period_started_at?: string | null
+          first_payment_at?: string | null
+          period_from_item?: boolean
           plan_id: string
           provider?: string
           provider_customer_id?: string | null
@@ -5343,6 +5607,8 @@ export type Database = {
           created_at?: string
           current_period_ends_at?: string | null
           current_period_started_at?: string | null
+          first_payment_at?: string | null
+          period_from_item?: boolean
           plan_id?: string
           provider?: string
           provider_customer_id?: string | null
@@ -5485,6 +5751,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      accept_workspace_invite: {
+        Args: { p_invite_id: string; p_user_id: string }
+        Returns: Json
+      }
       accessible_data_room_ids: {
         Args: { p_workspace_id?: string }
         Returns: {
@@ -5523,6 +5793,10 @@ export type Database = {
         }
         Returns: string
       }
+      audit_event_is_addon: {
+        Args: { p_event_type: string; p_metadata: Json }
+        Returns: boolean
+      }
       audit_event_is_listed: {
         Args: {
           p_data_room_id: string
@@ -5547,6 +5821,11 @@ export type Database = {
           resource_kind: string
           resource_name: string
         }[]
+      }
+      audit_key_actor_name: { Args: { p_actor: Json }; Returns: string }
+      audit_move_folders: {
+        Args: { p_new: Json; p_old: Json; p_table: string }
+        Returns: Json
       }
       auth_user_id_by_email: { Args: { p_email: string }; Returns: string }
       background_jobs_now: { Args: never; Returns: string }
@@ -5578,7 +5857,15 @@ export type Database = {
         Returns: boolean
       }
       can_edit_workspace_documents: { Args: { ws: string }; Returns: boolean }
+      cancel_claimed_background_job: {
+        Args: { p_job_id: string; p_lease_token: string }
+        Returns: boolean
+      }
       claim_background_job: {
+        Args: { p_job_id?: string; p_lease_ms: number }
+        Returns: Json
+      }
+      claim_background_job_cleanup: {
         Args: { p_job_id?: string; p_lease_ms: number }
         Returns: Json
       }
@@ -5627,6 +5914,23 @@ export type Database = {
         Args: { p_at: string; p_last_seen_at: string; p_visit_id: string }
         Returns: string
       }
+      claim_redaction_suggestion_apply: {
+        Args: {
+          p_set_id: string
+          p_user_id: string
+          p_version_ref: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      claim_workspace_cleanup_job: {
+        Args: { p_job_id?: string; p_lease_ms: number }
+        Returns: Json
+      }
+      clear_background_job_progress: {
+        Args: { p_job_id: string }
+        Returns: boolean
+      }
       create_data_room_with_tree: {
         Args: {
           p_actor: Json
@@ -5634,6 +5938,29 @@ export type Database = {
           p_folders: Json
           p_name: string
           p_request_key: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      create_data_room_with_tree_for_caller: {
+        Args: {
+          p_actor: Json
+          p_description: string
+          p_folders: Json
+          p_name: string
+          p_request_key: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      create_folder_for_caller: {
+        Args: {
+          p_actor: Json
+          p_data_room_id: string
+          p_name: string
+          p_parent_folder_id: string
+          p_user_id: string
           p_workspace_id: string
         }
         Returns: Json
@@ -5653,6 +5980,21 @@ export type Database = {
           storage_path: string
         }[]
       }
+      delete_data_room_for_member: {
+        Args: {
+          p_data_room_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          logical_bucket: string
+          storage_path: string
+        }[]
+      }
+      delete_document_derived_content_rows: {
+        Args: { p_ids: string[]; p_workspace_id: string }
+        Returns: number
+      }
       delete_document_selection: {
         Args: {
           p_actor_id: string
@@ -5665,6 +6007,10 @@ export type Database = {
         Args: { p_workspace_id: string }
         Returns: undefined
       }
+      delete_workspace_with_cleanup: {
+        Args: { p_user_id: string; p_workspace_id: string }
+        Returns: string
+      }
       document_artifact_candidate_payload: {
         Args: {
           p_candidate: Database["public"]["Tables"]["document_artifact_candidates"]["Row"]
@@ -5676,6 +6022,14 @@ export type Database = {
           p_claim: Database["public"]["Tables"]["document_deletion_claims"]["Row"]
         }
         Returns: Json
+      }
+      document_version_ref: {
+        Args: {
+          p_document_id: string
+          p_storage_path: string
+          p_workspace_id: string
+        }
+        Returns: string
       }
       enqueue_background_job: {
         Args: {
@@ -5726,11 +6080,30 @@ export type Database = {
         Args: { p_job_id: string; p_lease_token: string; p_progress?: Json }
         Returns: boolean
       }
+      finish_background_job_cleanup: {
+        Args: { p_job_id: string; p_lease_token: string }
+        Returns: boolean
+      }
       finish_document_artifact_upload: {
         Args: { p_candidate_token: string }
         Returns: Json
       }
+      finish_redaction_suggestion_apply: {
+        Args: {
+          p_applied: boolean
+          p_apply_token: string
+          p_result_version_ref: string
+          p_set_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
       get_background_job: { Args: { p_job_id: string }; Returns: Json }
+      get_background_job_in_workspace: {
+        Args: { p_job_id: string; p_workspace_id: string }
+        Returns: Json
+      }
       get_dashboard_kpis: {
         Args: { p_workspace_id: string }
         Returns: {
@@ -5760,6 +6133,17 @@ export type Database = {
       }
       get_document_deletion_claim_state: {
         Args: { p_document_id: string; p_workspace_id: string }
+        Returns: Json
+      }
+      get_document_derived_content: {
+        Args: {
+          p_document_id: string
+          p_item_key: string
+          p_kind: string
+          p_rendition: string
+          p_version_ref: string
+          p_workspace_id: string
+        }
         Returns: Json
       }
       get_document_link_metrics_v2: {
@@ -5980,6 +6364,46 @@ export type Database = {
           view_count: number
         }[]
       }
+      get_visits_by_day: {
+        Args: {
+          p_after_day?: string
+          p_after_document_id?: string
+          p_after_email?: string
+          p_content_paths: string[]
+          p_data_room_id: string
+          p_document_id: string
+          p_from_day: string
+          p_limit?: number
+          p_link_ids: string[]
+          p_to_day: string
+          p_workspace_id: string
+        }
+        Returns: {
+          document_id: string
+          download_count: number
+          pages: Json
+          total_time_ms: number
+          view_count: number
+          viewer_email: string
+          visit_day: string
+        }[]
+      }
+      get_visits_summary: {
+        Args: {
+          p_content_paths: string[]
+          p_data_room_id: string
+          p_document_id: string
+          p_emails_shown: boolean
+          p_from_day: string
+          p_link_ids: string[]
+          p_to_day: string
+          p_workspace_id: string
+        }
+        Returns: {
+          hidden_visitors: number
+          recorded_days: string[]
+        }[]
+      }
       get_workspace_kpis_v2: {
         Args: { p_from_ts?: string; p_to_ts?: string; p_workspace_id: string }
         Returns: {
@@ -6028,9 +6452,54 @@ export type Database = {
         }
         Returns: undefined
       }
+      insert_uploaded_document_for_caller: {
+        Args: {
+          p_actor: Json
+          p_conversion_status: string
+          p_data_room_id: string
+          p_file_type: string
+          p_folder_id: string
+          p_num_pages: number
+          p_size_bytes: number
+          p_storage_path: string
+          p_title: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      invalidate_document_derived_content: {
+        Args: {
+          p_document_id: string
+          p_reason: string
+          p_workspace_id: string
+        }
+        Returns: number
+      }
       invoke_lifecycle_email_worker: { Args: never; Returns: number }
       is_workspace_member: { Args: { ws: string }; Returns: boolean }
+      link_access_overlap: {
+        Args: { p_link_id: string; p_workspace_id: string }
+        Returns: {
+          is_direct: boolean
+          overlap_email: string
+        }[]
+      }
+      link_access_rules: { Args: { p_link_id: string }; Returns: Json }
       link_editor_workspace_ids: { Args: never; Returns: string[] }
+      link_gate_state: {
+        Args: { p_link: Database["public"]["Tables"]["links"]["Row"] }
+        Returns: Json
+      }
+      link_service_actor_ok: {
+        Args: { p_actor: Json; p_user_id: string }
+        Returns: boolean
+      }
+      link_service_view: {
+        Args: { p_link: Database["public"]["Tables"]["links"]["Row"] }
+        Returns: Json
+      }
+      link_viewer_rules: { Args: { p_link_id: string }; Returns: Json }
       list_audit_actors: {
         Args: {
           p_data_room_id?: string
@@ -6107,6 +6576,57 @@ export type Database = {
           workspace_name: string
         }[]
       }
+      list_redaction_suggestion_sets: {
+        Args: { p_document_id: string; p_limit: number; p_workspace_id: string }
+        Returns: Json
+      }
+      list_workspace_audit_actors: {
+        Args: { p_workspace_id: string }
+        Returns: {
+          actor_email: string
+          actor_name: string
+          actor_ref: string
+          actor_type: string
+          actor_user_id: string
+          event_count: number
+          last_event_at: string
+        }[]
+      }
+      list_workspace_audit_events: {
+        Args: {
+          p_actions?: string[]
+          p_actor_email?: string
+          p_actor_ref?: string
+          p_actor_type?: string
+          p_actor_user_id?: string
+          p_cursor_created_at?: string
+          p_cursor_id?: string
+          p_from?: string
+          p_limit?: number
+          p_to?: string
+          p_workspace_id: string
+        }
+        Returns: {
+          action: string
+          actor_email: string
+          actor_name: string
+          actor_ref: string
+          actor_type: string
+          actor_user_id: string
+          created_at: string
+          data_room_id: string
+          data_room_name: string
+          document_id: string
+          document_name: string
+          event_type: string
+          id: string
+          metadata: Json
+          resource_id: string
+          resource_kind: string
+          resource_name: string
+          resource_type: string
+        }[]
+      }
       lock_document_deletion_resources: {
         Args: { p_document_ids: string[]; p_folder_ids: string[] }
         Returns: undefined
@@ -6127,6 +6647,94 @@ export type Database = {
         Args: { p_claim_token: string; p_delivery_id: string }
         Returns: boolean
       }
+      move_document_for_caller: {
+        Args: {
+          p_actor: Json
+          p_document_id: string
+          p_folder_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      move_folder_for_caller: {
+        Args: {
+          p_actor: Json
+          p_folder_id: string
+          p_parent_folder_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      organize_actor_is_valid: {
+        Args: { p_actor: Json; p_user_id: string }
+        Returns: boolean
+      }
+      organize_document_for_caller: {
+        Args: {
+          p_actor: Json
+          p_change_folder: boolean
+          p_document_id: string
+          p_expected_folder_id: string
+          p_expected_title: string
+          p_folder_id: string
+          p_new_path: string[]
+          p_title: string
+          p_user_id: string
+          p_version_ref: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      organize_document_json: {
+        Args: { p_document: Database["public"]["Tables"]["documents"]["Row"] }
+        Returns: Json
+      }
+      organize_folder_json: {
+        Args: { p_folder: Database["public"]["Tables"]["folders"]["Row"] }
+        Returns: Json
+      }
+      organize_folder_name: { Args: { p_name: string }; Returns: string }
+      organize_lock_document_titles: {
+        Args: {
+          p_data_room_id: string
+          p_folder_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      organize_lock_folder_tree: {
+        Args: { p_data_room_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      organize_record_audit_event: {
+        Args: {
+          p_actor: Json
+          p_change: string
+          p_data_room_id: string
+          p_document_id: string
+          p_new: Json
+          p_old: Json
+          p_operation: string
+          p_resource_id: string
+          p_table: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      organize_refusal: {
+        Args: { p_code: string; p_message: string }
+        Returns: Json
+      }
+      organize_user_can_edit_scope: {
+        Args: {
+          p_data_room_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
       plan_document_selection_deletion: {
         Args: {
           p_actor_id: string
@@ -6135,6 +6743,10 @@ export type Database = {
           p_folder_ids?: string[]
           p_workspace_id: string
         }
+        Returns: Json
+      }
+      prune_document_derived_content: {
+        Args: { p_limit: number; p_workspace_id: string }
         Returns: Json
       }
       prune_public_analytics_v2: {
@@ -6161,6 +6773,32 @@ export type Database = {
         Args: { p_candidate_token: string }
         Returns: Json
       }
+      put_document_derived_content: {
+        Args: {
+          p_blob_bucket: string
+          p_blob_bytes: number
+          p_blob_content_type: string
+          p_blob_path: string
+          p_document_id: string
+          p_item_key: string
+          p_kind: string
+          p_payload: Json
+          p_rendition: string
+          p_source_path: string
+          p_version_ref: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      record_document_file_audit: {
+        Args: {
+          p_actor: Json
+          p_change: string
+          p_document_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
       record_internal_audit_event: {
         Args: {
           p_data_room_id?: string
@@ -6171,6 +6809,10 @@ export type Database = {
           p_resource_type: string
           p_workspace_id: string
         }
+        Returns: undefined
+      }
+      record_link_viewers_audit: {
+        Args: { p_before: Json; p_link_id: string; p_workspace_id: string }
         Returns: undefined
       }
       record_link_visit_activity: {
@@ -6252,6 +6894,18 @@ export type Database = {
         }
         Returns: undefined
       }
+      redaction_suggestion_document_right: {
+        Args: {
+          p_data_room_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      redaction_suggestion_set_json: {
+        Args: { p_set_id: string }
+        Returns: Json
+      }
       register_document_artifact_candidate: {
         Args: {
           p_artifact_kind: string
@@ -6262,6 +6916,43 @@ export type Database = {
           p_producer_token: string
           p_source_storage_path?: string
           p_storage_path: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      rename_document_for_caller: {
+        Args: {
+          p_actor: Json
+          p_document_id: string
+          p_name: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      rename_folder_for_caller: {
+        Args: {
+          p_actor: Json
+          p_folder_id: string
+          p_name: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      replace_document_file_as_editor: {
+        Args: {
+          p_conversion_status: string
+          p_converted_storage_path: string
+          p_document_id: string
+          p_expected_storage_path: string
+          p_expected_title: string
+          p_file_type: string
+          p_num_pages: number
+          p_size_bytes: number
+          p_storage_path: string
+          p_title: string
+          p_user_id: string
           p_workspace_id: string
         }
         Returns: Json
@@ -6291,6 +6982,10 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: undefined
+      }
+      request_background_job_cancel: {
+        Args: { p_job_id: string; p_workspace_id: string }
+        Returns: Json
       }
       requeue_skipped_founder_help_job: {
         Args: { p_dedupe_key: string }
@@ -6370,13 +7065,242 @@ export type Database = {
         }
         Returns: string
       }
+      review_redaction_suggestion: {
+        Args: {
+          p_state: string
+          p_suggestion_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      review_redaction_suggestion_kind: {
+        Args: {
+          p_label: string
+          p_set_id: string
+          p_state: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       run_background_job_now: { Args: { p_job_id: string }; Returns: boolean }
       save_background_job_progress: {
         Args: { p_job_id: string; p_lease_token: string; p_progress: Json }
         Returns: boolean
       }
+      service_caller_audit_actor: {
+        Args: { p_actor: Json; p_user_id: string }
+        Returns: Json
+      }
+      service_change_link_access: {
+        Args: {
+          p_actor: Json
+          p_allow_weaken?: boolean
+          p_entries: Json
+          p_link_id: string
+          p_mode: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      service_create_link: {
+        Args: {
+          p_actor: Json
+          p_link: Json
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      service_disable_link: {
+        Args: {
+          p_actor: Json
+          p_link_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      service_get_link_access: {
+        Args: { p_link_id: string; p_user_id: string; p_workspace_id: string }
+        Returns: Json
+      }
+      service_list_data_room_tree: {
+        Args: {
+          p_after_created_at: string
+          p_after_id: string
+          p_data_room_id: string
+          p_limit: number
+          p_workspace_id: string
+        }
+        Returns: {
+          created_at: string
+          file_type: string
+          id: string
+          kind: string
+          name: string
+          parent_id: string
+          size_bytes: number
+        }[]
+      }
+      service_list_data_rooms: {
+        Args: {
+          p_after_created_at: string
+          p_after_id: string
+          p_limit: number
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          created_at: string
+          created_by: string
+          description: string
+          id: string
+          is_disabled: boolean
+          name: string
+          workspace_id: string
+        }[]
+      }
+      service_list_document_versions: {
+        Args: {
+          p_before_id: string
+          p_before_replaced_at: string
+          p_document_id: string
+          p_limit: number
+          p_workspace_id: string
+        }
+        Returns: {
+          became_current_at: string
+          file_type: string
+          id: string
+          replaced_at: string
+          size_bytes: number
+          state: string
+          title: string
+        }[]
+      }
+      service_list_documents: {
+        Args: {
+          p_after_created_at: string
+          p_after_id: string
+          p_data_room_id: string
+          p_folder_id: string
+          p_folder_scope: string
+          p_limit: number
+          p_workspace_id: string
+        }
+        Returns: {
+          conversion_status: string
+          created_at: string
+          created_by: string
+          data_room_id: string
+          file_type: string
+          folder_id: string
+          id: string
+          num_pages: number
+          size_bytes: number
+          storage_path: string
+          title: string
+          updated_at: string
+          workspace_id: string
+        }[]
+      }
+      service_list_links: {
+        Args: {
+          p_after_created_at?: string
+          p_after_id?: string
+          p_data_room_id?: string
+          p_document_id?: string
+          p_limit?: number
+          p_link_id?: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json[]
+      }
+      service_list_scope_documents: {
+        Args: {
+          p_after_id: string
+          p_document_ids: string[]
+          p_limit: number
+          p_scope_id: string
+          p_scope_kind: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      service_update_link: {
+        Args: {
+          p_actor: Json
+          p_changes: Json
+          p_expected_gates: Json
+          p_link_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       set_audit_actor: { Args: { actor: Json }; Returns: undefined }
       set_background_job_clock: { Args: { p_now: string }; Returns: Json }
+      settle_background_job_step: {
+        Args: {
+          p_done: boolean
+          p_job_id: string
+          p_lease_token: string
+          p_progress: Json
+        }
+        Returns: string
+      }
+      store_redaction_suggestions: {
+        Args: {
+          p_actor: Json
+          p_actor_key: string
+          p_document_id: string
+          p_page_count: number
+          p_request_key: string
+          p_source: string
+          p_suggestions: Json
+          p_unchecked_pages: number[]
+          p_user_id: string
+          p_version_ref: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      submit_redaction_suggestions: {
+        Args: {
+          p_actor: Json
+          p_actor_key: string
+          p_document_id: string
+          p_request_key: string
+          p_source: string
+          p_suggestions: Json
+          p_user_id: string
+          p_version_ref: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      subscription_period_is_current: {
+        Args: { period_ends_at: string }
+        Returns: boolean
+      }
+      update_data_room_for_caller: {
+        Args: {
+          p_actor: Json
+          p_data_room_id: string
+          p_description: string
+          p_name: string
+          p_set_description: boolean
+          p_set_name: boolean
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       update_workspace_user_group_atomic: {
         Args: {
           p_emails?: string[]
@@ -6400,6 +7324,48 @@ export type Database = {
           id: string
           name: string
         }[]
+      }
+      user_can_access_data_room: {
+        Args: { p_room_id: string; p_user_id: string }
+        Returns: boolean
+      }
+      user_can_access_workspace_documents: {
+        Args: { p_user_id: string; p_workspace_id: string }
+        Returns: boolean
+      }
+      user_can_create_data_room: {
+        Args: { p_user_id: string; p_workspace_id: string }
+        Returns: boolean
+      }
+      user_can_edit_data_room: {
+        Args: { p_room_id: string; p_user_id: string }
+        Returns: boolean
+      }
+      user_can_edit_link_target: {
+        Args: {
+          p_data_room_id: string
+          p_document_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      user_can_edit_workspace_documents: {
+        Args: { p_user_id: string; p_workspace_id: string }
+        Returns: boolean
+      }
+      user_can_read_link_target: {
+        Args: {
+          p_data_room_id: string
+          p_document_id: string
+          p_user_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      user_is_workspace_owner: {
+        Args: { p_user_id: string; p_workspace_id: string }
+        Returns: boolean
       }
       whole_access_workspace_ids: { Args: never; Returns: string[] }
       workspace_allows_new_member: { Args: { ws: string }; Returns: boolean }
