@@ -54,8 +54,8 @@ requires explicit confirmation before saving; cancellation retains the selection
 for refinement. The saved PDF must remove underlying content, not merely cover it.
 
 Telemetry contains allowlisted counts for text, inline images, image and form
-XObjects, vector paths, shading, annotations and widgets. Legacy or unrecognized
-warning metadata contributes to `unknown`. Document-derived messages and unknown
+XObjects, vector paths, shading, annotations and widgets. Other warnings and
+legacy or unrecognized metadata contribute to `unknown`. Document-derived messages and unknown
 kind strings are never copied into this telemetry.
 
 ## Release evidence

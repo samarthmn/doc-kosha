@@ -36,14 +36,13 @@ test("redaction studio parses the client-safe warning header allowlist", () => {
   );
 });
 
-test("redaction studio holds over-redacted bytes for explicit confirmation", () => {
+test("redaction studio holds a result with warnings for explicit confirmation", () => {
   assert.match(studioSource, /generateRedactedPdf/);
   assert.match(studioSource, /commitRedactedPdf/);
   assert.match(
     studioSource,
-    /warningCodes\.includes\("over_redaction"\)[\s\S]*setPendingRedactedPdf/,
+    /warningCodes\.length > 0[\s\S]*describeRedactionWarnings[\s\S]*setPendingRedactedPdf/,
   );
-  assert.match(studioSource, /Extra content may have been removed/);
 });
 
 test("redaction warning discard handler is mutation-free", () => {
@@ -123,6 +122,7 @@ test("a failed redaction shows the engine's or the app's own reason", async () =
     ["password_protected", /Password-protected/],
     ["deadline_exceeded", /timed out/],
     ["resource_limit", /exceeds processing limits/],
+    ["unsupported_feature", /can't be redacted safely/],
   ] as const) {
     const { body, status } = toPublicEngineErrorResponse(
       createEngineFailure({

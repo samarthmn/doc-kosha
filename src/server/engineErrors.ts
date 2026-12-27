@@ -206,7 +206,10 @@ export const toPublicEngineFailure = (
   failure: EngineFailure,
 ): PublicEngineFailure => ({
   code: failure.code,
-  message: PUBLIC_MESSAGE_BY_CODE[failure.code],
+  message:
+    failure.operation === "redaction" && UNSUPPORTED_CODES.has(failure.code)
+      ? UNSUPPORTED_REDACTION_MESSAGE
+      : PUBLIC_MESSAGE_BY_CODE[failure.code],
   operation: failure.operation,
   ...(failure.format && /^[a-z0-9][a-z0-9.+_-]{0,31}$/i.test(failure.format)
     ? { format: failure.format }
@@ -252,6 +255,16 @@ const PUBLIC_MESSAGE_BY_CODE: Readonly<Record<EngineErrorCode, string>> = {
   trap: "The document could not be processed.",
   protocol_error: "The document could not be processed.",
 };
+
+const UNSUPPORTED_CODES: ReadonlySet<EngineErrorCode> = new Set([
+  "unsupported_feature",
+  "missing_glyph",
+  "missing_asset",
+]);
+
+/** The same for every cause: what the engine found is not for the reader. */
+const UNSUPPORTED_REDACTION_MESSAGE =
+  "This PDF can't be redacted safely as it is. If a link, form field or note repeats the marked text, mark that as well. Otherwise print the file to a new PDF, upload that and try again.";
 
 const HTTP_STATUS_BY_CODE: Readonly<Record<EngineErrorCode, number>> = {
   invalid_input: 400,
