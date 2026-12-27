@@ -515,6 +515,7 @@ const applySuggestion = async (meanwhile: () => unknown) => {
       pdfBytes: PDF.slice().buffer,
       pageCount: 1,
       warningCodes: [],
+      overRedactions: [],
     }),
     provider: {
       capabilities: new Set(["page_text", "page_images"]),
@@ -726,6 +727,7 @@ const redact = async (openedSource: {
         pdfBytes: new ArrayBuffer(8),
         pageCount: 1,
         warningCodes: [],
+        overRedactions: [],
       })) as never,
     },
   );
