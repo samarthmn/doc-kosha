@@ -1,20 +1,34 @@
 /** What a slot entry says about when it is shown. */
-type SwitchedEntry = { hiddenUntilEnabled?: string };
+type SwitchedEntry = {
+  hiddenUntilEnabled?: string;
+  hiddenUntilAllowed?: string;
+};
 
-/** Whether any entry waits for a feature to be on in this workspace. */
+/** The paid features of a workspace, as the server reports them. */
+type FeatureLists = {
+  /** Installed and switched on. */
+  installed: readonly string[];
+  /** Installed, switched on and in the workspace's plan. */
+  allowed: readonly string[];
+};
+
+/** Whether any entry waits for a feature in this workspace. */
 export const hasSwitchedEntry = (entries: readonly SwitchedEntry[]): boolean =>
-  entries.some((entry) => entry.hiddenUntilEnabled !== undefined);
+  entries.some(
+    (entry) =>
+      entry.hiddenUntilEnabled !== undefined ||
+      entry.hiddenUntilAllowed !== undefined,
+  );
 
-/**
- * The entries to show: all but those whose feature is not among the ones the
- * server reports as installed and switched on for the workspace.
- */
+/** The entries to show: all but those whose feature is not there yet. */
 export const visibleEntries = <Entry extends SwitchedEntry>(
   entries: readonly Entry[],
-  enabledFeatures: readonly string[],
+  { installed, allowed }: FeatureLists,
 ): readonly Entry[] =>
   entries.filter(
-    (entry) =>
-      entry.hiddenUntilEnabled === undefined ||
-      enabledFeatures.includes(entry.hiddenUntilEnabled),
+    ({ hiddenUntilEnabled, hiddenUntilAllowed }) =>
+      (hiddenUntilEnabled === undefined ||
+        installed.includes(hiddenUntilEnabled)) &&
+      (hiddenUntilAllowed === undefined ||
+        allowed.includes(hiddenUntilAllowed)),
   );

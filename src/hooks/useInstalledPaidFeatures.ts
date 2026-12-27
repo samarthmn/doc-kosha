@@ -12,6 +12,7 @@ import {
 // server reports it in GET /api/billing/features. Any failure answers "none".
 // - `installed`: on for this workspace. Screens use it to show the add-on's
 //   controls.
+// - `allowed`: on for this workspace and in its plan.
 // - `listed`: on for every workspace. Plan lists use it, so they never
 //   advertise a feature the build cannot serve, the server has turned off, or
 //   only some workspaces have.
@@ -20,6 +21,7 @@ const ResponseSchema = z.object({
   features: z.record(
     z.string(),
     z.object({
+      entitled: z.boolean().default(false),
       installed: z.boolean(),
       enabled: z.boolean(),
       openToEveryone: z.boolean().default(false),
@@ -29,6 +31,7 @@ const ResponseSchema = z.object({
 
 type PaidFeatureLists = {
   installed: readonly PaidFeature[];
+  allowed: readonly PaidFeature[];
   listed: readonly PaidFeature[];
 };
 
@@ -39,7 +42,11 @@ type UseInstalledPaidFeaturesResult = PaidFeatureLists & {
 type LoadedState = PaidFeatureLists & { workspaceId: string };
 
 const NONE: readonly PaidFeature[] = [];
-const NO_LISTS: PaidFeatureLists = { installed: NONE, listed: NONE };
+const NO_LISTS: PaidFeatureLists = {
+  installed: NONE,
+  allowed: NONE,
+  listed: NONE,
+};
 
 export const useInstalledPaidFeatures = (
   workspaceId: string | null | undefined,
@@ -69,6 +76,9 @@ export const useInstalledPaidFeatures = (
             );
             lists = {
               installed,
+              allowed: installed.filter(
+                (feature) => features[feature]?.entitled === true,
+              ),
               listed: installed.filter(
                 (feature) => features[feature]?.openToEveryone === true,
               ),
@@ -91,6 +101,7 @@ export const useInstalledPaidFeatures = (
   }
   return {
     installed: loaded.installed,
+    allowed: loaded.allowed,
     listed: loaded.listed,
     isLoading: false,
   };

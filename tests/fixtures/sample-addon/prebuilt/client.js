@@ -189,7 +189,7 @@ const SampleDocumentsAction = ({ context }) =>
 
 export const manifest = {
   id: "sample",
-  apiVersion: 3,
+  apiVersion: 4,
   revision: "sample-1",
   features: ["sample_feature", "rest_api"],
   viewerMessages,

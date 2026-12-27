@@ -9,7 +9,7 @@ import {
 import { useState } from "react";
 import { auditActions, viewerMessages } from "./messages";
 
-// The sample add-on's client entry (extension API version 3): two screens,
+// The sample add-on's client entry (extension API version 4): two screens,
 // controls on the audit screen, the list of rooms and the lists of documents,
 // and a settings tab. prebuilt/client.js is
 // this file compiled by hand.

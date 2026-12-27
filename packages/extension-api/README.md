@@ -2,7 +2,7 @@
 
 `@dockosha/extension-api` is the public contract between DocKosha and an
 optional add-on. It holds types only, plus `EXTENSION_API_VERSION`, which is
-now `3`.
+now `4`.
 
 DocKosha builds and runs without an add-on. An add-on gives the app two entry
 points, `server` and `client`, and each exports one `manifest`. Through them an
@@ -13,9 +13,11 @@ add-on can provide:
 2. screens for signed-in members under `/x/<path>`;
 3. controls inside existing screens (slots `audit-log.actions` and, since
    version 2, `settings.tabs`, `data-room.actions` and `document.actions`,
-   and since version 3 `data-rooms.actions` and `documents.list-actions`; a
-   slot takes one entry or a list, and `hiddenUntilEnabled` leaves an entry
-   out until a feature is on for the workspace);
+   since version 3 `data-rooms.actions` and `documents.list-actions`, and
+   since version 4 `data-rooms.row-actions`, `documents.row-actions` and
+   `document.redaction-actions`; a slot takes one entry or a list, and
+   `hiddenUntilEnabled` leaves an entry out until a feature is on for the
+   workspace);
 4. server hooks (`dataRoom.created`, `document.uploadFinished`, `job.dead`,
    and since version 2 `document.replaced`, `document.deleted`,
    `document.redacted`, `access.changed`, `link.disabled`, `job.cancelled`,
@@ -29,7 +31,50 @@ add-on can provide:
    after the app's own webhook work; a handler that throws makes the webhook
    answer 500, so the payment provider sends the event again;
 9. public documents under `/.well-known/<path>` (`wellKnown`, version 3);
-10. names for the add-on's own audit entries (`auditActions`, version 3).
+10. names for the add-on's own audit entries (`auditActions`, version 3);
+11. one panel beside the app's pages (`panel`, version 4).
+
+## In the browser
+
+Version 4 gives every slot entry, every screen and the panel an `app` object
+beside their own props. It stays the same object all the time.
+
+| Member                                                            | What it does                                                                                          |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `app.navigate(path, { replace })`                                 | opens a page of the app without loading it anew                                                       |
+| `app.openDocument({ documentId, dataRoomId, pageNumber, marks })` | opens a document at a page; `marks` is a promise of areas to mark, so the page does not wait for them |
+| `app.openPanel(request)` and `app.closePanel()`                   | open and close the add-on's panel; `request` is any JSON object                                       |
+
+**The panel.** The client manifest can name one `panel`: `id`, `label`,
+`icon`, `hiddenUntilEnabled` and `component`. The app gives it a place at the
+right side of the page (`dock: "side"`), in the right column of a document as
+one of its tabs (`"document"`), or over the whole screen on small ones
+(`"cover"`). The component keeps its state while the person moves between
+pages. It gets:
+
+- `place`: the open data room, folder and document with their names, and
+  `reached`, which says whether the person came by hand (`person`) or through
+  `app` (`panel`). `place` is null where no files are open;
+- `filesChanged`: a number that grows when files changed;
+- `request`: what the last `openPanel` asked for;
+- `workspaceId`, `dock` and `app`.
+
+The names and rights are those the page knows. Check them again on the server
+before you show anything of a file.
+
+**Rows.** `data-rooms.row-actions` and `documents.row-actions` stand in every
+row of a list, so ask the server nothing from there. The context has the
+row's `item` (`kind`, `id` and `name`).
+
+**Redaction.** `document.redaction-actions` stands below "Redact Document".
+Its context lends the app's own `RedactionReviewDialog`. The add-on gives it a
+title, an introduction and one `view`: `start` or `working` with its own
+content, or `review` with the `requestKey` of the suggestions. Reviewing,
+applying and all safety questions stay with the app.
+
+**Entries.** `hiddenUntilAllowed` leaves an entry out until a feature is
+installed, switched on and in the workspace's plan. A settings tab can have an
+`icon`, and `aliases`: old ids that lead to it.
 
 ## The host
 
@@ -82,7 +127,7 @@ so finish uploads and convert files in a `v1` route.
 
 The app ignores an add-on whose `apiVersion` differs from
 `EXTENSION_API_VERSION`, and runs as if none were linked, so an add-on built
-for version 1 or 2 must be rebuilt against this package. A malformed version-1
+for an earlier version must be rebuilt against this package. A malformed version-1
 point also makes the app ignore the add-on. A malformed entry of a later
 version's point is dropped and logged, and the rest of the add-on loads. See
 [Architecture](../../docs/architecture.md#optional-add-on) for how an add-on is

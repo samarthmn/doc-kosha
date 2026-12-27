@@ -100,7 +100,7 @@ and Turbopack (`pnpm dev`): `.premium/` when it holds `dockosha-addon.json`,
 `server.js` and `client.js`, otherwise the stub. `tsconfig.json` maps the
 same names to `.premium/` first and the stub second.
 
-The extension API is at version 3. The registry checks the manifest before
+The extension API is at version 4. The registry checks the manifest before
 using any of it. When `apiVersion` differs from `EXTENSION_API_VERSION` (an
 add-on built for version 2, for example), or a version-1 point is malformed,
 it logs the reason once and the app behaves as if no add-on were linked. A

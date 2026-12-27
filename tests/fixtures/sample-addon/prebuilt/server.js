@@ -36,7 +36,7 @@ const onCheckoutCompleted = (event, { host }) => {
 
 export const manifest = {
   id: ADDON_ID,
-  apiVersion: 3,
+  apiVersion: 4,
   revision: REVISION,
   features: ["sample_feature", "rest_api"],
   viewerMessages,

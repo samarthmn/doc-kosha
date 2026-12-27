@@ -1,6 +1,6 @@
 # Sample add-on
 
-A public example of a DocKosha add-on, built for extension API version 3. It
+A public example of a DocKosha add-on, built for extension API version 4. It
 uses every kind of extension point with harmless content and holds nothing
 paid or private. It is a fixture for checking the add-on seam by hand or in
 tests; it is not a test itself.
@@ -14,7 +14,7 @@ Link it, restart `pnpm dev`, then unlink it:
 
 ```bash
 pnpm premium:link --path tests/fixtures/sample-addon/prebuilt
-pnpm premium:status   # premium: sample revision sample-1, extension API 3
+pnpm premium:status   # premium: sample revision sample-1, extension API 4
                       # premium: features sample_feature, rest_api
 pnpm premium:unlink
 ```

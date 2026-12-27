@@ -18,13 +18,18 @@
  * with the add-on's own names, `/.well-known` answers, the hook
  * `workspace.deleted`, two slots, and `hiddenUntilEnabled` for every slot.
  *
+ * Version 4 adds a panel beside the files, `app` for every client component
+ * (moving in the app without loading a page), three slots (a row of the list
+ * of rooms, a row of a list of files, and a document's redaction), and
+ * `hiddenUntilAllowed`, `icon` and `aliases` for slot entries.
+ *
  * This package holds types only, apart from `EXTENSION_API_VERSION`.
  */
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** Raise this on any change an existing add-on could break on. */
-export const EXTENSION_API_VERSION = 3;
+export const EXTENSION_API_VERSION = 4;
 
 export type ExtensionApiVersion = typeof EXTENSION_API_VERSION;
 
@@ -2107,6 +2112,63 @@ export type ExtensionWellKnownHandler = (
 ) => Response | Promise<Response>;
 
 // ---------------------------------------------------------------------------
+// What every client component gets beside its own props
+
+/** Version 4. A room, folder or document with the name the member sees. */
+export type ExtensionNamed = {
+  id: string;
+  name: string;
+};
+
+/** Version 4. A place on a page to mark, for example the words of a quote. */
+export type ExtensionPageMark = {
+  /** Zero-based. */
+  pageIndex: number;
+  area: ExtensionPageRegion;
+};
+
+export type ExtensionOpenDocumentInput = {
+  documentId: string;
+  /** The room the document is in; null for the library. */
+  dataRoomId: string | null;
+  /** Counts from 1. A page past the end opens the last one. */
+  pageNumber?: number;
+  /**
+   * The app opens the page at once and draws the marks when they arrive. An
+   * empty list, a rejected promise or another file by then: no mark, no error.
+   */
+  marks?: Promise<readonly ExtensionPageMark[]>;
+};
+
+/**
+ * Version 4. Moves around in the app. Slot entries, screens and the panel get
+ * it as `app`: one object that stays the same, so it can stand in an effect's
+ * dependencies. The app checks access on every page it opens.
+ */
+export type ExtensionApp = {
+  /** Opens a path of the app, for example `/documents`, without a page load. */
+  navigate: (path: string, options?: { replace?: boolean }) => void;
+  /**
+   * Opens a document beside the panel. Each call goes to the page again, also
+   * when the document is open already. Closes a panel that covers the screen.
+   */
+  openDocument: (input: ExtensionOpenDocumentInput) => void;
+  /**
+   * Opens the add-on's panel, or hands an open one a new `request`. Without a
+   * panel it does nothing. Right after `navigate` or `openDocument` it opens
+   * on the page that comes.
+   */
+  openPanel: (request?: ExtensionJsonObject) => void;
+  closePanel: () => void;
+};
+
+/**
+ * Version 4. A small picture before a label. Draw it in `currentColor`, take
+ * the size from `className`, and hide it from screen readers.
+ */
+export type ExtensionIcon = ComponentType<{ className?: string }>;
+
+// ---------------------------------------------------------------------------
 // 2. Screens, shown to signed-in members under /x/<path>
 
 /** Server side of a screen: the server decides whether the path exists. */
@@ -2123,6 +2185,8 @@ export type ExtensionScreenProps = {
   params: Readonly<Record<string, string>>;
   /** The member's current workspace, when the app knows it. */
   workspaceId: string | null;
+  /** Version 4. */
+  app: ExtensionApp;
 };
 
 /** Client side of a screen: the component for a declared screen id. */
@@ -2231,6 +2295,91 @@ export type DocumentsListActionsSlotContext = {
 };
 
 /**
+ * Version 4. One room in the list of data rooms. Each room can be drawn twice,
+ * as a card and as a table row, and only one of them is on the screen.
+ */
+export type DataRoomsRowActionsSlotContext = {
+  workspaceId: string;
+  item: ExtensionNamed & { kind: "data_room" };
+};
+
+/**
+ * Version 4. One file or folder in a list of documents, drawn as a card and as
+ * a table row like a room. The entry gets no clicks from the row and the row
+ * none from the entry.
+ */
+export type DocumentsRowActionsSlotContext = {
+  workspaceId: string;
+  /** The room the list belongs to; null for the library. */
+  dataRoomId: string | null;
+  item: ExtensionNamed & { kind: "document" | "folder" };
+};
+
+/**
+ * What the app's redaction dialog shows below its title.
+ * `start`: what the person reads and decides before the work.
+ * `working`: how far the work is.
+ * `review`: the document with the marked places beside the suggestions.
+ */
+export type ExtensionRedactionReviewView =
+  | { kind: "start"; content: ReactNode }
+  | { kind: "working"; content: ReactNode }
+  | {
+      kind: "review";
+      /**
+       * Which suggestions: the `requestKey` they were submitted with
+       * (`services.redaction.submitSuggestions`), or null for the newest set.
+       * The dialog reads them again when this changes. Suggestions for an
+       * older version of the file are shown as such and cannot be applied.
+       */
+      requestKey: string | null;
+      /**
+       * Shown above the suggestions, for example places that were found but
+       * not marked. The dialog itself names the pages that were not checked.
+       */
+      notes?: ReactNode;
+    };
+
+/**
+ * Version 4. The app's own dialog for reviewing redaction suggestions on the
+ * open document. Approving, rejecting, applying, every safety question and
+ * the way to redact by hand are the app's, by the same server rules as on the
+ * redaction page. It can only be drawn inside `document.redaction-actions`.
+ */
+export type ExtensionRedactionReviewDialogProps = {
+  open: boolean;
+  /**
+   * Asks to open or close. Called with false when the person closes the dialog
+   * and after the approved places were applied (after `onApplied`). It does
+   * not close while the app saves.
+   */
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  /** Stands before the title. */
+  icon?: ExtensionIcon;
+  /** One or two sentences below the title. */
+  introduction?: ReactNode;
+  view: ExtensionRedactionReviewView;
+  /** The new version is stored and the page behind the dialog loads it. */
+  onApplied?: (applied: { setId: string }) => void;
+};
+
+/** Version 4. Controls below "Redact Document" on a document's screen. */
+export type DocumentRedactionActionsSlotContext = {
+  workspaceId: string;
+  document: ExtensionNamed;
+  dataRoomId: string | null;
+  /**
+   * Whether the member may edit the document and it has a PDF to redact now.
+   * When false, show nothing.
+   */
+  canRedact: boolean;
+  /** The app's page for redacting by hand, for `app.navigate`. */
+  redactionPath: string;
+  RedactionReviewDialog: ComponentType<ExtensionRedactionReviewDialogProps>;
+};
+
+/**
  * Every slot id and the context its host screen passes in. Every context has
  * the `workspaceId`. The other values only shape what a control shows: the
  * routes it calls check the member's rights again.
@@ -2242,12 +2391,17 @@ export type ExtensionSlotContexts = {
   "document.actions": DocumentActionsSlotContext;
   "data-rooms.actions": DataRoomsActionsSlotContext;
   "documents.list-actions": DocumentsListActionsSlotContext;
+  "data-rooms.row-actions": DataRoomsRowActionsSlotContext;
+  "documents.row-actions": DocumentsRowActionsSlotContext;
+  "document.redaction-actions": DocumentRedactionActionsSlotContext;
 };
 
 export type ExtensionSlotId = keyof ExtensionSlotContexts;
 
 export type ExtensionSlotProps<Id extends ExtensionSlotId> = {
   context: ExtensionSlotContexts[Id];
+  /** Version 4. */
+  app: ExtensionApp;
 };
 
 export type ExtensionSlotEntry<Id extends ExtensionSlotId> = {
@@ -2274,6 +2428,20 @@ export type ExtensionSlotEntry<Id extends ExtensionSlotId> = {
    * tell. Version 2: `settings.tabs` only. Version 3: every slot.
    */
   hiddenUntilEnabled?: string;
+  /**
+   * Version 4. Like `hiddenUntilEnabled`, but the workspace's plan must
+   * include the feature too (`allowed` in `ExtensionFeatureAccess`).
+   */
+  hiddenUntilAllowed?: string;
+  /** Version 4. A tab's icon. Only `settings.tabs` draws it. */
+  icon?: ExtensionIcon;
+  /**
+   * Version 4, `settings.tabs` only. Old ids that open this tab, so
+   * `?tab=addon-<old id>` still leads somewhere. The app leaves the address as
+   * it is until the person changes the tab, so the tab can read which id it
+   * was. A tab's own id comes before another tab's alias.
+   */
+  aliases?: readonly string[];
 };
 
 /**
@@ -2283,6 +2451,74 @@ export type ExtensionSlotEntry<Id extends ExtensionSlotId> = {
 export type ExtensionSlots = {
   readonly [Id in ExtensionSlotId]?:
     ExtensionSlotEntry<Id> | readonly ExtensionSlotEntry<Id>[];
+};
+
+// ---------------------------------------------------------------------------
+// The panel: one component of the add-on beside the app's pages (version 4)
+
+/**
+ * Where the person is. All three null: the library, at its top. In a room,
+ * `folder` is the open folder or null at the top. On a document's page
+ * `document` is set, and `folder` is the folder the document lies in when the
+ * page knows it.
+ */
+export type ExtensionPlace = {
+  dataRoom: ExtensionNamed | null;
+  folder: ExtensionNamed | null;
+  document: ExtensionNamed | null;
+  /**
+   * How the person came here. `panel`: through `app.openDocument` or
+   * `app.navigate`, or with Back or Forward to a page they had reached so.
+   * `person`: every other way, such as a click in the app or a link.
+   */
+  reached: "person" | "panel";
+};
+
+/**
+ * Where the panel stands. `side`: beside the page. `document`: in the right
+ * column of a document's page, as one of its tabs. `cover`: over the whole
+ * screen, on small ones.
+ */
+export type ExtensionPanelDock = "side" | "document" | "cover";
+
+export type ExtensionPanelProps = {
+  /** The workspace the open place belongs to. */
+  workspaceId: string;
+  /**
+   * Null on a page without a place of its own, such as the list of data rooms,
+   * and for a moment while a page still loads its names.
+   */
+  place: ExtensionPlace | null;
+  /**
+   * Grows after files were uploaded, replaced, deleted, moved or renamed, or
+   * folders changed, in this tab. Ask again what is there when it changes.
+   */
+  filesChanged: number;
+  /**
+   * What the last `app.openPanel(request)` asked for, null when it asked for
+   * nothing. A new object for each call, so the same request twice shows.
+   */
+  request: ExtensionJsonObject | null;
+  dock: ExtensionPanelDock;
+  app: ExtensionApp;
+};
+
+/**
+ * The app gives the panel its place, width, name for screen readers and the
+ * focus when it opens. The panel fills that place, scrolls inside itself and
+ * draws its own head with a close button (`app.closePanel`). While it is open
+ * its state stays, also when the person moves or the place changes; closing it
+ * removes the component, and so do the add-on's own screens.
+ */
+export type ExtensionPanel = {
+  /** Letters, digits, ".", "_" and "-". */
+  id: string;
+  /** Its name, and the text of its tab on a document's page. */
+  label: string;
+  icon?: ExtensionIcon;
+  /** As for a slot entry. */
+  hiddenUntilEnabled?: string;
+  component: ComponentType<ExtensionPanelProps>;
 };
 
 // ---------------------------------------------------------------------------
@@ -2575,6 +2811,8 @@ export type ServerExtensionManifest = ExtensionManifestBase & {
 export type ClientExtensionManifest = ExtensionManifestBase & {
   screens?: readonly ClientExtensionScreen[];
   slots?: ExtensionSlots;
+  /** Version 4. A malformed one is dropped, and the rest loads. */
+  panel?: ExtensionPanel;
 };
 
 /**

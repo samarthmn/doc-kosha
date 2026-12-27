@@ -23,6 +23,7 @@ import {
   buildExtensionAuditLabels,
   type ExtensionAuditLabels,
 } from "./auditLabels";
+import { extensionApp } from "./panel/app";
 import { hasSwitchedEntry, visibleEntries } from "./slotVisibility";
 import { readManifestExport, validateClientManifest } from "./validate";
 
@@ -116,18 +117,18 @@ export const useExtensionSlotEntries = <Id extends ExtensionSlotId>(
 
 /**
  * A slot's entries that show in this workspace. An entry that waits for a
- * feature (`hiddenUntilEnabled`) is left out until the server says that the
- * feature is on here; only such an entry asks the server.
+ * feature (`hiddenUntilEnabled`, `hiddenUntilAllowed`) is left out until the
+ * server says that the feature is there; only such an entry asks the server.
  */
 export const useVisibleExtensionSlotEntries = <Id extends ExtensionSlotId>(
   id: Id,
   workspaceId: string | null | undefined,
 ): readonly ExtensionSlotEntry<Id>[] => {
   const entries = getExtensionSlotEntries(id);
-  const { installed: enabledFeatures } = useInstalledPaidFeatures(
+  const features = useInstalledPaidFeatures(
     hasSwitchedEntry(entries) ? workspaceId : null,
   );
-  return visibleEntries(entries, enabledFeatures);
+  return visibleEntries(entries, features);
 };
 
 type ExtensionSlotEntryViewProps<Id extends ExtensionSlotId> = {
@@ -149,7 +150,7 @@ export function ExtensionSlotEntryView<Id extends ExtensionSlotId>({
   const label = entry.id ? `slot ${id} (${entry.id})` : `slot ${id}`;
   return (
     <ExtensionErrorBoundary label={label} fallback={null}>
-      <SlotComponent context={context} />
+      <SlotComponent context={context} app={extensionApp} />
     </ExtensionErrorBoundary>
   );
 }
@@ -283,7 +284,12 @@ export function ExtensionScreenOutlet({
         />
       }
     >
-      <Screen path={path} params={params} workspaceId={workspaceId} />
+      <Screen
+        path={path}
+        params={params}
+        workspaceId={workspaceId}
+        app={extensionApp}
+      />
     </ExtensionErrorBoundary>
   );
 }

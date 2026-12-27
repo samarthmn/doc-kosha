@@ -19,8 +19,9 @@ import { compileExtensionPath } from "./paths";
  *
  * The points version 2 added (routes under `v1`, the new slots and hooks,
  * the lists of slot entries, `onCancelled` and `canAccess` on job handlers,
- * and `billingEventHandlers`) and version 3 added (two slots, a hook,
- * `wellKnown` and `auditActions`) are checked entry by entry: a malformed
+ * and `billingEventHandlers`), version 3 added (two slots, a hook,
+ * `wellKnown` and `auditActions`) and version 4 added (three slots and the
+ * panel) are checked entry by entry: a malformed
  * entry is dropped and named in `warnings`, and the rest of the add-on loads.
  * Dropping an entry only ever removes something; it never grants anything.
  */
@@ -60,13 +61,16 @@ const EXTENSION_HOOK_POINTS: Record<ExtensionHookPoint, 1 | 2 | 3> = {
   "subscription.changed": 2,
   "workspace.deleted": 3,
 };
-const EXTENSION_SLOT_IDS: Record<ExtensionSlotId, 1 | 2 | 3> = {
+const EXTENSION_SLOT_IDS: Record<ExtensionSlotId, 1 | 2 | 3 | 4> = {
   "audit-log.actions": 1,
   "settings.tabs": 2,
   "data-room.actions": 2,
   "document.actions": 2,
   "data-rooms.actions": 3,
   "documents.list-actions": 3,
+  "data-rooms.row-actions": 4,
+  "documents.row-actions": 4,
+  "document.redaction-actions": 4,
 };
 const EXTENSION_ROUTE_PREFIXES: Record<ExtensionRoutePrefix, true> = {
   x: true,
@@ -89,6 +93,7 @@ const ENTRY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 // A payment provider event type, for example `checkout.session.completed`.
 const BILLING_EVENT_TYPE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,5}$/u;
 const SLOT_LABEL_MAX_LENGTH = 80;
+const MAX_TAB_ALIASES = 20;
 // An audit entry's event and resource type (as `audit.record` accepts them).
 const AUDIT_NAME = /^[a-z][a-z0-9_]{0,99}$/u;
 const AUDIT_LABEL_MAX_LENGTH = 80;
@@ -399,6 +404,14 @@ const checkClientScreens = (screens: unknown): string | null => {
   return null;
 };
 
+const isOptionalFeatureKey = (value: unknown): boolean =>
+  value === undefined || (typeof value === "string" && value !== "");
+
+const isLabel = (value: unknown): boolean =>
+  typeof value === "string" &&
+  value.trim() !== "" &&
+  value.length <= SLOT_LABEL_MAX_LENGTH;
+
 const slotEntryProblem = (
   id: ExtensionSlotId,
   entry: unknown,
@@ -418,20 +431,26 @@ const slotEntryProblem = (
   ) {
     return "id is not valid";
   }
-  if (
-    entry.label !== undefined &&
-    (typeof entry.label !== "string" ||
-      entry.label.trim() === "" ||
-      entry.label.length > SLOT_LABEL_MAX_LENGTH)
-  ) {
+  if (entry.label !== undefined && !isLabel(entry.label)) {
     return `label must be 1 to ${SLOT_LABEL_MAX_LENGTH} characters`;
   }
+  for (const member of ["hiddenUntilEnabled", "hiddenUntilAllowed"] as const) {
+    if (!isOptionalFeatureKey(entry[member])) {
+      return `${member} must be a feature key`;
+    }
+  }
+  if (entry.icon !== undefined && !isComponent(entry.icon)) {
+    return "icon must be a component";
+  }
   if (
-    entry.hiddenUntilEnabled !== undefined &&
-    (typeof entry.hiddenUntilEnabled !== "string" ||
-      entry.hiddenUntilEnabled === "")
+    entry.aliases !== undefined &&
+    (!Array.isArray(entry.aliases) ||
+      entry.aliases.length > MAX_TAB_ALIASES ||
+      entry.aliases.some(
+        (alias) => typeof alias !== "string" || !ENTRY_ID.test(alias),
+      ))
   ) {
-    return "hiddenUntilEnabled must be a feature key";
+    return "aliases must be a list of ids";
   }
   if (LABELLED_SLOTS.has(id) && (entry.id === undefined || !entry.label)) {
     return "needs an id and a label";
@@ -495,6 +514,31 @@ const sanitizeSlots = (slots: unknown): Sanitized<unknown> => {
     if (entries.length > 0) kept[id] = entries;
   }
   return { value: kept, warnings };
+};
+
+/** A malformed panel is dropped. */
+const sanitizePanel = (panel: unknown): Sanitized<unknown> => {
+  if (panel === undefined) return { value: undefined, warnings: [] };
+  const problem = ((): string | null => {
+    if (!isRecord(panel) || !isComponent(panel.component)) {
+      return "component must be a component";
+    }
+    if (typeof panel.id !== "string" || !ENTRY_ID.test(panel.id)) {
+      return "id is not valid";
+    }
+    if (!isLabel(panel.label)) {
+      return `label must be 1 to ${SLOT_LABEL_MAX_LENGTH} characters`;
+    }
+    if (panel.icon !== undefined && !isComponent(panel.icon)) {
+      return "icon must be a component";
+    }
+    return isOptionalFeatureKey(panel.hiddenUntilEnabled)
+      ? null
+      : "hiddenUntilEnabled must be a feature key";
+  })();
+  return problem
+    ? { value: undefined, warnings: [`panel.${problem}`] }
+    : { value: panel, warnings: [] };
 };
 
 /** A copy of the manifest with these fields replaced; undefined ones left out. */
@@ -574,15 +618,17 @@ export const validateClientManifest = (
   ]);
   if (problem) return { ok: false, reason: problem };
   const slots = sanitizeSlots(value.slots);
+  const panel = sanitizePanel(value.panel);
   const auditActions = sanitizeAuditActions(value.auditActions);
   const manifest = withFields(value, {
     slots: slots.value,
+    panel: panel.value,
     auditActions: auditActions.value,
   }) as ClientExtensionManifest;
   return {
     ok: true,
     manifest,
-    warnings: [...slots.warnings, ...auditActions.warnings],
+    warnings: [...slots.warnings, ...panel.warnings, ...auditActions.warnings],
   };
 };
 

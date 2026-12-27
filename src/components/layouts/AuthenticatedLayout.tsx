@@ -34,6 +34,7 @@ import {
   subscriptionGuardCoversWorkspace,
   type SubscriptionGuardResult,
 } from "@/components/layouts/authenticatedLayoutView";
+import { ExtensionPanelHost } from "@/extensions/panel/PanelHost";
 import { SidebarLayoutTransitionProvider } from "@/components/layouts/SidebarLayoutTransitionContext";
 
 interface AuthenticatedLayoutProps {
@@ -448,6 +449,7 @@ const AuthenticatedLayout: React.FC<AuthenticatedLayoutProps> = ({
               </motion.div>
             )}
           </main>
+          <ExtensionPanelHost />
           <BottomTabBar />
         </div>
         <ReviewDialog

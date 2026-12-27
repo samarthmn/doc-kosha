@@ -6,7 +6,7 @@ import {
 } from "@dockosha/extension-api";
 import { auditActions, viewerMessages } from "./messages";
 
-// The sample add-on's server entry (extension API version 3). Every
+// The sample add-on's server entry (extension API version 4). Every
 // extension point does something harmless and visible: a JSON answer, a log
 // line or a short email to the signed-in member's own address.
 // prebuilt/server.js is this file compiled by hand.

@@ -2,16 +2,19 @@
 
 import type {
   DocumentsListActionsSlotContext,
+  DocumentsRowActionsSlotContext,
   ExtensionSlotContexts,
   ExtensionSlotEntry,
   ExtensionSlotId,
   SettingsTabsSlotContext,
 } from "@dockosha/extension-api";
-import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import { useEffect, useMemo, useState, type DragEvent } from "react";
 import { paidFeatureSlotWrap } from "@/components/billing/PaidFeatureGate";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useInstalledPaidFeatures } from "@/hooks/useInstalledPaidFeatures";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
+import { cn } from "@/lib/utils";
 import {
   ExtensionSlotEntries,
   ExtensionSlotEntryView,
@@ -26,11 +29,13 @@ import {
 /**
  * Hosts for the slots in existing screens: `settings.tabs` on the settings
  * screen, `data-room.actions` on a room's screen, `document.actions` on a
- * document's screen, `data-rooms.actions` on the list of rooms and
- * `documents.list-actions` above a list of documents. Without an add-on,
- * or when it leaves a slot empty, each renders nothing and asks nothing of
- * the server. An entry that waits for a feature (`hiddenUntilEnabled`) is
- * left out until the feature is on for the workspace. A control that names a paid feature sits behind the app's
+ * document's screen, `document.redaction-actions` below its redaction button,
+ * `data-rooms.actions` on the list of rooms, `documents.list-actions` above a
+ * list of documents, and `data-rooms.row-actions` and `documents.row-actions`
+ * in their rows. Without an add-on, or when it leaves a slot empty, each
+ * renders nothing and asks nothing of the server. An entry that waits for a
+ * feature (`hiddenUntilEnabled`, `hiddenUntilAllowed`) is left out until the
+ * workspace has it. A control that names a paid feature sits behind the app's
  * paid-feature gate. The contexts only shape what a control shows: every
  * route the control calls checks the member's rights again.
  */
@@ -50,19 +55,19 @@ export type ExtensionSettingsTab = {
 /**
  * The add-on's settings tabs, in order. The registry keeps only entries
  * with a valid, unique id and a label, so every value here is unique. A tab
- * that waits for a feature's server switch (`hiddenUntilEnabled`) is left out
- * until the server says the switch is on; only such a tab asks the server.
+ * that waits for a feature (`hiddenUntilEnabled`, `hiddenUntilAllowed`) is left
+ * out until the server says it is there; only such a tab asks the server.
  */
 export const useExtensionSettingsTabs = (
   workspaceId: string | null,
 ): readonly ExtensionSettingsTab[] => {
   const entries = useExtensionSlotEntries("settings.tabs");
-  const { installed: enabledFeatures } = useInstalledPaidFeatures(
+  const features = useInstalledPaidFeatures(
     hasSwitchedSettingsTab(entries) ? workspaceId : null,
   );
   return useMemo(
     () =>
-      visibleSettingsTabEntries(entries, enabledFeatures).flatMap((entry) =>
+      visibleSettingsTabEntries(entries, features).flatMap((entry) =>
         entry.id && entry.label
           ? [
               {
@@ -73,7 +78,7 @@ export const useExtensionSettingsTabs = (
             ]
           : [],
       ),
-    [entries, enabledFeatures],
+    [entries, features],
   );
 };
 
@@ -392,6 +397,210 @@ export function DocumentActionsSlot(props: DocumentActionsSlotProps) {
       {...props}
       workspaceId={props.workspaceId}
       entries={entries}
+    />
+  );
+}
+
+// --- document.redaction-actions --------------------------------------------
+
+// It brings the document viewer along, which the other hosts do not need.
+const RedactionReviewDialog = dynamic(
+  () =>
+    import("@/components/documents/redaction/RedactionReviewDialog").then(
+      (module) => module.RedactionReviewDialog,
+    ),
+  { ssr: false },
+);
+
+type DocumentRedactionActionsSlotProps = {
+  workspaceId: string;
+  document: { id: string; name: string };
+  dataRoomId: string | null;
+  /** The file has a PDF to redact now (`getRedactionReadiness`). */
+  isReady: boolean;
+  /** The page for redacting by hand. */
+  redactionPath: string;
+  className?: string;
+};
+
+function DocumentRedactionActionsSlotBody({
+  workspaceId,
+  document,
+  dataRoomId,
+  isReady,
+  redactionPath,
+  className,
+  entries,
+}: DocumentRedactionActionsSlotProps & {
+  entries: readonly ExtensionSlotEntry<"document.redaction-actions">[];
+}) {
+  const { canEdit } = useCanEditDocument(workspaceId, dataRoomId);
+  const { id, name } = document;
+  const canRedact = canEdit && isReady;
+  const context = useMemo(
+    () => ({
+      workspaceId,
+      document: { id, name },
+      dataRoomId,
+      canRedact,
+      redactionPath,
+      RedactionReviewDialog,
+    }),
+    [workspaceId, id, name, dataRoomId, canRedact, redactionPath],
+  );
+  return (
+    <ActionGroup
+      id="document.redaction-actions"
+      entries={entries}
+      context={context}
+      className={cn(
+        className ?? "flex flex-wrap items-center gap-2",
+        "empty:hidden",
+      )}
+    />
+  );
+}
+
+/**
+ * The add-on's controls below "Redact Document". Draw it inside
+ * `InternalDocumentViewerProvider`: the review dialog takes the document from
+ * there. The controls stay while a new version is loaded, so an open dialog
+ * does not go away with it.
+ */
+export function DocumentRedactionActionsSlot(
+  props: DocumentRedactionActionsSlotProps,
+) {
+  const entries = useVisibleExtensionSlotEntries(
+    "document.redaction-actions",
+    props.workspaceId,
+  );
+  if (entries.length === 0) return null;
+  return <DocumentRedactionActionsSlotBody {...props} entries={entries} />;
+}
+
+// --- Rows of the lists -----------------------------------------------------
+
+type RowActionsSlotId = "data-rooms.row-actions" | "documents.row-actions";
+
+type RowActionsProps<Id extends RowActionsSlotId> = {
+  id: Id;
+  entries: readonly ExtensionSlotEntry<Id>[];
+  context: ExtensionSlotContexts[Id];
+  className?: string;
+};
+
+const stopPropagation = (event: { stopPropagation: () => void }): void =>
+  event.stopPropagation();
+
+const refuseDrag = (event: DragEvent): void => {
+  event.preventDefault();
+  event.stopPropagation();
+};
+
+/**
+ * One row's controls. A click, a key or a drag that starts here is not one of
+ * the row. The browser starts a drag on the nearest element that can be
+ * dragged, so this one can be, and refuses.
+ */
+function RowActions<Id extends RowActionsSlotId>({
+  id,
+  entries,
+  context,
+  className,
+}: RowActionsProps<Id>) {
+  const { workspaceId } = context;
+  const wrap = useMemo(() => paidFeatureSlotWrap(workspaceId), [workspaceId]);
+  return (
+    <div
+      className={cn("inline-flex shrink-0 items-center gap-1", className)}
+      draggable
+      onDragStart={refuseDrag}
+      onClick={stopPropagation}
+      onDoubleClick={stopPropagation}
+      onKeyDown={stopPropagation}
+      onPointerDown={stopPropagation}
+    >
+      <ExtensionSlotEntries
+        id={id}
+        entries={entries}
+        context={context}
+        wrap={wrap}
+      />
+    </div>
+  );
+}
+
+/** The entries for the rows of the list of rooms. Call it once for a list. */
+export const useDataRoomRowActions = (
+  workspaceId: string | null | undefined,
+): readonly ExtensionSlotEntry<"data-rooms.row-actions">[] =>
+  useVisibleExtensionSlotEntries("data-rooms.row-actions", workspaceId);
+
+type DataRoomRowActionsProps = {
+  /** From `useDataRoomRowActions`. */
+  entries: readonly ExtensionSlotEntry<"data-rooms.row-actions">[];
+  workspaceId: string;
+  dataRoom: { id: string; name: string };
+  className?: string;
+};
+
+/** The add-on's controls in one room's card or row, before its menu. */
+export function DataRoomRowActions({
+  entries,
+  workspaceId,
+  dataRoom: { id, name },
+  className,
+}: DataRoomRowActionsProps) {
+  const context = useMemo(
+    () => ({ workspaceId, item: { kind: "data_room" as const, id, name } }),
+    [workspaceId, id, name],
+  );
+  if (entries.length === 0) return null;
+  return (
+    <RowActions
+      id="data-rooms.row-actions"
+      entries={entries}
+      context={context}
+      className={className}
+    />
+  );
+}
+
+/** The entries for the rows of a list of files. Call it once for a list. */
+export const useDocumentRowActions = (
+  workspaceId: string | null | undefined,
+): readonly ExtensionSlotEntry<"documents.row-actions">[] =>
+  useVisibleExtensionSlotEntries("documents.row-actions", workspaceId);
+
+type DocumentRowActionsProps = {
+  /** From `useDocumentRowActions`. */
+  entries: readonly ExtensionSlotEntry<"documents.row-actions">[];
+  workspaceId: string;
+  /** Null for the library. */
+  dataRoomId: string | null;
+  item: DocumentsRowActionsSlotContext["item"];
+  className?: string;
+};
+
+/** The add-on's controls in one file's or folder's card or row. */
+export function DocumentRowActions({
+  entries,
+  workspaceId,
+  dataRoomId,
+  item: { kind, id, name },
+  className,
+}: DocumentRowActionsProps) {
+  const context = useMemo(
+    () => ({ workspaceId, dataRoomId, item: { kind, id, name } }),
+    [workspaceId, dataRoomId, kind, id, name],
+  );
+  if (entries.length === 0) return null;
+  return (
+    <RowActions
+      id="documents.row-actions"
+      entries={entries}
+      context={context}
+      className={className}
     />
   );
 }
