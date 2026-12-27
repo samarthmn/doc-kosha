@@ -5,20 +5,30 @@ import type {
   ExtensionPanel,
   ExtensionPanelDock,
 } from "@dockosha/extension-api";
-import { useCallback, useEffect, useMemo } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useStore } from "zustand";
+import { cn } from "@/lib/utils";
 import { extensionApp } from "./app";
 import {
+  isPanelShown,
   panelStore,
   type DocumentOpenRequest,
   type PlaceLayers,
 } from "./store";
+import { PanelResizeHandle, usePanelWidth } from "./width";
 
 /**
  * What the app's pages use of the add-on's panel. Pages say where the person
  * is and that files changed; the document page also takes page requests and
  * lends the panel its right column. The panel itself is drawn by
- * `PanelHost.tsx`. Without an add-on all of this shows nothing and asks
+ * `PanelFrame.tsx`. Without an add-on all of this shows nothing and asks
  * nothing of the server.
  */
 
@@ -124,7 +134,7 @@ export const usePublishDocumentPlace = ({
 /**
  * Tells the panel that files or folders changed. Call it once after a change
  * was stored: replaced, restored, redacted, deleted, moved, renamed, folder
- * made. Uploads are announced by the panel host.
+ * made. The panel hears about uploads by itself.
  */
 export const announceFilesChanged = (): void => {
   panelStore.setState(({ filesChanged }) => ({
@@ -146,13 +156,66 @@ export const useDocumentOpenRequest = (
     openRequest?.documentId === documentId ? openRequest : null,
   );
 
+/** The gap between a document and the column beside it. */
+const COLUMN_GAP = 16;
+
+/**
+ * The row that holds the document and the column with the panel: the first
+ * element around the dock that is clearly wider than the panel.
+ */
+const findRow = (dock: HTMLElement): HTMLElement | null => {
+  let candidate = dock.parentElement;
+  while (candidate && candidate.clientWidth < dock.offsetWidth + 100) {
+    candidate = candidate.parentElement;
+  }
+  return candidate;
+};
+
 /**
  * The place of the panel in the right column of a document's page. Draw it
- * while the panel is open (`useExtensionPanel().isOpen`). It has the width of
- * the panel and the height of its parent. On small screens the panel covers
- * the screen and this stays empty.
+ * while the panel is open (`useExtensionPanel().isOpen`). It brings the width
+ * of the panel and the handle to change it, and takes the height of its
+ * parent. On small screens the panel covers the screen and this stays empty.
  */
 export function ExtensionPanelDock({ className }: { className?: string }) {
+  const { panel, dock } = useExtensionPanel();
+  const isHere = dock === "document";
+  const dockRef = useRef<HTMLDivElement>(null);
+  const [space, setSpace] = useState<number | null>(null);
+  const { width, max } = usePanelWidth(space);
+
+  useLayoutEffect(() => {
+    const row = isHere && dockRef.current ? findRow(dockRef.current) : null;
+    if (!row) return;
+    const measure = (): void => {
+      const { paddingLeft, paddingRight } = window.getComputedStyle(row);
+      setSpace(
+        row.clientWidth -
+          Number.parseFloat(paddingLeft) -
+          Number.parseFloat(paddingRight) -
+          COLUMN_GAP,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [isHere]);
+  useLayoutEffect(() => {
+    const element = dockRef.current;
+    if (!isHere || !element) return;
+    panelStore.setState({
+      inset: Math.max(
+        0,
+        Math.round(window.innerWidth - element.getBoundingClientRect().left),
+      ),
+    });
+  }, [isHere, space, width]);
+  useLayoutEffect(() => {
+    if (!isHere) return;
+    return () => panelStore.setState({ inset: 0 });
+  }, [isHere]);
+
   const register = useCallback((element: HTMLDivElement) => {
     panelStore.setState({ documentDock: element });
     return () => {
@@ -163,10 +226,16 @@ export function ExtensionPanelDock({ className }: { className?: string }) {
   }, []);
   return (
     <div
-      ref={register}
-      className={className}
+      ref={dockRef}
+      className={cn("relative h-full min-h-0", !isHere && "hidden", className)}
+      style={isHere ? { width } : undefined}
       data-testid="extension-panel-dock"
-    />
+    >
+      <div ref={register} className="h-full min-h-0" />
+      {isHere && panel ? (
+        <PanelResizeHandle label={panel.label} width={width} max={max} />
+      ) : null}
+    </div>
   );
 }
 
@@ -186,10 +255,7 @@ type ExtensionPanelControl = {
 /** Whether the add-on has a panel for this workspace, and opens or closes it. */
 export const useExtensionPanel = (): ExtensionPanelControl => {
   const panel = useStore(panelStore, (state) => state.panel);
-  const isOpen = useStore(
-    panelStore,
-    (state) => state.isOpen && state.panel !== null,
-  );
+  const isOpen = useStore(panelStore, isPanelShown);
   const dock = useStore(panelStore, (state) => state.dock);
   return {
     panel,
@@ -199,6 +265,16 @@ export const useExtensionPanel = (): ExtensionPanelControl => {
     close: extensionApp.closePanel,
   };
 };
+
+/**
+ * For what stands at the edges of the window. `isCovering`: the panel is over
+ * the whole screen, and nothing behind it can be used. `inset`: what it takes
+ * at the right side, in px.
+ */
+export const usePanelEdges = (): { isCovering: boolean; inset: number } => ({
+  isCovering: useStore(panelStore, ({ dock }) => dock === "cover"),
+  inset: useStore(panelStore, (state) => state.inset),
+});
 
 /**
  * Whether the open panel leaves the page less than 768 px, so that a wide

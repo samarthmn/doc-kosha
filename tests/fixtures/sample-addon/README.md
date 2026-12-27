@@ -36,6 +36,9 @@ What each point does while it is linked:
 | Slots since version 3  | `data-rooms.actions`, `documents.list-actions`            | Text on the list of rooms; a button above a list of documents, which reads the list again |
 | Audit names            | `POST /api/x/sample/workspaces/<id>/audit` (owner)        | An entry "Checked the sample" for the workspace                                           |
 | Hook since version 3   | `workspace.deleted`                                       | A server log line                                                                         |
+| Rows, version 4        | `data-rooms.row-actions`, `documents.row-actions`         | A round button in every row, which opens the panel for it                                 |
+| Redaction, version 4   | `document.redaction-actions`                              | "Sample review" below "Redact Document", with the app's own review dialog                 |
+| Panel, version 4       | beside lists, data rooms and documents                    | "Sample panel": where you are, a note that stays, and the documents you opened it for     |
 | Well-known document    | `GET /.well-known/dockosha-sample`                        | JSON for any website                                                                      |
 
 Notes on the version-2 points:
@@ -59,3 +62,11 @@ Notes on the version-3 points:
   appears only while the REST API is on for the workspace.
 - The names in `auditActions` are in both entries: the audit log reads the
   client's, an export the server's.
+
+Notes on the version-4 points:
+
+- Press the round button of two documents in one list, then use their buttons
+  in the panel: each opens at page 1 with a mark, and the note stays.
+- "Reached by" says `person` for a page you opened and `panel` for one the
+  panel opened, also after Back and Forward.
+- `/settings?tab=addon-sample-before` is an old address of the settings tab.

@@ -56,7 +56,8 @@ pages. It gets:
   `reached`, which says whether the person came by hand (`person`) or through
   `app` (`panel`). `place` is null where no files are open;
 - `filesChanged`: a number that grows when files changed;
-- `request`: what the last `openPanel` asked for;
+- `request`: what the last `openPanel` asked for, until the person goes to
+  another place by hand;
 - `workspaceId`, `dock` and `app`.
 
 The names and rights are those the page knows. Check them again on the server

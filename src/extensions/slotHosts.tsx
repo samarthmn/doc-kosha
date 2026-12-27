@@ -82,13 +82,19 @@ export const useExtensionSettingsTabs = (
   );
 };
 
-/** The add-on tab the address names, or null for one of the app's tabs. */
+/**
+ * The add-on tab the address names, by its id or an old one (`aliases`), or
+ * null for one of the app's tabs.
+ */
 export const resolveExtensionSettingsTab = (
   searchParams: Pick<URLSearchParams, "get">,
   tabs: readonly ExtensionSettingsTab[],
 ): string | null => {
   const wanted = searchParams.get("tab");
-  return tabs.some((tab) => tab.value === wanted) ? wanted : null;
+  if (!wanted?.startsWith(EXTENSION_SETTINGS_TAB_PREFIX)) return null;
+  if (tabs.some((tab) => tab.value === wanted)) return wanted;
+  const id = wanted.slice(EXTENSION_SETTINGS_TAB_PREFIX.length);
+  return tabs.find((tab) => tab.entry.aliases?.includes(id))?.value ?? null;
 };
 
 type ExtensionSettingsTabPanelProps = {

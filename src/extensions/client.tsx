@@ -12,6 +12,7 @@ import type {
 import {
   Component,
   Fragment,
+  useMemo,
   type ErrorInfo,
   type ReactElement,
   type ReactNode,
@@ -77,7 +78,7 @@ type BoundaryProps = {
 };
 
 /** Keeps a failing add-on component from taking the screen down with it. */
-class ExtensionErrorBoundary extends Component<
+export class ExtensionErrorBoundary extends Component<
   BoundaryProps,
   { failed: boolean }
 > {
@@ -113,7 +114,8 @@ export const getExtensionSlotEntries = <Id extends ExtensionSlotId>(
 /** A slot's entries, for a host screen that lays them out itself (tabs). */
 export const useExtensionSlotEntries = <Id extends ExtensionSlotId>(
   id: Id,
-): readonly ExtensionSlotEntry<Id>[] => getExtensionSlotEntries(id);
+): readonly ExtensionSlotEntry<Id>[] =>
+  useMemo(() => getExtensionSlotEntries(id), [id]);
 
 /**
  * A slot's entries that show in this workspace. An entry that waits for a
@@ -124,11 +126,11 @@ export const useVisibleExtensionSlotEntries = <Id extends ExtensionSlotId>(
   id: Id,
   workspaceId: string | null | undefined,
 ): readonly ExtensionSlotEntry<Id>[] => {
-  const entries = getExtensionSlotEntries(id);
+  const entries = useMemo(() => getExtensionSlotEntries(id), [id]);
   const features = useInstalledPaidFeatures(
     hasSwitchedEntry(entries) ? workspaceId : null,
   );
-  return visibleEntries(entries, features);
+  return useMemo(() => visibleEntries(entries, features), [entries, features]);
 };
 
 type ExtensionSlotEntryViewProps<Id extends ExtensionSlotId> = {

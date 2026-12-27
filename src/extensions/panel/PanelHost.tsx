@@ -1,36 +1,31 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect } from "react";
-import { useInstalledPaidFeatures } from "@/hooks/useInstalledPaidFeatures";
-import { useGlobalStore } from "@/providers/globalStoreProvider";
-import { getClientExtension } from "../client";
-import { visibleEntries } from "../slotVisibility";
+import dynamic from "next/dynamic";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useLayoutEffect } from "react";
 import { lendRouter } from "./app";
-import { panelStore } from "./store";
+import { arriveAt, followHistory, keepArrival } from "./navigation";
+
+// It brings the add-on's screens along, so the layout does not wait for it.
+const ExtensionPanelFrame = dynamic(() => import("./PanelFrame"), {
+  ssr: false,
+});
 
 /**
- * Lives once in the signed-in layout, outside of what is built anew between
- * sections. It lends the add-on's components the router and decides whether
- * the add-on's panel is there for the current workspace.
+ * Lives once in the signed-in layout, beside the page and outside of what is
+ * built anew between sections. It lends the add-on's components the router,
+ * follows the address, and draws the add-on's panel.
  */
 export function ExtensionPanelHost() {
   const router = useRouter();
-  useEffect(() => lendRouter(router), [router]);
+  const pathname = usePathname() ?? "/";
+  const search = useSearchParams()?.toString() ?? "";
 
-  const workspaceId = useGlobalStore((store) => store.currentWorkspaceId);
-  const declared = getClientExtension()?.panel ?? null;
-  const features = useInstalledPaidFeatures(
-    declared?.hiddenUntilEnabled ? workspaceId : null,
-  );
-  const panel =
-    declared && visibleEntries([declared], features).length > 0
-      ? declared
-      : null;
-  useEffect(() => {
-    panelStore.setState({ panel });
-    return () => panelStore.setState({ panel: null });
-  }, [panel]);
+  // Before the effects in which a new page says its place.
+  useLayoutEffect(followHistory, []);
+  useLayoutEffect(() => lendRouter(router), [router]);
+  useLayoutEffect(() => arriveAt(pathname), [pathname]);
+  useEffect(keepArrival, [pathname, search]);
 
-  return null;
+  return <ExtensionPanelFrame />;
 }

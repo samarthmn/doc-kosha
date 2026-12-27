@@ -212,24 +212,29 @@ const SettingsClient: React.FC = () => {
                 </TabsTrigger>
               );
             })}
-            {addonTabs.map((tab) => (
-              <TabsTrigger
-                key={tab.value}
-                className="mt-1 h-11 flex-none rounded-none px-3 text-xs data-[state=active]:bg-primary/[0.04] data-[state=active]:after:bg-transparent sm:text-sm"
-                value={tab.value}
-              >
-                <PuzzlePiece size={16} aria-hidden="true" />
-                {tab.label}
-                {selectedTab === tab.value ? (
-                  <motion.span
-                    layoutId={TAB_UNDERLINE_LAYOUT_ID}
-                    className="absolute inset-x-2 -bottom-px h-0.5 bg-primary"
-                    transition={layoutTween}
-                    aria-hidden="true"
-                  />
-                ) : null}
-              </TabsTrigger>
-            ))}
+            {addonTabs.map((tab) => {
+              const Icon = tab.entry.icon ?? PuzzlePiece;
+              return (
+                <TabsTrigger
+                  key={tab.value}
+                  className="mt-1 h-11 flex-none rounded-none px-3 text-xs data-[state=active]:bg-primary/[0.04] data-[state=active]:after:bg-transparent sm:text-sm"
+                  value={tab.value}
+                >
+                  <span className="contents" aria-hidden="true">
+                    <Icon className="size-4" />
+                  </span>
+                  {tab.label}
+                  {selectedTab === tab.value ? (
+                    <motion.span
+                      layoutId={TAB_UNDERLINE_LAYOUT_ID}
+                      className="absolute inset-x-2 -bottom-px h-0.5 bg-primary"
+                      transition={layoutTween}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </TabsTrigger>
+              );
+            })}
           </TabsList>
         </div>
 

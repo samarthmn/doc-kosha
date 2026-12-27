@@ -102,7 +102,7 @@ same names to `.premium/` first and the stub second.
 
 The extension API is at version 4. The registry checks the manifest before
 using any of it. When `apiVersion` differs from `EXTENSION_API_VERSION` (an
-add-on built for version 2, for example), or a version-1 point is malformed,
+add-on built for version 3, for example), or a version-1 point is malformed,
 it logs the reason once and the app behaves as if no add-on were linked. A
 malformed entry of a point that a later version added is dropped and logged once,
 and the rest of the add-on loads; dropping an entry can only remove a
@@ -110,18 +110,19 @@ control or a handler, never grant access.
 
 ### The extension points
 
-| Point                | Where in the app                                                                                                                                                                                   | Without an add-on |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| Routes               | `/api/x/<path>`, and `/api/v1/<path>` (the REST API) for routes with `prefix: "v1"`                                                                                                                | 404               |
-| Screens              | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members                                                                                                             | not found         |
-| Slots                | `<ExtensionSlot id="…" />` for `audit-log.actions`, `settings.tabs`, `data-room.actions`, `document.actions`, `data-rooms.actions` and `documents.list-actions`                                    | renders nothing   |
-| Server hooks         | `runExtensionHook(point, …)`: room created, upload finished, document replaced, deleted or redacted, access changed, link disabled, job dead or cancelled, subscription changed, workspace deleted | does nothing      |
-| Job handlers         | `getExtensionJobHandler(type)`; the app's own job types come first                                                                                                                                 | none              |
-| Emails               | `getExtensionEmail(id)`, or the host's `sendEmail`                                                                                                                                                 | none              |
-| Viewer text          | `viewerMessages` in English, French, Spanish and German                                                                                                                                            | empty             |
-| Billing events       | `runExtensionBillingEventHandler(event)`, after the app's own webhook work                                                                                                                         | none              |
-| Well-known documents | `src/app/.well-known/[...path]/route.ts` serves `/.well-known/<path>` from `wellKnown`, without a session                                                                                          | 404               |
-| Audit names          | `auditActions`: the names of the add-on's own entries on the audit screen and in exports                                                                                                           | none              |
+| Point                | Where in the app                                                                                                                                                                                                                                 | Without an add-on |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
+| Routes               | `/api/x/<path>`, and `/api/v1/<path>` (the REST API) for routes with `prefix: "v1"`                                                                                                                                                              | 404               |
+| Screens              | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members                                                                                                                                                           | not found         |
+| Slots                | `<ExtensionSlot id="…" />` for `audit-log.actions`, `settings.tabs`, `data-room.actions`, `document.actions`, `data-rooms.actions`, `documents.list-actions`, `data-rooms.row-actions`, `documents.row-actions` and `document.redaction-actions` | renders nothing   |
+| Panel                | `src/extensions/panel/` draws one component beside the pages of files                                                                                                                                                                            | nothing, no tab   |
+| Server hooks         | `runExtensionHook(point, …)`: room created, upload finished, document replaced, deleted or redacted, access changed, link disabled, job dead or cancelled, subscription changed, workspace deleted                                               | does nothing      |
+| Job handlers         | `getExtensionJobHandler(type)`; the app's own job types come first                                                                                                                                                                               | none              |
+| Emails               | `getExtensionEmail(id)`, or the host's `sendEmail`                                                                                                                                                                                               | none              |
+| Viewer text          | `viewerMessages` in English, French, Spanish and German                                                                                                                                                                                          | empty             |
+| Billing events       | `runExtensionBillingEventHandler(event)`, after the app's own webhook work                                                                                                                                                                       | none              |
+| Well-known documents | `src/app/.well-known/[...path]/route.ts` serves `/.well-known/<path>` from `wellKnown`, without a session                                                                                                                                        | 404               |
+| Audit names          | `auditActions`: the names of the add-on's own entries on the audit screen and in exports                                                                                                                                                         | none              |
 
 `src/extensions/server.ts` holds the server side and
 `src/extensions/client.tsx` the browser side. A hook that throws or takes
@@ -208,9 +209,46 @@ through `features.access`.
 The slot hosts live in `src/extensions/slotHosts.tsx`: add-on tabs on the
 settings screen (`?tab=addon-<entry id>`), controls after the app's own on a
 data room's screen, in a document's details and on the list of rooms, and
-controls above a list of documents. A control that names a paid
+controls above a list of documents, in the rows of both lists and below a
+document's redaction button. A control that names a paid
 feature sits behind the paid-feature gate. Without an add-on they render
-nothing and read nothing.
+nothing and read nothing. A list reads the entries once and hands them to its
+rows, and all uses on a page share one request for the paid features
+(`src/hooks/useInstalledPaidFeatures.ts`).
+
+### The panel
+
+An add-on can bring one panel. `ExtensionPanelHost` is mounted once in
+`AuthenticatedLayout`, beside the page and outside the part that is built anew
+between sections. The code is in `src/extensions/panel/`:
+
+| File                       | What it does                                                                                                                                                     |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index.tsx`                | what pages use: they say where the person is (`usePublish…Place`) and that files changed, take page requests, and lend the panel a column (`ExtensionPanelDock`) |
+| `app.ts`                   | the `app` object every add-on component gets                                                                                                                     |
+| `navigation.ts`, `page.ts` | read the address: which place it is, and whether the person came there by hand or through the panel                                                              |
+| `PanelFrame.tsx`           | draws the panel into one element and moves that element                                                                                                          |
+| `width.tsx`, `focus.ts`    | the width and its handle; the focus in, back, and across a move                                                                                                  |
+
+- **Where it stands.** From 1024 px on beside the page, or in the right column
+  of an open document, where it is one of the tabs. Below that it covers the
+  screen, and the page behind it is inert. React draws into the same element
+  all the time, so the panel keeps its state.
+- **When it is there.** On lists of files, all pages of a data room, documents
+  and the list of data rooms. Every other page closes it. On `/x/` it rests:
+  its component is removed, and it comes back with the page before.
+- **Place.** The panel gets a place only when the address and the page agree on
+  it. Until then the one before stays, but never one of another data room or
+  workspace.
+- **Reached.** `app.navigate` and `app.openDocument` mark the page they lead to
+  as reached through the panel. The answer is kept for each entry of the
+  browser's history, in memory, so Back and Forward bring it back.
+- **Width.** 440 px at first, 360 to 640, and the page keeps at least 420 px
+  while there is room for both. The browser remembers it. While it is dragged,
+  document viewers wait, as they do for the sidebar.
+- **Narrow pages.** When the panel leaves the page less than 768 px, `main` has
+  `data-page-narrow`. The Tailwind variant `page-narrow:` wins over `md:` and
+  `lg:`, so lists can show their cards on a wide screen.
 
 Workspace names that would produce the share-link prefix `x` get another
 prefix, because `/x/` belongs to add-on screens. A signed-out person who opens

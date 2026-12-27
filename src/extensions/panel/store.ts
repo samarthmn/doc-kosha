@@ -7,6 +7,7 @@ import type {
   ExtensionPlace,
 } from "@dockosha/extension-api";
 import { createStore } from "zustand/vanilla";
+import { NO_PAGE, takesPanel, type AppPage } from "./page";
 
 /**
  * What the app and the add-on's panel tell each other: where the person is,
@@ -44,32 +45,53 @@ export type PlaceLayers = {
 type PanelState = {
   /** The add-on's panel when this workspace shows it, else null. */
   panel: ExtensionPanel | null;
+  /** The person wants it. `isPanelShown` says whether the page has it, too. */
   isOpen: boolean;
+  /** Grows with each `app.openPanel`: the focus goes into the panel. */
+  openCount: number;
   request: ExtensionJsonObject | null;
   /** Null while the panel is not on the screen. */
   dock: ExtensionPanelDock | null;
   /** The place in a document's page that takes the panel. */
   documentDock: HTMLElement | null;
+  /** The width the person chose, in px. */
+  width: number;
+  /** What the panel covers at the right edge of the window, in px. */
+  inset: number;
   /** The panel leaves the page less than 768 px. */
   isPageNarrow: boolean;
+  page: AppPage;
+  /** How the person came to `page`. */
+  reached: ExtensionPlace["reached"];
   layers: PlaceLayers;
   filesChanged: number;
   openRequest: DocumentOpenRequest | null;
 };
 
+export const DEFAULT_PANEL_WIDTH = 440;
+
 export const panelStore = createStore<PanelState>()(() => ({
   panel: null,
   isOpen: false,
+  openCount: 0,
   request: null,
   dock: null,
   documentDock: null,
+  width: DEFAULT_PANEL_WIDTH,
+  inset: 0,
   isPageNarrow: false,
+  page: NO_PAGE,
+  reached: "person",
   layers: { dataRoom: null, files: null, document: null },
   filesChanged: 0,
   openRequest: null,
 }));
 
-type CurrentPlace = {
+/** Whether the panel is on this page, wherever it stands. */
+export const isPanelShown = ({ isOpen, panel, page }: PanelState): boolean =>
+  isOpen && panel !== null && takesPanel(page);
+
+export type CurrentPlace = {
   workspaceId: string;
   place: Omit<ExtensionPlace, "reached">;
 };

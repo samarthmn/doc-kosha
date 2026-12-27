@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { z } from "zod";
 
 import {
@@ -16,6 +16,9 @@ import {
 // - `listed`: on for every workspace. Plan lists use it, so they never
 //   advertise a feature the build cannot serve, the server has turned off, or
 //   only some workspaces have.
+//
+// All uses on a page share one request. A page that is opened later asks
+// again, and shows the answer before until the new one is there.
 
 const ResponseSchema = z.object({
   features: z.record(
@@ -39,70 +42,121 @@ type UseInstalledPaidFeaturesResult = PaidFeatureLists & {
   isLoading: boolean;
 };
 
-type LoadedState = PaidFeatureLists & { workspaceId: string };
-
 const NONE: readonly PaidFeature[] = [];
 const NO_LISTS: PaidFeatureLists = {
   installed: NONE,
   allowed: NONE,
   listed: NONE,
 };
+const NO_FEATURES: UseInstalledPaidFeaturesResult = {
+  ...NO_LISTS,
+  isLoading: false,
+};
+const LOADING: UseInstalledPaidFeaturesResult = {
+  ...NO_LISTS,
+  isLoading: true,
+};
 
-export const useInstalledPaidFeatures = (
-  workspaceId: string | null | undefined,
-): UseInstalledPaidFeaturesResult => {
-  const [loaded, setLoaded] = useState<LoadedState | null>(null);
+/** Within this time a new use takes the answer that is there. */
+const FRESH_MS = 10_000;
 
-  useEffect(() => {
-    if (!workspaceId) return;
-    const controller = new AbortController();
-    const load = async () => {
-      let lists: PaidFeatureLists = NO_LISTS;
-      try {
-        const params = new URLSearchParams({ workspaceId });
-        const res = await fetch(`/api/billing/features?${params.toString()}`, {
-          method: "GET",
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (res.ok) {
-          const parsed = ResponseSchema.safeParse(await res.json());
-          if (parsed.success) {
-            const { features } = parsed.data;
-            const installed = PAID_FEATURE_KEYS.filter(
-              (feature) =>
-                features[feature]?.installed === true &&
-                features[feature]?.enabled === true,
-            );
-            lists = {
-              installed,
-              allowed: installed.filter(
-                (feature) => features[feature]?.entitled === true,
-              ),
-              listed: installed.filter(
-                (feature) => features[feature]?.openToEveryone === true,
-              ),
-            };
-          }
-        }
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        console.warn("[billing] failed to load installed paid features", err);
-      }
-      if (!controller.signal.aborted) setLoaded({ workspaceId, ...lists });
-    };
-    void load();
-    return () => controller.abort();
-  }, [workspaceId]);
+type SharedAnswer = {
+  value: UseInstalledPaidFeaturesResult;
+  /** Null before the first answer. */
+  answeredAt: number | null;
+  isAsking: boolean;
+  listeners: Set<() => void>;
+};
 
-  if (!workspaceId) return { ...NO_LISTS, isLoading: false };
-  if (loaded?.workspaceId !== workspaceId) {
-    return { ...NO_LISTS, isLoading: true };
-  }
+/** By workspace, for the time the browser tab is open. */
+const answers = new Map<string, SharedAnswer>();
+
+const readAnswer = (body: unknown): UseInstalledPaidFeaturesResult => {
+  const parsed = ResponseSchema.safeParse(body);
+  if (!parsed.success) return NO_FEATURES;
+  const { features } = parsed.data;
+  const installed = PAID_FEATURE_KEYS.filter(
+    (feature) =>
+      features[feature]?.installed === true &&
+      features[feature]?.enabled === true,
+  );
   return {
-    installed: loaded.installed,
-    allowed: loaded.allowed,
-    listed: loaded.listed,
+    installed,
+    allowed: installed.filter(
+      (feature) => features[feature]?.entitled === true,
+    ),
+    listed: installed.filter(
+      (feature) => features[feature]?.openToEveryone === true,
+    ),
     isLoading: false,
   };
 };
+
+const ask = async (
+  workspaceId: string,
+): Promise<UseInstalledPaidFeaturesResult> => {
+  const params = new URLSearchParams({ workspaceId });
+  const res = await fetch(`/api/billing/features?${params.toString()}`, {
+    method: "GET",
+    cache: "no-store",
+  });
+  return res.ok ? readAnswer(await res.json()) : NO_FEATURES;
+};
+
+const isSame = (
+  left: UseInstalledPaidFeaturesResult,
+  right: UseInstalledPaidFeaturesResult,
+): boolean => JSON.stringify(left) === JSON.stringify(right);
+
+const refresh = async (
+  workspaceId: string,
+  answer: SharedAnswer,
+): Promise<void> => {
+  answer.isAsking = true;
+  let value: UseInstalledPaidFeaturesResult;
+  try {
+    value = await ask(workspaceId);
+  } catch (err) {
+    console.warn("[billing] failed to load installed paid features", err);
+    // Without a connection the answer before still counts.
+    value = answer.answeredAt === null ? NO_FEATURES : answer.value;
+  }
+  answer.isAsking = false;
+  answer.answeredAt = Date.now();
+  if (isSame(answer.value, value)) return;
+  answer.value = value;
+  for (const listener of [...answer.listeners]) listener();
+};
+
+const subscribe = (workspaceId: string, listener: () => void) => {
+  const answer: SharedAnswer = answers.get(workspaceId) ?? {
+    value: LOADING,
+    answeredAt: null,
+    isAsking: false,
+    listeners: new Set(),
+  };
+  answers.set(workspaceId, answer);
+  answer.listeners.add(listener);
+  const isFresh =
+    answer.answeredAt !== null && Date.now() - answer.answeredAt < FRESH_MS;
+  if (!answer.isAsking && !isFresh) void refresh(workspaceId, answer);
+  return () => {
+    answer.listeners.delete(listener);
+  };
+};
+
+const doNothing = (): void => undefined;
+
+export const useInstalledPaidFeatures = (
+  workspaceId: string | null | undefined,
+): UseInstalledPaidFeaturesResult =>
+  useSyncExternalStore(
+    useCallback(
+      (listener: () => void) =>
+        workspaceId ? subscribe(workspaceId, listener) : doNothing,
+      [workspaceId],
+    ),
+    () =>
+      workspaceId ? (answers.get(workspaceId)?.value ?? LOADING) : NO_FEATURES,
+    () => (workspaceId ? LOADING : NO_FEATURES),
+  );

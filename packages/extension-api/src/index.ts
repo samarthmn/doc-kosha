@@ -2496,7 +2496,8 @@ export type ExtensionPanelProps = {
   filesChanged: number;
   /**
    * What the last `app.openPanel(request)` asked for, null when it asked for
-   * nothing. A new object for each call, so the same request twice shows.
+   * nothing. A new object for each call, so the same request twice shows. Null
+   * again when the person goes to another place by hand.
    */
   request: ExtensionJsonObject | null;
   dock: ExtensionPanelDock;
