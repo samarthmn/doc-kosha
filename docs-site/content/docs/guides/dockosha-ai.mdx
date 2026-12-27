@@ -1,11 +1,11 @@
 ---
 title: "Turn on DocKosha AI"
-description: "What DocKosha AI does, which workspaces and plans can use it, how the workspace owner turns it on or off, what goes to the outside provider, and how long results are kept."
+description: "What DocKosha AI does, who can use it, how the workspace owner turns it on or off, where you find it beside your files, what goes to the outside provider, and how long results are kept."
 ---
 
-DocKosha AI works on the documents in your workspace: it reads them, answers questions about them, finds passages, writes summaries, sorts files and suggests redactions. It is off in every workspace until the workspace owner turns it on.
+DocKosha AI works on the documents in your workspace. It answers questions about them, finds passages, writes summaries, sorts files and suggests redactions. It opens beside your files, so you do not leave the page you are on.
 
-**DocKosha AI opens step by step.** It is opened for a few workspaces first and for more over time, so your workspace may not have it yet. Changing your plan does not change this. When it is open to your workspace, **Settings** has a tab named **DocKosha AI**.
+It is off in every workspace until the workspace owner turns it on.
 
 ## Who can use it
 
@@ -18,26 +18,47 @@ DocKosha AI works on the documents in your workspace: it reads them, answers que
 | Tools that use an [API key](/docs/guides/api-keys)                          | Nothing. API keys cannot use DocKosha AI.                                             |
 | An [assistant you connect](/docs/guides/connect-an-assistant)               | Use it inside the data rooms, rights and credit limit you choose for that connection. |
 
-DocKosha AI is a paid add-on capability. A build of the public source on its own does not have it.
+DocKosha AI is a paid add-on capability. A build of the public source on its own does not have it. If **Settings** has no tab **DocKosha AI**, it is not switched on where your DocKosha runs.
 
 ## Turn it on
 
 1. Open **Settings → DocKosha AI**. Only the workspace owner can change the switch. Other members see who can.
-2. Read **What happens to your documents**.
-3. Select **Turn on DocKosha AI**.
+2. Select **Turn on**.
+3. Read what goes to the outside provider, then select **Turn on** again. **Cancel** leaves it off.
 
-Turning it on reads nothing by itself. Work starts only when somebody asks for it.
+Turning it on reads nothing by itself. Work starts only when somebody asks for it. The **i** button beside the switch shows the same text at any time.
+
+The same tab has the workspace's [AI credits](/docs/guides/ai-credits), your own spending limit, and the activity.
+
+## Open it beside your files
+
+| Where you are                     | How to open it                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------------------- |
+| A data room                       | The **DocKosha AI** button in the room. The panel opens at the right side                   |
+| Your documents, or a folder there | The **DocKosha AI** button above the list                                                   |
+| A document                        | The tab **DocKosha AI**, next to **Document**. Documents inside a data room have it as well |
+| Any list                          | The spark button on the row of a data room, folder or document. It opens for that item      |
+
+The rest of the page stays usable. You can open folders and documents and scroll, and the panel keeps its chat and what you have typed. Drag its left edge to change the width. On a phone or a narrow window it covers the page.
+
+At the top of the panel you find:
+
+- the credits that are left,
+- **Open in full screen**, which shows the same chat on a page of its own. The link above it takes you back,
+- **Close DocKosha AI**, the cross. On a document, another tab closes it. Work that is running goes on.
+
+Below that are the tabs **Chat**, **Files**, **Organize**, **Insights** and **Redaction**. You see only the ones that fit the place you are in.
 
 ## What you can do with it
 
-- [Scan documents, ask, search and summarize](/docs/guides/ai-scan-and-ask)
+- [Ask, search and summarize](/docs/guides/ai-scan-and-ask), and sync your files for it
 - [Plan a data room](/docs/guides/ai-room-builder) from a description
 - [Name and sort files](/docs/guides/ai-organize-files)
 - [Explain visits](/docs/guides/ai-insights)
 - [Suggest redactions](/docs/guides/ai-redaction)
 - [Connect an assistant](/docs/guides/connect-an-assistant) such as ChatGPT, Claude or Codex
 
-You start from the **DocKosha AI** button on a document, in a data room, in your documents and on the list of data rooms. Inside a folder it is called **DocKosha AI for this folder**. You need the same rights as for doing the work by hand. For example, you need edit rights on a document to ask for redaction suggestions.
+You need the same rights as for doing the work by hand. For example, you need edit rights on a document to ask for redaction suggestions.
 
 DocKosha AI changes nothing in your workspace by itself. It suggests, and a person decides.
 
@@ -47,7 +68,7 @@ AI work uses the workspace's AI credits. Paid plans include some every month, an
 
 ## What happens to your documents
 
-**Pages go to an outside provider, OpenAI.** When somebody uses DocKosha AI, the pages it needs are sent there, as text or as pictures. File names and what people type are sent too. To explain visits, OpenAI gets file names, days, pages and times, but no names or email addresses of visitors.
+**Pages go to an outside provider, OpenAI.** When somebody uses DocKosha AI, the pages it needs are sent there, as text or as pictures. File names and what people type are sent too. For a follow-up question, earlier questions and answers of the same chat are sent along. To explain visits, OpenAI gets file names, days, pages and times, but no names or email addresses of visitors.
 
 **OpenAI may keep this content for up to 30 days to check for abuse.** DocKosha asks OpenAI not to store the requests, but this does not end that check.
 
@@ -55,7 +76,7 @@ AI work uses the workspace's AI credits. Paid plans include some every month, an
 
 | What happens                            | What becomes of the stored text and results                                                                  |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| A file is replaced, redacted or deleted | They are deleted with the old file. Scan a new version to use it with DocKosha AI.                           |
+| A file is replaced, redacted or deleted | They are deleted with the old file. Sync a new version to use it with DocKosha AI.                           |
 | Somebody loses access to a file         | They no longer see results that rest on it.                                                                  |
 | The owner turns DocKosha AI off         | They are hidden, and come back when it is turned on again.                                                   |
 | A payment is overdue                    | They are hidden until it is paid.                                                                            |
@@ -66,25 +87,29 @@ Deletion usually happens at once. If a message between our services is lost, it 
 
 If you work with documents that must not leave your organisation, leave DocKosha AI off.
 
+## Who can read your questions
+
+Only you see what you asked and what was answered. Other members, the workspace owner included, see that you used DocKosha AI, for which kind of work, when, and how many credits it used. They see the name of the file or data room only if they can open it themselves. See [activity](/docs/guides/ai-credits#see-the-activity).
+
 ## Turn it off
 
-1. Open **Settings → DocKosha AI** and select **Turn off DocKosha AI**.
-2. Read what will happen, then select **Turn off**.
+1. Open **Settings → DocKosha AI** and select **Turn off**.
+2. Read what will happen, then select **Turn off** again.
 
-New AI work stops for every member and every connected assistant. A scan that is running ends after the files it is reading. Results are hidden, not deleted, and the workspace keeps its credits. The rest of DocKosha and the REST API work as before.
+New AI work stops for every member and every connected assistant. A sync that is running ends after the files it is reading. Results are hidden, not deleted, and the workspace keeps its credits. The rest of DocKosha and the REST API work as before.
 
 ## Limits
 
-- **Answers can be wrong or incomplete.** Open the page beside a statement before you rely on it.
-- DocKosha AI cannot read every file and page. It lists what it did not read, with the reason. See [what it cannot read](/docs/guides/ai-scan-and-ask#what-it-cannot-read).
-- A workspace can have up to 20 unfinished AI jobs and 5 unfinished scans at a time.
+- **Answers can be wrong or incomplete.** Open the source of a sentence before you rely on it.
+- DocKosha AI cannot read every file and page. The tab **Files** names them, with the reason. See [what it cannot read](/docs/guides/ai-scan-and-ask#what-it-cannot-read).
+- A workspace can have up to 20 unfinished AI jobs and 5 unfinished syncs at a time.
 - The service has a limit on how much work it does in a day. When it is reached, new work is refused and costs nothing. Try again the next day.
 
-The workspace owner finds AI work in the [audit log](/docs/guides/audit-log), with the person or assistant who asked for it.
+The workspace owner also finds AI work in the [audit log](/docs/guides/audit-log), with the person or assistant who asked for it.
 
 ## Related
 
-- [Scan documents and ask questions](/docs/guides/ai-scan-and-ask)
+- [Ask, search and summarize](/docs/guides/ai-scan-and-ask)
 - [AI credits](/docs/guides/ai-credits)
 - [Connect an assistant](/docs/guides/connect-an-assistant)
 - [Privacy and analytics boundaries](/docs/how-it-works/privacy-and-analytics)
