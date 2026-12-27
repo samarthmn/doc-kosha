@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ClockCounterClockwise } from "@phosphor-icons/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +32,7 @@ import {
 import { showError, showSuccess } from "@/lib/toast";
 import { useInternalDocumentViewer } from "@/components/documents/internal/InternalDocumentViewerContext";
 import Viewer from "@/components/documents/Viewer";
+import { announceFilesChanged } from "@/extensions/panel";
 import { formatBytes } from "@/lib/format";
 
 type HistoryItem = {
@@ -136,6 +143,20 @@ const DocumentVersionHistory: React.FC = () => {
     };
   }, [doc.id, fetchHistory]);
 
+  // A redaction applied on this page gives the document another file. Restoring
+  // a version does too, and reads the list itself.
+  const listedFileRef = useRef({ id: doc.id, path: doc.storage_path });
+  const isRestoringRef = useRef(false);
+  useEffect(() => {
+    const listed = listedFileRef.current;
+    listedFileRef.current = { id: doc.id, path: doc.storage_path };
+    if (listed.id !== doc.id || listed.path === doc.storage_path) return;
+    if (isRestoringRef.current) return;
+    void fetchHistory(null).catch((error: unknown) => {
+      console.error("[document.version-history] refresh failed", error);
+    });
+  }, [doc.id, doc.storage_path, fetchHistory]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -185,6 +206,7 @@ const DocumentVersionHistory: React.FC = () => {
     if (item.state !== "available") return;
 
     setRestoringId(item.id);
+    isRestoringRef.current = true;
     try {
       const res = await fetch("/api/documents/versioning/restore", {
         method: "POST",
@@ -205,6 +227,7 @@ const DocumentVersionHistory: React.FC = () => {
         throw new Error(payload?.error ?? "Restore failed");
       }
 
+      announceFilesChanged();
       await refreshDoc();
       await fetchHistory(null);
       showSuccess("Version restored");
@@ -212,6 +235,7 @@ const DocumentVersionHistory: React.FC = () => {
       console.error("[document.version-history] restore failed", error);
       showError(error instanceof Error ? error.message : "Restore failed");
     } finally {
+      isRestoringRef.current = false;
       setRestoringId(null);
       setRestoreItem(null);
     }
