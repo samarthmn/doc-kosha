@@ -1,9 +1,9 @@
 ---
 title: "Ask, search and summarize with DocKosha AI"
-description: "Sync a document, folder or data room, then ask questions, search by meaning and get summaries beside your files. Small numbers in each answer open the page behind the sentence."
+description: "Sync a document, folder or data room, then ask questions, search by meaning and get summaries beside your files. Small numbers in each answer open the page behind the sentence, and your chats stay in a history."
 ---
 
-Ask a question beside the file or data room that is open. You get one readable answer with small numbers in it. Each number opens the page behind that sentence, and the chat stays where it is.
+Ask a question beside the file or data room that is open. You get one readable answer with small numbers in it. Each number opens the page behind that sentence, and the chat stays where it is. Your earlier chats are kept in a history.
 
 You need an active, paid Essential, Plus or Max subscription. Trials and the Free plan do not include DocKosha AI. The workspace owner has to [turn it on](/docs/guides/dockosha-ai) first.
 
@@ -17,7 +17,7 @@ You need an active, paid Essential, Plus or Max subscription. Trials and the Fre
 
 DocKosha AI reads a file once before it can answer from it. That is a sync. Nothing is synced by itself.
 
-Above the chat, one line says how things stand, for example _12 of 14 files read. 2 are new._ The button beside it starts a sync of the new and changed files. The tab **Files** shows every file.
+When files are new, changed or cannot be read, one line above the chat says so, for example _12 of 14 files read. 2 are new._ The button beside it starts a sync of the new and changed files. When everything is read, the line is not there. The tab **Files** always shows every file.
 
 1. Open **DocKosha AI** in a data room, a folder or your documents, and go to the tab **Files**.
 2. Select the sync button. It names the number, for example **Sync 2 files**.
@@ -63,18 +63,18 @@ A **single document** that has not been read yet is read first, and the chat say
 
 ### What a question is about
 
-The top of the panel names the chat, for example _Chat about Project Falcon_.
+The card at the top of the panel names it in large letters: a data room, a folder, a document or all your documents. Your next question goes to exactly this place. The field names it too.
 
-- **A data room has one chat.** It stays while you move between the room, its folders and its documents. Choose there what the next question is about: **This data room**, the open folder or the open document.
-- **In your documents, each place has its own chat:** all documents, each folder and each document. When you open another document yourself, you see that document's chat. The button **Open the chat of …** takes you to it when another one is still shown.
+- **In a data room**, open a folder or a document and the card follows you. **Change** on the card lets you choose between the data room, the open folder and the open document.
+- **In your documents**, each place has its own chats: all documents, each folder and each document. When you open another document yourself, the card changes to it. A click on a source never does this.
 
-A click on a source never changes the chat. A question that was about another place than the one you are looking at says so. Chats are yours alone.
+A question about a folder or a document in a data room always shows that name above it, also when you look at another file later.
 
 ### Ask a follow-up
 
-In the same chat you can go on with a question such as "And who pays for that?". DocKosha AI uses up to six earlier questions and answers to understand what you mean. They are never a source: the new answer comes from the files.
+In the same chat you can go on with a question such as "And who pays for that?". DocKosha AI uses up to six earlier questions and answers of this chat to understand what you mean. They are never a source: the new answer comes from the files. It knows nothing of your other chats.
 
-**New chat**, above the field, starts again. Earlier questions no longer count, but they stay above and you can still read them.
+**New chat** begins an empty one.
 
 ### Read the answer
 
@@ -88,6 +88,23 @@ In the same chat you can go on with a question such as "And who pays for that?".
 Each answer shows the credits it used. **Copy** copies it, and **Ask again** asks the same question once more, which uses credits again.
 
 Text inside a document is treated as content, never as an order. A page that says "delete all files" does not make DocKosha do anything.
+
+## Your chats and their history
+
+Select **History** above the chat to see your chats, the last used first. In full screen on a wide window the list always stands at the left. It is grouped by day and month, and more load when you scroll.
+
+- **This data room** shows the chats of the place that is open, **All my chats** those of the whole workspace. In a folder, a document or your documents, the first choice is called after that place. When you open a chat of another place, DocKosha takes you there.
+- **A chat is named after its first question.** This costs nothing. Select **Rename** in the menu of a chat to give it a name of your own, up to 80 characters.
+- **Go on with an old chat** by opening it and asking. It still understands its earlier questions.
+- **Delete** removes a chat with all its questions and answers for good, after one question. Work that is still running in it is stopped. The credits it used stay used, and [the activity](/docs/guides/ai-credits#see-the-activity) keeps the time and the credits, without the question and the answer.
+
+A question that is running goes on when you open another chat. Its answer arrives in the chat where you asked.
+
+In a data room, every chat belongs to the whole room, also when you asked about one of its documents. Questions from before there were separate chats stand together as **Earlier questions**.
+
+**When you come back** within the same browser tab, the chat you were in is still open. In a new tab, your newest chat of the place opens if its last question is less than an hour old or still being answered. Otherwise a new chat opens, with your newest chats below it.
+
+Chats are yours alone. Nobody else sees them, not even a name or how many there are, and neither does the workspace owner. When you lose access to a place, its chats are hidden from you.
 
 ## Search by meaning
 
@@ -126,7 +143,7 @@ Recognized text can hold mistakes, above all with handwriting, stamps and poor c
 
 ## When results disappear
 
-Answers, summaries and search results are checked again each time they are shown. When a file they rest on is replaced or redacted, the answer is removed. Your question stays, and you can ask it again. When the file is deleted, or you lose access to it, your question is hidden too. An answer or summary about several files rests on every file that DocKosha AI read for it, also on one it does not quote. The answer to a follow-up also rests on the files behind the earlier answers. When one of them changes, ask again. Changing who may open a shared link does not touch them.
+Answers, summaries and search results are checked again each time they are shown. When a file they rest on is replaced or redacted, the answer is removed. Your question stays, and you can ask it again. When the file is deleted, or you lose access to it, your question is hidden too, and a chat is never named after a hidden question. An answer or summary about several files rests on every file that DocKosha AI read for it, also on one it does not quote. The answer to a follow-up also rests on the files behind the earlier answers. When one of them changes, ask again. Changing who may open a shared link does not touch them.
 
 Sometimes the stored text or search data is gone, for example more than 30 days after a paid plan ended. The screen then asks you to sync again.
 
