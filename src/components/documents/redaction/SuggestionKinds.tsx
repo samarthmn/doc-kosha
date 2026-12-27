@@ -185,7 +185,7 @@ export const SuggestionKinds: React.FC<SuggestionKindsProps> = ({
                         })
                       }
                     >
-                      <span className="block truncate text-sm font-medium">
+                      <span className="block text-sm font-medium break-words">
                         {label}
                       </span>
                       <span className="block text-xs text-muted-foreground">

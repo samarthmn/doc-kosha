@@ -777,6 +777,7 @@ const InternalDocumentViewerShell: React.FC<
               "h-[68dvh] max-h-[44rem] min-h-[28rem] min-w-0 flex-1 flex-col",
               hideViewerOnMobile ? "hidden lg:flex" : "flex",
               "overflow-hidden rounded-lg bg-card/30 lg:sticky lg:top-6 lg:h-[calc(100dvh-8rem)] lg:max-h-none lg:min-h-0",
+              isPanelInColumn && "lg:h-[calc(100dvh-12rem)]",
               // Release the height clamp for the one renderer that sizes itself:
               // the video stage caps at 78vh and is vertically centred, so a
               // fixed-height `overflow-hidden` canvas cuts it off at both ends
@@ -812,7 +813,11 @@ const InternalDocumentViewerShell: React.FC<
                 : isWideSplit
                   ? "lg:flex-none lg:basis-[55%]"
                   : "lg:w-105 lg:max-w-105 lg:flex-none",
-              "lg:sticky lg:top-6 lg:h-[calc(100dvh-8rem)]",
+              "lg:sticky lg:top-6",
+              // The panel has a field at its end: it must be in view at once.
+              isPanelInColumn
+                ? "lg:h-[calc(100dvh-12rem)]"
+                : "lg:h-[calc(100dvh-8rem)]",
             )}
           >
             {isPanelOpen ? (

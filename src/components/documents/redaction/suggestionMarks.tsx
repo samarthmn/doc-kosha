@@ -63,13 +63,14 @@ export const useSuggestionMarks = (
                 rotation,
               )}
               className={cn(
-                "pointer-events-none absolute z-[15] rounded-sm",
+                // The line stands outside the region: small words stay readable.
+                "pointer-events-none absolute z-[15] rounded-[1px] outline-offset-1",
                 suggestion.state === "pending" &&
-                  "border-2 border-dashed border-sky-600/90 bg-sky-400/15",
+                  "bg-sky-400/25 outline-1 outline-sky-600",
                 suggestion.state === "approved" &&
-                  "border-2 border-red-600/90 bg-red-500/25",
+                  "bg-red-500/30 outline-2 outline-red-600",
                 suggestion.state === "rejected" &&
-                  "border border-dashed border-muted-foreground/50 bg-transparent",
+                  "bg-transparent outline-1 outline-muted-foreground/50 outline-dashed",
                 focused &&
                   "ring-2 ring-primary ring-offset-1 ring-offset-background",
               )}
