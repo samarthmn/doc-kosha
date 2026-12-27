@@ -292,6 +292,9 @@ test("suggestions with a warning are stored only after the question", async () =
           pdfBytes: new ArrayBuffer(8),
           pageCount: 1,
           warningCodes,
+          overRedactions: warningCodes.includes("over_redaction")
+            ? [{ pageIndex: 0, kind: "text" }]
+            : [],
         }),
         provider: {
           capabilities: new Set(["page_text", "page_images"]),

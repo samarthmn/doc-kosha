@@ -67,6 +67,9 @@ const setUp = async () => {
       warningCodes: [] as string[],
       overRedactions: [] as { pageIndex: number; kind: string }[],
     },
+    /** The approved areas, as the database hands them out for each try. */
+    regions: [{ suggestionId: SET, pageIndex: 1, ...AREA }],
+    storagePath: PATH,
     saved: 0,
     stored: 0,
   };
@@ -107,8 +110,8 @@ const setUp = async () => {
               documentId: DOCUMENT,
               dataRoomId: null,
               folderId: null,
-              storagePath: PATH,
-              regions: [{ suggestionId: SET, pageIndex: 1, ...AREA }],
+              storagePath: world.storagePath,
+              regions: world.regions,
             },
             error: null,
           };
@@ -130,20 +133,25 @@ const setUp = async () => {
       pageImages: async () => ({
         ok: true,
         pages: [
-          {
-            pageIndex: 1,
-            failure: null,
-            reason: null,
-            leftOutImages: 0,
-            images: world.pictures,
-            ...world.page,
-          },
-        ],
+          ...new Set(world.regions.map(({ pageIndex }) => pageIndex)),
+        ].map((pageIndex) => ({
+          pageIndex,
+          failure: null,
+          reason: null,
+          leftOutImages: 0,
+          images: world.pictures,
+          ...world.page,
+        })),
       }),
       pageText: async () => ({
         ok: true,
         pages: [],
-        regions: [{ index: 0, failure: null, glyphCount: 0, text: "" }],
+        regions: world.regions.map((_, index) => ({
+          index,
+          failure: null,
+          glyphCount: 0,
+          text: "",
+        })),
       }),
     },
     put: async () => {
@@ -183,6 +191,25 @@ const setUp = async () => {
       ),
   };
 };
+
+type Answer = Awaited<ReturnType<Awaited<ReturnType<typeof setUp>>["apply"]>>;
+
+/** The question the server asked, and the yes to it as the page sends it. */
+const questionOf = (answer: Answer) => {
+  assert.ok(!answer.ok && answer.status === 409, JSON.stringify(answer));
+  assert.match(answer.message, /Nothing was saved/);
+  const { code, pages = [], warnings = [] } = answer;
+  const areas = answer.areas ?? "";
+  assert.match(areas, /^[0-9a-f]{64}$/);
+  return code === "PICTURE_WILL_BE_REMOVED"
+    ? { code, pages, yes: { picturesConfirmed: { areas, pages } } }
+    : { code, warnings, yes: { warningsAccepted: { areas, warnings } } };
+};
+
+const ON_A_PICTURE = [
+  { percent: { left: 25, top: 12, width: 50, height: 40 } },
+];
+const OTHER = { ...AREA, top: 60 };
 
 test("the pages are counted in the file, and a page past the end is refused", async () => {
   const { world, submit } = await setUp();
@@ -228,20 +255,145 @@ test("an empty list needs pages that were not checked", async () => {
 
 test("an area on a picture saves nothing before the confirmation", async () => {
   const { world, apply } = await setUp();
-  world.pictures = [{ percent: { left: 25, top: 12, width: 50, height: 40 } }];
-  const asked = await apply();
-  assert.ok(!asked.ok);
-  assert.equal(asked.status, 409);
-  assert.equal(asked.code, "PICTURE_WILL_BE_REMOVED");
-  assert.deepEqual("pages" in asked ? asked.pages : null, [1]);
-  assert.match(asked.message, /page 2/);
+  world.pictures = ON_A_PICTURE;
+  const answer = await apply();
+  const asked = questionOf(answer);
+  assert.deepEqual([asked.code, asked.pages], ["PICTURE_WILL_BE_REMOVED", [1]]);
+  assert.match(!answer.ok ? answer.message : "", /page 2/);
   assert.deepEqual([world.stored, world.saved], [0, 0]);
-  // The general question is another one.
-  const other = await apply({ acceptWarnings: true });
-  assert.equal(!other.ok && other.code, "PICTURE_WILL_BE_REMOVED");
-  assert.equal(world.saved, 0);
-  assert.equal((await apply({ confirmPictures: true })).ok, true);
+  const { areas } = asked.yes.picturesConfirmed ?? { areas: "" };
+  for (const [label, notThisYes] of Object.entries({
+    "the general question is another one": {
+      warningsAccepted: { areas, warnings: ["over_redaction"] },
+    },
+    "a yes that names no page": { picturesConfirmed: { areas, pages: [] } },
+    "a yes for another page": { picturesConfirmed: { areas, pages: [0, 2] } },
+    "a yes for other areas": {
+      picturesConfirmed: { areas: "0".repeat(64), pages: [1] },
+    },
+    "a yes that names nothing": {
+      picturesConfirmed: { areas: "", pages: [1] },
+    },
+  })) {
+    assert.equal(
+      questionOf(await apply(notThisYes)).code,
+      "PICTURE_WILL_BE_REMOVED",
+      label,
+    );
+  }
+  assert.deepEqual([world.stored, world.saved], [0, 0]);
+  assert.equal((await apply(asked.yes)).ok, true);
   assert.equal(world.saved, 1);
+});
+
+test("both questions, a yes to each, and the file is saved once", async () => {
+  const { world, apply } = await setUp();
+  world.pictures = ON_A_PICTURE;
+  world.warnings = {
+    warningCodes: ["over_redaction", "possible_copy_kept"],
+    overRedactions: [
+      { pageIndex: 1, kind: "image_xobject" },
+      // A page that only the engine knows about is in the same question.
+      { pageIndex: 2, kind: "inline_image" },
+    ],
+  };
+  // The check before the redaction asks about its own page first.
+  let first = questionOf(await apply());
+  assert.deepEqual(first.pages, [1]);
+  first = questionOf(await apply(first.yes));
+  assert.deepEqual(
+    [first.code, first.pages],
+    ["PICTURE_WILL_BE_REMOVED", [1, 2]],
+  );
+  const second = questionOf(await apply(first.yes));
+  // The confirmed pictures are no news, so nothing is said about extra content.
+  assert.deepEqual(
+    [second.code, second.warnings],
+    ["REDACTION_WARNING", ["possible_copy_kept"]],
+  );
+  assert.equal(
+    questionOf(await apply(second.yes)).code,
+    "PICTURE_WILL_BE_REMOVED",
+    "one yes is not enough",
+  );
+  assert.deepEqual([world.stored, world.saved], [0, 0]);
+  assert.equal((await apply({ ...first.yes, ...second.yes })).ok, true);
+  assert.deepEqual([world.stored, world.saved], [1, 1]);
+});
+
+test("a yes counts only for the areas and the file it was given for", async () => {
+  const more = [
+    { suggestionId: SET, pageIndex: 1, ...AREA },
+    { suggestionId: SET, pageIndex: 2, ...AREA },
+  ];
+  const { world, apply } = await setUp();
+  world.pictures = ON_A_PICTURE;
+  const yes = questionOf(await apply()).yes;
+  // Somebody else approves an area on another page while the question is open.
+  world.regions = more;
+  const again = questionOf(await apply(yes));
+  assert.deepEqual(again.pages, [1, 2]);
+  // That area is taken back: again not what this yes was for.
+  world.regions = [more[0]];
+  assert.deepEqual(questionOf(await apply(again.yes)).pages, [1]);
+  assert.equal(world.saved, 0);
+  // Back to what the first yes was for, so it counts, in any order of areas.
+  world.regions = more;
+  world.regions.reverse();
+  assert.equal((await apply(again.yes)).ok, true);
+  // A changed area on the same page is another one too.
+  world.regions = [{ suggestionId: SET, pageIndex: 1, ...AREA, width: 21 }];
+  assert.deepEqual(questionOf(await apply(yes)).pages, [1]);
+  assert.equal(world.saved, 1);
+});
+
+test("the areas change between the two questions: both are asked again", async () => {
+  const { world, apply } = await setUp();
+  world.pictures = ON_A_PICTURE;
+  world.warnings.warningCodes = ["covered_text_kept"];
+  const pictures = questionOf(await apply()).yes;
+  const warning = questionOf(await apply(pictures)).yes;
+  // The new area lies on no picture, but the yes to the pictures is old now.
+  world.regions = [
+    ...world.regions,
+    { suggestionId: SET, pageIndex: 1, ...OTHER },
+  ];
+  const next = questionOf(await apply({ ...pictures, ...warning }));
+  assert.equal(next.code, "PICTURE_WILL_BE_REMOVED");
+  assert.equal(
+    questionOf(await apply({ ...next.yes, ...warning })).code,
+    "REDACTION_WARNING",
+  );
+  assert.equal(world.saved, 0);
+});
+
+test("a yes to one warning does not cover another one", async () => {
+  const { world, apply } = await setUp();
+  world.warnings.warningCodes = ["over_redaction"];
+  world.warnings.overRedactions = [{ pageIndex: 1, kind: "unknown" }];
+  const yes = questionOf(await apply()).yes;
+  world.warnings.warningCodes = ["over_redaction", "possible_copy_kept"];
+  const more = questionOf(await apply(yes));
+  assert.deepEqual(more.warnings, ["over_redaction", "possible_copy_kept"]);
+  assert.equal(world.saved, 0);
+  // Fewer than the yes named is fine, or the app could ask for ever.
+  world.warnings.warningCodes = ["possible_copy_kept"];
+  world.warnings.overRedactions = [];
+  assert.equal((await apply(more.yes)).ok, true);
+});
+
+test("a page that was open before the release is asked again and saves nothing", async () => {
+  const { readFileSync } = await import("node:fs");
+  const route = readFileSync(
+    "src/app/api/documents/redaction/suggestions/route.ts",
+    "utf8",
+  );
+  assert.doesNotMatch(route, /acceptWarnings|confirmPictures/);
+  const { world, apply } = await setUp();
+  // The service itself refuses fields it does not know.
+  const old = await apply({ acceptWarnings: true, confirmPictures: true });
+  assert.equal(!old.ok && old.status, 400);
+  assert.equal(world.saved, 0);
 });
 
 test("a picture beside the area needs no question, a page that cannot tell does", async () => {
@@ -267,13 +419,16 @@ test("a picture that only the engine's own warning names is asked about too", as
     warningCodes: ["over_redaction"],
     overRedactions: [{ pageIndex: 1, kind: "image_xobject" }],
   };
-  const asked = await apply({ acceptWarnings: true });
-  assert.equal(!asked.ok && asked.code, "PICTURE_WILL_BE_REMOVED");
-  assert.equal((await apply({ confirmPictures: true })).ok, true);
+  const asked = questionOf(await apply());
+  assert.deepEqual([asked.code, asked.pages], ["PICTURE_WILL_BE_REMOVED", [1]]);
+  assert.equal((await apply(asked.yes)).ok, true);
   // Any other warning keeps its own question.
   world.warnings.overRedactions.push({ pageIndex: 0, kind: "unknown" });
-  const warned = await apply({ confirmPictures: true });
-  assert.equal(!warned.ok && warned.code, "REDACTION_WARNING");
+  const warned = questionOf(await apply(asked.yes));
+  assert.deepEqual(
+    [warned.code, warned.warnings],
+    ["REDACTION_WARNING", ["over_redaction"]],
+  );
   assert.equal(world.saved, 1);
 });
 
