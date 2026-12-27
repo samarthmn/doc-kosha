@@ -35,11 +35,18 @@ retryability, and structured detail. The code inventory includes
 
 ## DocYantra provider
 
-DocYantra is the mandatory direct `0.0.30` dependency. It implements the
+DocYantra is the mandatory direct `0.0.31` dependency. It implements the
 document-processing contract for PDF and Office conversion, merge, watermark,
 page count, and redaction. Its validated size, format, and fidelity envelope is
 authoritative: unsupported work returns a typed failure and never falls back to
 another provider or a degraded converter.
+
+The `0.0.31` release writes a redacted page again from its content. Text removed
+from one line gets one black bar, accessibility tags, scripts and hidden form
+data are always removed, and many files that were refused before are supported.
+It adds warnings for text that stays under a black area and for links, fields,
+notes and pictures that may repeat removed text. Conversion and watermarks are
+unchanged from `0.0.30`.
 
 The `0.0.30` release adds page reading: the text a reader can see on each page,
 one reason for a page that cannot be read, the place of a phrase, and the
