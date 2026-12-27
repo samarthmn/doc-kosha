@@ -47,18 +47,15 @@ Paid capabilities are not part of this repository. The app reaches an add-on
 only through its public extension points (see
 [Architecture](./architecture.md#optional-add-on)).
 
-| Capability           | What it does                                                                                                                                      | Who can use it                                     | Plans                                                                    |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
-| Audit log export     | Downloads the audit entries that match the current filters, across every page                                                                     | Workspace owner only                               | Essential, Plus and Max, including the Essential free trial              |
-| REST API             | Lets your own tools read and manage the workspace with an API key                                                                                 | Workspace owner creates the keys                   | Essential, Plus and Max with an active, paid subscription; not in trials |
-| DocKosha AI          | Scans documents, answers questions, searches, summarizes, plans data rooms, sorts files, explains visits and suggests redactions. Uses AI credits | Members, once the workspace owner has turned it on | Essential, Plus and Max with an active, paid subscription; not in trials |
-| Connected assistants | Lets an assistant such as ChatGPT, Claude or Codex work with chosen data rooms. A person approves every change                                    | Any member                                         | Essential, Plus and Max with an active, paid subscription; not in trials |
+| Capability           | What it does                                                                                                                                                        | Who can use it                                     | Plans                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
+| Audit log export     | Downloads the audit entries that match the current filters, across every page                                                                                       | Workspace owner only                               | Essential, Plus and Max, including the Essential free trial              |
+| REST API             | Lets your own tools read and manage the workspace with an API key                                                                                                   | Workspace owner creates the keys                   | Essential, Plus and Max with an active, paid subscription; not in trials |
+| DocKosha AI          | Reads documents, answers questions, searches, summarizes, plans data rooms, sorts files, explains visits and suggests redactions, beside the files. Uses AI credits | Members, once the workspace owner has turned it on | Essential, Plus and Max with an active, paid subscription; not in trials |
+| Connected assistants | Lets an assistant such as ChatGPT, Claude or Codex work with chosen data rooms. A person approves every change                                                      | Any member                                         | Essential, Plus and Max with an active, paid subscription; not in trials |
 
 Viewing, paging, and filtering the audit log stay in the core on every plan,
 Free included. Of the audit log, only the export is paid.
-
-DocKosha AI and connected assistants open step by step, so a workspace on one of
-these plans may not have them yet.
 
 A build without the add-on shows none of these, and its pricing and plan pages
 list no paid capability. Self-hosted installations get the open-source
