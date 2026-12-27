@@ -76,11 +76,11 @@ importers:
         specifier: ^1.1.7
         version: 1.1.18(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.3(react@19.2.3))(react@19.2.3)
       '@samarthmn/doc-yantra-fonts':
-        specifier: 0.0.30
-        version: 0.0.30
+        specifier: 0.0.31
+        version: 0.0.31
       '@samarthmn/dockosha-provider-docyantra':
-        specifier: 0.0.30
-        version: 0.0.30(@samarthmn/doc-yantra-fonts@0.0.30)
+        specifier: 0.0.31
+        version: 0.0.31(@samarthmn/doc-yantra-fonts@0.0.31)
       '@sentry/nextjs':
         specifier: ^10
         version: 10.66.0(@opentelemetry/core@2.9.0(@opentelemetry/api@1.9.1))(@opentelemetry/sdk-trace-base@2.9.0(@opentelemetry/api@1.9.1))(next@16.3.0(@babel/core@7.29.7(supports-color@8.1.1))(@opentelemetry/api@1.9.1)(@playwright/test@1.61.1)(@types/node@20.19.43)(react-dom@19.2.3(react@19.2.3))(react@19.2.3))(react@19.2.3)(supports-color@8.1.1)(webpack@5.108.4(esbuild@0.28.1)(lightningcss@1.32.0)(postcss@8.5.26))
@@ -1808,29 +1808,29 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@samarthmn/doc-yantra-fonts@0.0.30':
-    resolution: {integrity: sha512-0Px4sD427XfiOOnrcFB5DdXOm4iaYdS1G+Vvs21wMXJ+WevQX722JSpSk9JwPcpcJ96mVrKF+IkiZyxOdYXXLw==}
+  '@samarthmn/doc-yantra-fonts@0.0.31':
+    resolution: {integrity: sha512-EAv6u2xs3/qalgHND7B29jsO+6LpXjccEZivS4get1AqZIlJ0QEq+HXSQDPBu9sgeOVLa5dG0NoEqw75eoka4Q==}
 
-  '@samarthmn/doc-yantra-office@0.0.30':
-    resolution: {integrity: sha512-87HuQ/hdfeDkO/b1FB8a1SCt95W24EONho9sRbtr0j6GlnX9brkDPw4STbz0WZAhF1JyW0utD1MH5n65um4iug==}
+  '@samarthmn/doc-yantra-office@0.0.31':
+    resolution: {integrity: sha512-XtAfRqJZYTrutSvC8hf7Lq7MQbVCbSXdSdzx9aKTc21DVSYFlac1aWtsWgpT6rxZ8yQD4Kft7UpBj9Kxt4Xp0A==}
     peerDependencies:
-      '@samarthmn/doc-yantra-fonts': 0.0.30
+      '@samarthmn/doc-yantra-fonts': 0.0.31
     peerDependenciesMeta:
       '@samarthmn/doc-yantra-fonts':
         optional: true
 
-  '@samarthmn/doc-yantra@0.0.30':
-    resolution: {integrity: sha512-fzJf8wb5smnGcgjUy7TZYj+HAakJKMkd+YWbI0uSErn+eTR5/ZiISK6shXji+JKFSxICiIYDnM7Mz78D4B7yfw==}
+  '@samarthmn/doc-yantra@0.0.31':
+    resolution: {integrity: sha512-yVDWyC8TXXcciWxagHKRNak1WI0luq8CeI7Vsmj/z/Z3q2z/uI8xY4CncERnxVh4ZlU4Yce8qT61t7qJbE6yOQ==}
     peerDependencies:
-      '@samarthmn/doc-yantra-fonts': 0.0.30
+      '@samarthmn/doc-yantra-fonts': 0.0.31
     peerDependenciesMeta:
       '@samarthmn/doc-yantra-fonts':
         optional: true
 
-  '@samarthmn/dockosha-provider-docyantra@0.0.30':
-    resolution: {integrity: sha512-HQK4NS8astoKBFbD+YqdsH4dckMXx5YDUehrg0GhChkvXIoLyL9c0fLwTbXv4iOm7+Tu+b0+7iD4Toh9auFWOQ==}
+  '@samarthmn/dockosha-provider-docyantra@0.0.31':
+    resolution: {integrity: sha512-pNwsT+9A0kC3QJxoANoV+dUqBVck+T4SvPpKBOUZNapUcw8d7iYJb2sA8XpwRZMyHl4dEZH4SOP4dvJoyW530g==}
     peerDependencies:
-      '@samarthmn/doc-yantra-fonts': 0.0.30
+      '@samarthmn/doc-yantra-fonts': 0.0.31
     peerDependenciesMeta:
       '@samarthmn/doc-yantra-fonts':
         optional: true
@@ -5858,23 +5858,23 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.62.2':
     optional: true
 
-  '@samarthmn/doc-yantra-fonts@0.0.30': {}
+  '@samarthmn/doc-yantra-fonts@0.0.31': {}
 
-  '@samarthmn/doc-yantra-office@0.0.30(@samarthmn/doc-yantra-fonts@0.0.30)':
+  '@samarthmn/doc-yantra-office@0.0.31(@samarthmn/doc-yantra-fonts@0.0.31)':
     optionalDependencies:
-      '@samarthmn/doc-yantra-fonts': 0.0.30
+      '@samarthmn/doc-yantra-fonts': 0.0.31
 
-  '@samarthmn/doc-yantra@0.0.30(@samarthmn/doc-yantra-fonts@0.0.30)':
+  '@samarthmn/doc-yantra@0.0.31(@samarthmn/doc-yantra-fonts@0.0.31)':
     optionalDependencies:
-      '@samarthmn/doc-yantra-fonts': 0.0.30
+      '@samarthmn/doc-yantra-fonts': 0.0.31
 
-  '@samarthmn/dockosha-provider-docyantra@0.0.30(@samarthmn/doc-yantra-fonts@0.0.30)':
+  '@samarthmn/dockosha-provider-docyantra@0.0.31(@samarthmn/doc-yantra-fonts@0.0.31)':
     dependencies:
-      '@samarthmn/doc-yantra': 0.0.30(@samarthmn/doc-yantra-fonts@0.0.30)
-      '@samarthmn/doc-yantra-office': 0.0.30(@samarthmn/doc-yantra-fonts@0.0.30)
+      '@samarthmn/doc-yantra': 0.0.31(@samarthmn/doc-yantra-fonts@0.0.31)
+      '@samarthmn/doc-yantra-office': 0.0.31(@samarthmn/doc-yantra-fonts@0.0.31)
       zod: 4.4.3
     optionalDependencies:
-      '@samarthmn/doc-yantra-fonts': 0.0.30
+      '@samarthmn/doc-yantra-fonts': 0.0.31
 
   '@sentry/babel-plugin-component-annotate@5.3.0': {}
 

@@ -49,6 +49,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
 import { cn } from "@/lib/utils";
 import { showError, showInfo, showSuccess } from "@/lib/toast";
 import {
+  describeRedactionWarnings,
   REDACTION_WARNING_CODES,
   REDACTION_WARNINGS_HEADER,
   type RedactionWarningCode,
@@ -195,6 +196,8 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
   const [newDocumentName, setNewDocumentName] = useState("");
   const [pendingRedactedPdf, setPendingRedactedPdf] =
     useState<GeneratedRedactedPdf | null>(null);
+  // Stays while the question closes, so its words do not change.
+  const [warningText, setWarningText] = useState("");
   const warningCancelButtonRef = useRef<HTMLButtonElement>(null);
 
   const pdfSource = useMemo(
@@ -939,7 +942,8 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
           mode,
           options?.newDocumentName,
         );
-        if (generatedPdf.warningCodes.includes("over_redaction")) {
+        if (generatedPdf.warningCodes.length > 0) {
+          setWarningText(describeRedactionWarnings(generatedPdf.warningCodes));
           setPendingRedactedPdf(generatedPdf);
           setIsSaveAsNewDialogOpen(false);
           return;
@@ -1340,9 +1344,7 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
           <DialogHeader>
             <DialogTitle>Review redaction result</DialogTitle>
             <DialogDescription>
-              Extra content may have been removed. The PDF engine reports that
-              extra visible objects may have been removed beyond the areas you
-              selected. Cancel to keep your redaction selections and refine
+              {warningText} Cancel to keep your redaction selections and refine
               them, or confirm to save this generated PDF.
             </DialogDescription>
           </DialogHeader>
