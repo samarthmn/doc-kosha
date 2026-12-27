@@ -15,6 +15,7 @@ import {
   REDACTION_OPERATION_TIMEOUT_MS,
   STORAGE_BUCKET_NAME,
 } from "@/lib/constants";
+import { describeRedactionWarnings } from "@/lib/redactionWarnings";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { replaceWithVersioning } from "@/modules/document-versioning";
 import {
@@ -878,8 +879,9 @@ export type ApplyRedactionSuggestionsInput = {
   versionRef: string;
   /**
    * Save even when the engine warns that it removed more than the regions
-   * (`over_redaction`). Without it such a result is not saved and the
-   * answer is 409 REDACTION_WARNING.
+   * (`over_redaction`), or that text under a black area or a copy of removed
+   * content may be left. Without it such a result is not saved and the answer
+   * is 409 REDACTION_WARNING.
    */
   acceptWarnings?: boolean;
   /**
@@ -1233,6 +1235,18 @@ export const applyRedactionSuggestions = async (
       },
       deps,
     );
+    // Asked first and for all warnings at once: one consent covers them all.
+    if (
+      redacted.ok &&
+      parsed.data.acceptWarnings !== true &&
+      redacted.warningCodes.some((code) => code !== "over_redaction")
+    ) {
+      await release(false, null);
+      return serviceConflict(
+        `${describeRedactionWarnings(redacted.warningCodes)} Nothing was saved; confirm to save this result anyway.`,
+        "REDACTION_WARNING",
+      );
+    }
     if (!redacted.ok) {
       await release(false, null);
       if (redacted.kind === "refused") return refusalToFailure(redacted);
