@@ -342,7 +342,9 @@ export const redactPdf = async (
       continue;
     }
     warningCodes.push(parsedCode.data);
-    overRedactions.push({ pageIndex: warning.page, kind });
+    if (parsedCode.data === "over_redaction") {
+      overRedactions.push({ pageIndex: warning.page, kind });
+    }
   }
 
   const uniqueWarningCodes = [...new Set(warningCodes)];
