@@ -95,8 +95,9 @@ import {
 // A suggestion set names regions to remove from one version of a document,
 // and the pages nothing was looked for on. Its page numbers are checked
 // against the real page count of that version when it arrives.
-// Nothing is removed until a person approves suggestions one by one in the
-// redaction studio and applies them. Applying:
+// Nothing is removed until a person approves suggestions, one by one or all of
+// one kind, in the redaction studio or the review dialog of the document's
+// page, and applies them. Applying:
 //
 // 1. claims the set (one apply at a time) after checking, in the database,
 //    the caller's edit right, that the set, the version the person saw and
@@ -143,6 +144,8 @@ export type RedactionSuggestionSetView = {
   documentId: string;
   versionRef: VersionRef;
   source: ExtensionRedactionSuggestionSource;
+  /** The key the set was submitted with. */
+  requestKey: string | null;
   /** Pages of that version; null for a set stored before it was kept. */
   pageCount: number | null;
   /** Zero-based pages nothing was looked for on. */
@@ -246,6 +249,8 @@ const storedSetSchema = z.object({
   documentId: z.string().uuid(),
   versionRef: z.string().refine(isVersionRef),
   source: z.enum(REDACTION_SUGGESTION_SOURCES),
+  // Missing until the database has 20261228100000_review_redaction_kind.sql.
+  requestKey: z.string().nullable().default(null),
   pageCount: z.number().int().positive().nullable(),
   uncheckedPages: z.array(z.number().int().nonnegative()),
   createdAt: z.string(),
@@ -360,6 +365,16 @@ type SuggestionsDatabase = {
           p_user_id: string;
           p_workspace_id: string;
           p_suggestion_id: string;
+          p_state: string;
+        };
+        Returns: Json;
+      };
+      review_redaction_suggestion_kind: {
+        Args: {
+          p_user_id: string;
+          p_workspace_id: string;
+          p_set_id: string;
+          p_label: string;
           p_state: string;
         };
         Returns: Json;
@@ -499,6 +514,7 @@ const toSetView = (
   documentId: set.documentId,
   versionRef: set.versionRef,
   source: set.source,
+  requestKey: set.requestKey,
   pageCount: set.pageCount,
   uncheckedPages: [...set.uncheckedPages],
   createdAt: set.createdAt,
@@ -747,8 +763,8 @@ export const submitRedactionSuggestions = async (
 
 /**
  * The document's newest suggestion sets (at most 10) with the current
- * version reference; each set says whether it is out of date. Needs read
- * rights on the document.
+ * version reference and its file; each set says whether it is out of date.
+ * Needs read rights on the document.
  */
 export const listRedactionSuggestions = async (
   caller: ServiceCaller,
@@ -757,6 +773,11 @@ export const listRedactionSuggestions = async (
 ): Promise<
   ServiceResult<{
     versionRef: VersionRef;
+    /**
+     * The file `versionRef` stands for, so that a page can tell whether it
+     * shows that file. Null when it was replaced during this call.
+     */
+    storagePath: string | null;
     sets: RedactionSuggestionSetView[];
   }>
 > => {
@@ -804,8 +825,14 @@ export const listRedactionSuggestions = async (
     }
     if (!answer.data) return serviceNotFound();
     const current = answer.data.currentVersionRef;
+    const readVersionRef = computeVersionRef({
+      workspaceId: scope.row.workspace_id,
+      documentId: scope.row.id,
+      storagePath: scope.row.storage_path,
+    });
     return serviceOk({
       versionRef: current,
+      storagePath: readVersionRef === current ? scope.row.storage_path : null,
       sets: answer.data.sets.map((set) => toSetView(set, current)),
     });
   } catch (error) {
@@ -817,6 +844,41 @@ export const listRedactionSuggestions = async (
 // ---------------------------------------------------------------------------
 // Review
 // ---------------------------------------------------------------------------
+
+const labelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(REDACTION_SUGGESTION_LABEL_MAX);
+
+/** One review call of the database, and its answer for the screen. */
+const saveReview = async (
+  call: (
+    client: SuggestionsClient,
+  ) => PromiseLike<{ data: unknown; error: unknown }>,
+  deps: RedactionSuggestionsDeps,
+): Promise<ServiceResult<{ set: RedactionSuggestionSetView }>> => {
+  try {
+    const { data, error } = await call(suggestionsClientOf(deps));
+    if (error) {
+      console.error("[redaction.suggestions] review failed", { error });
+      return serviceServerError("Failed to save the review.");
+    }
+    const answer = reviewAnswerSchema.safeParse(data);
+    if (!answer.success) {
+      console.error("[redaction.suggestions] unexpected review answer");
+      return serviceServerError("Failed to save the review.");
+    }
+    if (!answer.data.ok) return REFUSALS[answer.data.code]();
+    // A set the review accepted is current: the database checked.
+    return serviceOk({
+      set: toSetView(answer.data.set, answer.data.set.versionRef),
+    });
+  } catch (error) {
+    console.error("[redaction.suggestions] review failed", { error });
+    return serviceServerError("Failed to save the review.");
+  }
+};
 
 /**
  * Approves, rejects or resets one suggestion. Needs edit rights; refused
@@ -839,34 +901,51 @@ export const reviewRedactionSuggestion = async (
     );
   }
 
-  try {
-    const { data, error } = await suggestionsClientOf(deps).rpc(
-      "review_redaction_suggestion",
-      {
+  return saveReview(
+    (client) =>
+      client.rpc("review_redaction_suggestion", {
         p_user_id: who.userId.toLowerCase(),
         p_workspace_id: who.workspaceId.toLowerCase(),
         p_suggestion_id: suggestionId.data.toLowerCase(),
         p_state: state.data,
-      },
+      }),
+    deps,
+  );
+};
+
+/**
+ * Approves, rejects or resets every suggestion of one kind (the same label)
+ * in one set, in one step. The same checks as for one suggestion.
+ */
+export const reviewRedactionSuggestionKind = async (
+  caller: ServiceCaller,
+  input: { setId: string; label: string; state: RedactionSuggestionState },
+  deps: RedactionSuggestionsDeps = {},
+): Promise<ServiceResult<{ set: RedactionSuggestionSetView }>> => {
+  const parsedCaller = parseServiceCaller(caller);
+  if (!parsedCaller.ok) return parsedCaller;
+  const who = parsedCaller.caller;
+  const setId = uuidSchema.safeParse(input.setId);
+  if (!setId.success) return serviceNotFound();
+  const label = labelSchema.safeParse(input.label);
+  const state = stateSchema.safeParse(input.state);
+  if (!label.success || !state.success) {
+    return serviceInvalidInput(
+      "Name a kind of the set, and the state pending, approved or rejected.",
     );
-    if (error) {
-      console.error("[redaction.suggestions] review failed", { error });
-      return serviceServerError("Failed to save the review.");
-    }
-    const answer = reviewAnswerSchema.safeParse(data);
-    if (!answer.success) {
-      console.error("[redaction.suggestions] unexpected review answer");
-      return serviceServerError("Failed to save the review.");
-    }
-    if (!answer.data.ok) return REFUSALS[answer.data.code]();
-    // A set the review accepted is current: the database checked.
-    return serviceOk({
-      set: toSetView(answer.data.set, answer.data.set.versionRef),
-    });
-  } catch (error) {
-    console.error("[redaction.suggestions] review failed", { error });
-    return serviceServerError("Failed to save the review.");
   }
+
+  return saveReview(
+    (client) =>
+      client.rpc("review_redaction_suggestion_kind", {
+        p_user_id: who.userId.toLowerCase(),
+        p_workspace_id: who.workspaceId.toLowerCase(),
+        p_set_id: setId.data.toLowerCase(),
+        p_label: label.data,
+        p_state: state.data,
+      }),
+    deps,
+  );
 };
 
 // ---------------------------------------------------------------------------

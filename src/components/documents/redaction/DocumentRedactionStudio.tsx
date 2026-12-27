@@ -79,11 +79,12 @@ import {
   readRedactionFailure,
   REDACTION_SOURCE_CHANGED,
 } from "@/modules/documents/redactionSource";
+import { RedactionSuggestionsPanel } from "@/components/documents/redaction/RedactionSuggestionsPanel";
+import { useSuggestionMarks } from "@/components/documents/redaction/suggestionMarks";
 import {
-  RedactionSuggestionsPanel,
   useRedactionSuggestions,
   type RedactionSuggestion,
-} from "@/components/documents/redaction/RedactionSuggestionsPanel";
+} from "@/components/documents/redaction/useRedactionSuggestions";
 
 type RedactionMode = "replace" | "new";
 
@@ -212,10 +213,6 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
     documentId: doc.id,
     enabled: canRedact,
   });
-  const [focusedSuggestionId, setFocusedSuggestionId] = useState<string | null>(
-    null,
-  );
-  const viewerContainerRef = useRef<HTMLDivElement>(null);
 
   // Only suggestions made for the current version are drawn: an out-of-date
   // set's regions belong to another file.
@@ -226,25 +223,12 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
       .flatMap((set) => set.suggestions);
   }, [suggestions.state]);
 
-  const showSuggestion = useCallback((suggestion: RedactionSuggestion) => {
-    setFocusedSuggestionId(suggestion.id);
-    const container = viewerContainerRef.current;
-    if (!container) return;
-    const reduceMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const behavior: ScrollBehavior = reduceMotion ? "auto" : "smooth";
-    const page = container.querySelector<HTMLElement>(
-      `[data-page-number="${suggestion.pageIndex + 1}"]`,
-    );
-    page?.scrollIntoView({ block: "center", behavior });
-    // Once the page has drawn its overlay, centre the region itself.
-    window.setTimeout(() => {
-      container
-        .querySelector<HTMLElement>(`[data-suggestion-id="${suggestion.id}"]`)
-        ?.scrollIntoView({ block: "center", behavior });
-    }, 400);
-  }, []);
+  const {
+    focusedSuggestionId,
+    showSuggestion,
+    renderMarks,
+    viewerContainerRef,
+  } = useSuggestionMarks(drawnSuggestions);
 
   const textLayerElementsRef = useRef<Map<number, HTMLElement>>(new Map());
   const pageRotationsRef = useRef<Map<number, number>>(new Map());
@@ -421,44 +405,9 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
               }
             : null;
 
-          const pageSuggestions = drawnSuggestions.filter(
-            (suggestion) => suggestion.pageIndex === pageIndex,
-          );
-
           return (
             <>
-              {pageSuggestions.map((suggestion) => {
-                const focused = suggestion.id === focusedSuggestionId;
-                return (
-                  <div
-                    key={`suggestion-${suggestion.id}`}
-                    data-suggestion-id={suggestion.id}
-                    data-suggestion-state={suggestion.state}
-                    aria-hidden="true"
-                    style={getAreaCssProperties(
-                      { pageIndex, ...suggestion.region },
-                      rotation,
-                    )}
-                    className={cn(
-                      "pointer-events-none absolute z-[15] rounded-sm",
-                      suggestion.state === "pending" &&
-                        "border-2 border-dashed border-sky-600/90 bg-sky-400/15",
-                      suggestion.state === "approved" &&
-                        "border-2 border-red-600/90 bg-red-500/25",
-                      suggestion.state === "rejected" &&
-                        "border border-dashed border-muted-foreground/50 bg-transparent",
-                      focused &&
-                        "ring-2 ring-primary ring-offset-1 ring-offset-background",
-                    )}
-                  >
-                    {focused ? (
-                      <span className="absolute -top-6 left-0 max-w-[16rem] truncate rounded bg-primary px-1.5 py-0.5 text-[11px] font-medium text-primary-foreground">
-                        {suggestion.label}
-                      </span>
-                    ) : null}
-                  </div>
-                );
-              })}
+              {renderMarks({ pageIndex, rotation })}
 
               {selectionAreas.map((area, index) => (
                 <div
@@ -519,12 +468,11 @@ const DocumentRedactionStudio: React.FC<DocumentRedactionStudioProps> = ({
       addRedactions,
       canRedact,
       clearActiveSelection,
-      drawnSuggestions,
-      focusedSuggestionId,
       isSaving,
       onTextLayerReady,
       redactions,
       removeRedaction,
+      renderMarks,
     ],
   );
 

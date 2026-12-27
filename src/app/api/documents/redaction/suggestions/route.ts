@@ -2,10 +2,12 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
+import { getWorkspaceVersionPolicy } from "@/modules/document-versioning";
 import {
   applyRedactionSuggestions,
   listRedactionSuggestions,
   reviewRedactionSuggestion,
+  reviewRedactionSuggestionKind,
   submitRedactionSuggestions,
   type RedactionApplyFailure,
 } from "@/modules/documents/server/redactionSuggestions";
@@ -16,10 +18,15 @@ import {
 
 // Redaction suggestions for the signed-in member (Pre-AI item 21).
 //
-// GET  ?workspaceId&documentId            list the document's sets
+// GET  ?workspaceId&documentId            list the document's sets, with the
+//                                          file they are compared with and
+//                                          whether the plan keeps the previous
+//                                          version of a replaced file
 // POST { action: "submit", ... }           store a synthetic set (testing;
 //                                          editors only)
 // POST { action: "review", ... }           approve, reject or reset one
+// POST { action: "review-kind", ... }      the same for all of one kind (label)
+//                                          in one set
 // POST { action: "apply", ... }            apply the approved suggestions;
 //                                          409 PICTURE_WILL_BE_REMOVED with
 //                                          `areas` and zero-based `pages`, or
@@ -65,6 +72,13 @@ const bodySchema = z.discriminatedUnion("action", [
     action: z.literal("review"),
     workspaceId: z.string().uuid(),
     suggestionId: z.string().uuid(),
+    state: z.enum(["pending", "approved", "rejected"]),
+  }),
+  z.object({
+    action: z.literal("review-kind"),
+    workspaceId: z.string().uuid(),
+    setId: z.string().uuid(),
+    label: z.string().min(1).max(500),
     state: z.enum(["pending", "approved", "rejected"]),
   }),
   z.object({
@@ -130,8 +144,16 @@ export async function GET(req: NextRequest) {
       documentId: parsed.data.documentId,
     });
     if (!result.ok) return failureResponse(result);
+    const { keepsPreviousVersion } = await getWorkspaceVersionPolicy(
+      parsed.data.workspaceId,
+    );
     return NextResponse.json(
-      { versionRef: result.versionRef, sets: result.sets },
+      {
+        versionRef: result.versionRef,
+        storagePath: result.storagePath,
+        keepsPreviousVersion,
+        sets: result.sets,
+      },
       { headers: NO_STORE },
     );
   } catch (error) {
@@ -181,6 +203,15 @@ export async function POST(req: NextRequest) {
       case "review": {
         const result = await reviewRedactionSuggestion(caller, {
           suggestionId: body.suggestionId,
+          state: body.state,
+        });
+        if (!result.ok) return failureResponse(result);
+        return NextResponse.json({ set: result.set }, { headers: NO_STORE });
+      }
+      case "review-kind": {
+        const result = await reviewRedactionSuggestionKind(caller, {
+          setId: body.setId,
+          label: body.label,
           state: body.state,
         });
         if (!result.ok) return failureResponse(result);
