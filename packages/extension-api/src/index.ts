@@ -206,14 +206,11 @@ export type ExtensionJsonObject = {
  * A workspace's access to a paid feature. `eligible`: the plan includes it
  * (and, for features that need a paid subscription, the subscription is
  * active and inside its period, never a trial). `installed`: the add-on's
- * manifest lists it. `enabled`: the server switch is on for this workspace.
+ * manifest lists it. `enabled`: the server switch is on.
  * `allowed`: all three.
  *
- * Version 3: a switch can be off, on, or open to named workspaces only. So
- * `enabled` can differ from one workspace to the next, and it is false for a
- * workspace that is not named. Ask for each workspace, on every request, and
- * never keep the answer. `enabled: false` means "not open here"; the answer
- * does not say whether other workspaces have the feature.
+ * The switch is the same for every workspace; the plan decides per workspace.
+ * Ask for each workspace, on every request, and never keep the answer.
  */
 export type ExtensionFeatureAccess = {
   eligible: boolean;

@@ -165,9 +165,6 @@ const serverEnvSchema = z
     REST_API: optionalSwitchFromEnv,
     MCP_ACCESS: optionalSwitchFromEnv,
     AI_PROCESSING: optionalSwitchFromEnv,
-    // The workspace ids for which MCP_ACCESS and AI_PROCESSING are on when set
-    // to `named`. Checked by the reader, which ignores a malformed entry.
-    AI_NAMED_WORKSPACES: optionalNonEmptyStringFromEnv,
     // Staging only: comma-separated emails or user ids allowed to use the
     // background job time controls.
     STAGING_JOB_OPERATORS: optionalNonEmptyStringFromEnv,
@@ -269,7 +266,6 @@ export const serverEnv = (() => {
     REST_API: process.env.REST_API,
     MCP_ACCESS: process.env.MCP_ACCESS,
     AI_PROCESSING: process.env.AI_PROCESSING,
-    AI_NAMED_WORKSPACES: process.env.AI_NAMED_WORKSPACES,
     STAGING_JOB_OPERATORS: process.env.STAGING_JOB_OPERATORS,
     STRIPE_API_BASE_URL: process.env.STRIPE_API_BASE_URL,
   });

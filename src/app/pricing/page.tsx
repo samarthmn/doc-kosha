@@ -9,7 +9,7 @@ import { getStripeMode } from "@/modules/billing/stripePriceIds";
 import { getFreePlanMarketingFacts } from "@/modules/billing/marketingFacts";
 import { PAID_FEATURE_KEYS } from "@/modules/billing/features";
 import { isPaidFeatureInstalled } from "@/modules/billing/installedFeatures";
-import { isPaidFeatureOpenToEveryone } from "@/modules/billing/server/featureAccess";
+import { isPaidFeatureEnabled } from "@/modules/billing/server/featureAccess";
 import { clientEnv, serverEnv } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +48,7 @@ const PricingPage: React.FC<PageProps<"/pricing">> = async () => {
   // so the standalone app claims none.
   const installedPaidFeatures = PAID_FEATURE_KEYS.filter(
     (feature) =>
-      isPaidFeatureInstalled(feature) && isPaidFeatureOpenToEveryone(feature),
+      isPaidFeatureInstalled(feature) && isPaidFeatureEnabled(feature),
   );
   const siteUrl = clientEnv.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
   const pricingJsonLd = {

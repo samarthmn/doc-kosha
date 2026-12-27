@@ -60,8 +60,8 @@ Version 3 adds:
 - the billing period (`periodStartedAt`, `periodEndsAt`, `periodState`),
   `standing`, `firstPaymentDue`, `monthlyPriceCents` and `canPurchase`.
 
-`features.access` answers for one workspace: since version 3 the app can open
-a feature to named workspaces only, and `enabled` is false for the others.
+`features.access` answers for one workspace. `enabled` is the server switch,
+which is the same for every workspace; `eligible` follows its plan.
 
 Every service takes a `ServiceCaller`, `{ workspaceId, userId, actor }`:
 `userId` is the member whose current rights apply, and `actor` is what the

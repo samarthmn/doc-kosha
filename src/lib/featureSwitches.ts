@@ -44,11 +44,11 @@ export const REST_API_MODES = ["on", "off"] as const;
 export type RestApiMode = (typeof REST_API_MODES)[number];
 export const DEFAULT_REST_API_MODE: RestApiMode = "on";
 
-export const MCP_ACCESS_MODES = ["off", "named", "on"] as const;
+export const MCP_ACCESS_MODES = ["off", "on"] as const;
 export type McpAccessMode = (typeof MCP_ACCESS_MODES)[number];
 export const DEFAULT_MCP_ACCESS_MODE: McpAccessMode = "off";
 
-export const AI_PROCESSING_MODES = ["off", "named", "on"] as const;
+export const AI_PROCESSING_MODES = ["off", "on"] as const;
 export type AiProcessingMode = (typeof AI_PROCESSING_MODES)[number];
 export const DEFAULT_AI_PROCESSING_MODE: AiProcessingMode = "off";
 
@@ -137,64 +137,19 @@ export const restApiMode = (): RestApiMode =>
 
 export const restApiEnabled = (): boolean => restApiMode() === "on";
 
-const WORKSPACE_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-// The last list that was reported as malformed, so one mistake is logged once
-// per process and not on every request.
-let reportedNamedWorkspaces: string | null = null;
-
 /**
- * `AI_NAMED_WORKSPACES`: the workspaces for which a switch set to `named` is
- * on. Ids are separated by commas or white space. An entry that is not a whole
- * workspace id names nobody and leaves the other entries as they are; there is
- * no wildcard, and an empty list names nobody. Server-only: the list is never
- * part of an answer.
- */
-const isNamedWorkspace = (workspaceId: string | null | undefined): boolean => {
-  const wanted = workspaceId?.toLowerCase();
-  if (!wanted || !WORKSPACE_ID_PATTERN.test(wanted)) return false;
-
-  const raw = serverEnv.AI_NAMED_WORKSPACES ?? "";
-  const entries = raw
-    .toLowerCase()
-    .split(/[\s,]+/)
-    .filter((entry) => entry.length > 0);
-  const ids = entries.filter((entry) => WORKSPACE_ID_PATTERN.test(entry));
-  if (ids.length < entries.length && reportedNamedWorkspaces !== raw) {
-    reportedNamedWorkspaces = raw;
-    console.warn(
-      `[feature] AI_NAMED_WORKSPACES: ${entries.length - ids.length} of ${entries.length} entries are not workspace ids and are ignored`,
-    );
-  }
-  return ids.includes(wanted);
-};
-
-/**
- * `MCP_ACCESS`: `off` (default) refuses connected assistants for every workspace;
- * `named` allows it only for the workspaces in `AI_NAMED_WORKSPACES`; `on`
- * allows it for every workspace. The workspace must also be eligible and the
- * add-on installed.
+ * `MCP_ACCESS`: `on` allows connected assistants for every eligible workspace
+ * with the add-on installed; `off` (default) refuses them for every workspace.
  */
 export const mcpAccessMode = (): McpAccessMode =>
   pickMode(serverEnv.MCP_ACCESS, MCP_ACCESS_MODES, DEFAULT_MCP_ACCESS_MODE);
 
-/** On for everyone. False for `named`. */
-export const mcpAccessOpenToEveryone = (): boolean => mcpAccessMode() === "on";
-
-/** On for this workspace. Without a workspace id, only `on` counts. */
-export const mcpAccessEnabledFor = (
-  workspaceId: string | null | undefined,
-): boolean =>
-  mcpAccessOpenToEveryone() ||
-  (mcpAccessMode() === "named" && isNamedWorkspace(workspaceId));
+export const mcpAccessEnabled = (): boolean => mcpAccessMode() === "on";
 
 /**
- * `AI_PROCESSING`: `off` (default) refuses DocKosha AI for every
- * workspace; `named` allows it only for the workspaces in
- * `AI_NAMED_WORKSPACES`; `on` allows it for every workspace. The workspace
- * must also be eligible and the add-on installed. It does not affect the REST
- * API.
+ * `AI_PROCESSING`: `on` allows DocKosha AI for every eligible workspace with
+ * the add-on installed; `off` (default) refuses it for every workspace. It does
+ * not affect the REST API.
  */
 export const aiProcessingMode = (): AiProcessingMode =>
   pickMode(
@@ -203,16 +158,7 @@ export const aiProcessingMode = (): AiProcessingMode =>
     DEFAULT_AI_PROCESSING_MODE,
   );
 
-/** On for everyone. False for `named`. */
-export const aiProcessingOpenToEveryone = (): boolean =>
-  aiProcessingMode() === "on";
-
-/** On for this workspace. Without a workspace id, only `on` counts. */
-export const aiProcessingEnabledFor = (
-  workspaceId: string | null | undefined,
-): boolean =>
-  aiProcessingOpenToEveryone() ||
-  (aiProcessingMode() === "named" && isNamedWorkspace(workspaceId));
+export const aiProcessingEnabled = (): boolean => aiProcessingMode() === "on";
 
 /**
  * `STAGING_JOB_OPERATORS`: the emails or user ids allowed to use the job time

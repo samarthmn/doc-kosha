@@ -76,37 +76,16 @@ MCP and AI processing. They are read in `src/lib/featureSwitches.ts`. Values
 are case-insensitive; an unset, empty or unknown value means the default, so a
 typo never turns on a feature that is off by default.
 
-| Variable        | Values               | Default | Effect when off                                                                |
-| --------------- | -------------------- | ------- | ------------------------------------------------------------------------------ |
-| `REST_API`      | `on`, `off`          | `on`    | Every REST API request is refused for every workspace, existing keys included. |
-| `MCP_ACCESS`    | `off`, `named`, `on` | `off`   | Connected assistants are refused for every workspace.                          |
-| `AI_PROCESSING` | `off`, `named`, `on` | `off`   | DocKosha AI is refused for every workspace.                                    |
+| Variable        | Values      | Default | Effect when off                                                                |
+| --------------- | ----------- | ------- | ------------------------------------------------------------------------------ |
+| `REST_API`      | `on`, `off` | `on`    | Every REST API request is refused for every workspace, existing keys included. |
+| `MCP_ACCESS`    | `off`, `on` | `off`   | Connected assistants are refused for every workspace.                          |
+| `AI_PROCESSING` | `off`, `on` | `off`   | DocKosha AI is refused for every workspace.                                    |
 
-### Named workspaces
-
-`MCP_ACCESS` and `AI_PROCESSING` can be opened to a few workspaces before
-everyone gets them. With `named`, the feature is on only for the workspaces in
-`AI_NAMED_WORKSPACES`, and off for all others. One list serves both switches,
-and each switch has its own value.
-
-```bash
-AI_PROCESSING=named
-MCP_ACCESS=off
-AI_NAMED_WORKSPACES=6f1d2c3b-4a59-4e68-8f70-1a2b3c4d5e6f,0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
-```
-
-- Write whole workspace ids, separated by commas. Spaces and line breaks also
-  separate them.
-- An entry that is not a workspace id is ignored, and the server log says how
-  many were. The other entries still count. There is no wildcard, and an empty
-  list names nobody.
-- The list has no effect with `off` or `on`.
-- The list stays on the server. The app tells a member only whether a feature
-  is on in their own workspace and whether it is open to every workspace.
-- The pricing page and the plan picker list a feature only when its switch is
-  `on`, also in a named workspace.
-- The values are read when the server starts, so a change needs a restart or a
-  new deployment.
+`on` opens a feature for every workspace whose plan includes it. The pricing
+page and the plan picker list a feature only while its switch is `on`. The
+values are read when the server starts, so a change needs a restart or a
+new deployment.
 
 ### When a feature is allowed
 

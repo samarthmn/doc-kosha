@@ -151,9 +151,8 @@ no caller, because they serve work that no member asked for
 (`documentVersions.current`, `billing.readForWorkspace` and
 `audit.recordForWorkspace`). They give access to no file.
 
-A paid feature's switch can be open to named workspaces only. `enabled` in
-`features.access` then differs from workspace to workspace, and a slot entry
-with `hiddenUntilEnabled` shows only where the feature is on.
+A paid feature's switch is the same for every workspace. A slot entry with
+`hiddenUntilEnabled` shows only while the switch is on.
 
 The `workspace.deleted` hook is the one hook that is repeated: the caller uses
 `deliverExtensionHook`, which says whether the handler succeeded.
