@@ -233,7 +233,8 @@ between sections. The code is in `src/extensions/panel/`:
 - **Where it stands.** From 1024 px on beside the page, or in the right column
   of an open document, where it is one of the tabs. Below that it covers the
   screen, and the page behind it is inert. React draws into the same element
-  all the time, so the panel keeps its state.
+  all the time, so the panel keeps its state. Another data room, the library
+  or another workspace starts a new component.
 - **When it is there.** On lists of files, all pages of a data room, documents
   and the list of data rooms. Every other page closes it. On `/x/` it rests:
   its component is removed, and it comes back with the page before.

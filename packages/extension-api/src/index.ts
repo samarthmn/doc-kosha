@@ -2508,8 +2508,10 @@ export type ExtensionPanelProps = {
  * The app gives the panel its place, width, name for screen readers and the
  * focus when it opens. The panel fills that place, scrolls inside itself and
  * draws its own head with a close button (`app.closePanel`). While it is open
- * its state stays, also when the person moves or the place changes; closing it
- * removes the component, and so do the add-on's own screens.
+ * its state stays when the person moves inside one data room, or inside the
+ * library. Another room, the library or another workspace starts a new
+ * component, so nothing of one is drawn in the other. Closing the panel removes
+ * the component, and so do the add-on's own screens.
  */
 export type ExtensionPanel = {
   /** Letters, digits, ".", "_" and "-". */

@@ -11,43 +11,49 @@ import { panelStore } from "./store";
 
 type Reached = ExtensionPlace["reached"];
 
-/** A move that has begun and whose page is not there yet. */
+/** A move by the panel that has begun and whose page is not there yet. */
 type PendingMove = {
   pathname: string;
-  reached: Reached;
   /** The person clicked on something since. */
   isStale: boolean;
 };
 
 let pending: PendingMove | null = null;
 const reachedByEntry = new Map<string, Reached>();
+let lastEntry: string | null = null;
 
 type NavigationWindow = Window & {
   navigation?: { currentEntry?: { key?: string } | null };
 };
 
-/** The entry of the history; its address where the browser has no key. */
-const currentEntryKey = (): string =>
-  (window as NavigationWindow).navigation?.currentEntry?.key ??
-  window.location.href;
+/**
+ * The entry of the history, which keeps its key for good. Older browsers name
+ * none: there, Back and Forward count as reached by hand.
+ */
+const currentEntryKey = (): string | null =>
+  (window as NavigationWindow).navigation?.currentEntry?.key ?? null;
+
+/**
+ * What was true for this entry when the person was here before, or null for a
+ * new entry. No event tells this in time: the router can draw the page first.
+ */
+const recallArrival = (): Reached | null => {
+  const entry = currentEntryKey();
+  return entry === null || entry === lastEntry
+    ? null
+    : (reachedByEntry.get(entry) ?? null);
+};
 
 /** `app` moves the person to a path. Nothing to follow when it is open. */
 export const beginPanelMove = (pathname: string): void => {
   pending =
-    pathname === window.location.pathname
-      ? null
-      : { pathname, reached: "panel", isStale: false };
+    pathname === window.location.pathname ? null : { pathname, isStale: false };
 };
 
 export const isMoving = (): boolean => pending !== null;
 
-const beginHistoryMove = (): void => {
-  pending = {
-    pathname: window.location.pathname,
-    reached: reachedByEntry.get(currentEntryKey()) ?? "person",
-    isStale: false,
-  };
-  // Its marks belong to the page the person comes from.
+/** Back and Forward: the marks belong to what the panel opened before. */
+const forgetRequest = (): void => {
   panelStore.setState({ openRequest: null });
 };
 
@@ -56,12 +62,13 @@ const noticeClick = (): void => {
 };
 
 export const followHistory = (): (() => void) => {
-  window.addEventListener("popstate", beginHistoryMove);
+  window.addEventListener("popstate", forgetRequest);
   document.addEventListener("click", noticeClick, true);
   return () => {
-    window.removeEventListener("popstate", beginHistoryMove);
+    window.removeEventListener("popstate", forgetRequest);
     document.removeEventListener("click", noticeClick, true);
     pending = null;
+    lastEntry = null;
     reachedByEntry.clear();
     panelStore.setState({
       isOpen: false,
@@ -86,10 +93,9 @@ export const arriveAt = (pathname: string): void => {
       return { page, openRequest };
     }
     // A redirect can lead elsewhere than the move said.
-    const reached =
-      pending && (pending.pathname === pathname || !pending.isStale)
-        ? pending.reached
-        : "person";
+    const isPanelMove =
+      pending !== null && (pending.pathname === pathname || !pending.isStale);
+    const reached = recallArrival() ?? (isPanelMove ? "panel" : "person");
     return {
       page,
       openRequest,
@@ -104,5 +110,8 @@ export const arriveAt = (pathname: string): void => {
 /** The address is in the history now, so its answer can be kept. */
 export const keepArrival = (): void => {
   pending = null;
-  reachedByEntry.set(currentEntryKey(), panelStore.getState().reached);
+  lastEntry = currentEntryKey();
+  if (lastEntry) {
+    reachedByEntry.set(lastEntry, panelStore.getState().reached);
+  }
 };

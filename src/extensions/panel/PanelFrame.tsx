@@ -27,7 +27,12 @@ import { ExtensionErrorBoundary, getClientExtension } from "../client";
 import { visibleEntries } from "../slotVisibility";
 import { announceFilesChanged } from "./index";
 import { extensionApp } from "./app";
-import { PANEL_ATTRIBUTE, rememberInside, returnFocus } from "./focus";
+import {
+  PANEL_ATTRIBUTE,
+  rememberInside,
+  returnFocus,
+  whenVisible,
+} from "./focus";
 import { placeKey, takesPanel } from "./page";
 import { isPanelShown, panelStore, resolveCurrentPlace } from "./store";
 import { loadPanelWidth, PanelResizeHandle, usePanelWidth } from "./width";
@@ -103,6 +108,33 @@ const useAvailablePanel = (
     : null;
 };
 
+/**
+ * Counts the homes the open panel had: a data room, or the library. Each gets
+ * a component of its own, so nothing of one room is ever drawn in another. A
+ * panel opened on the list of data rooms goes along into the first room.
+ */
+const usePanelGeneration = (
+  arrived: ArrivedPlace | null,
+  isShown: boolean,
+): number => {
+  const [state, setState] = useState<{ home: string | null; count: number }>({
+    home: null,
+    count: 0,
+  });
+  const home = !isShown
+    ? null
+    : arrived
+      ? `${arrived.workspaceId}/${arrived.place.dataRoom?.id ?? "library"}`
+      : state.home;
+  if (home === state.home) return state.count;
+  const next = {
+    home,
+    count: home && state.home ? state.count + 1 : state.count,
+  };
+  setState(next);
+  return next.count;
+};
+
 type SlotProps = { onSlot: (element: HTMLDivElement | null) => void };
 
 /** Beside the page, as high as the window. */
@@ -173,6 +205,8 @@ function CoverPanel({ onSlot }: SlotProps) {
 }
 
 type PanelBodyProps = {
+  /** Another one takes a new component; see `usePanelGeneration`. */
+  generation: number;
   panel: ExtensionPanel;
   workspaceId: string;
   place: ExtensionPlace | null;
@@ -186,6 +220,7 @@ const isInsideLayer = (target: EventTarget): boolean =>
   target.closest("dialog, [role=dialog] [role=dialog], [role=menu]") !== null;
 
 const PanelBody = memo(function PanelBody({
+  generation,
   panel,
   workspaceId,
   dock,
@@ -210,7 +245,7 @@ const PanelBody = memo(function PanelBody({
       className="relative h-full min-h-0 overflow-y-auto overscroll-contain text-foreground outline-none"
     >
       <ExtensionErrorBoundary
-        key={workspaceId}
+        key={`${workspaceId}:${generation}`}
         label={`panel ${panel.id}`}
         fallback={
           <div className="space-y-4 p-6 text-center">
@@ -302,27 +337,32 @@ export default function ExtensionPanelFrame() {
   useLayoutEffect(() => {
     if (!slot || element.parentElement === slot) return;
     slot.append(element);
-    memoryRef.current?.restore();
+    return whenVisible(slot, () => memoryRef.current?.restore());
   }, [element, slot]);
 
   // --- The focus: in when it is opened, not when the person comes back to it
   const openCount = useStore(panelStore, (state) => state.openCount);
   const focusedCount = useRef(0);
-  const isPlaced = slot !== null;
   useEffect(() => {
-    if (!isPlaced || focusedCount.current === openCount) return;
-    focusedCount.current = openCount;
-    const section = element.querySelector<HTMLElement>(`[${PANEL_ATTRIBUTE}]`);
-    if (!section?.contains(document.activeElement)) {
-      section?.focus({ preventScroll: true });
-    }
-  }, [element, isPlaced, openCount]);
+    if (!slot || focusedCount.current === openCount) return;
+    return whenVisible(slot, () => {
+      focusedCount.current = openCount;
+      const section = element.querySelector<HTMLElement>(
+        `[${PANEL_ATTRIBUTE}]`,
+      );
+      if (!section?.contains(document.activeElement)) {
+        section?.focus({ preventScroll: true });
+      }
+    });
+  }, [element, slot, openCount]);
   useEffect(() => {
     if (!isShown) return;
     return () => {
       if (takesPanel(panelStore.getState().page)) returnFocus();
     };
   }, [isShown]);
+
+  const generation = usePanelGeneration(arrived, isShown);
 
   // --- Uploads into the open place, also those begun on another page
   const hasPlace = arrived !== null;
@@ -343,6 +383,7 @@ export default function ExtensionPanelFrame() {
       {dock === "cover" ? <CoverPanel onSlot={setCoverSlot} /> : null}
       {createPortal(
         <PanelBody
+          generation={generation}
           panel={panel}
           workspaceId={workspaceId}
           place={arrived?.place ?? null}

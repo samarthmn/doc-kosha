@@ -42,6 +42,19 @@ export const returnFocus = (): void => {
   });
 };
 
+/**
+ * Runs before the next paint, once the place of the panel shows. A document's
+ * column shows it only after it heard that the panel comes.
+ */
+export const whenVisible = (place: Element, run: () => void): (() => void) => {
+  if (place.getClientRects().length > 0) {
+    run();
+    return () => undefined;
+  }
+  const frame = window.requestAnimationFrame(run);
+  return () => window.cancelAnimationFrame(frame);
+};
+
 type PanelMemory = {
   /** Puts focus and scroll positions back after the element was moved. */
   restore: () => void;
@@ -57,25 +70,16 @@ export const rememberInside = (element: HTMLElement): PanelMemory => {
     if (!(target instanceof Element) || !target.isConnected) return;
     scrolled.set(target, { top: target.scrollTop, left: target.scrollLeft });
   };
-  const onFocusIn = ({ target }: FocusEvent): void => {
-    focused = target instanceof HTMLElement ? target : null;
-  };
-  const onFocusOut = ({ target }: FocusEvent): void => {
-    // Taken out of the page with the panel, a control has not lost it.
-    window.queueMicrotask(() => {
-      if (
-        focused === target &&
-        focused?.isConnected &&
-        document.hasFocus() &&
-        !hasFocus(focused)
-      ) {
-        focused = null;
-      }
-    });
+  // Not from `focusout`: a control that is taken out of the page with the
+  // panel hears it too, and has not lost the focus for the person.
+  const noticeFocus = (): void => {
+    const active = document.activeElement;
+    focused =
+      active instanceof HTMLElement && element.contains(active) ? active : null;
   };
   element.addEventListener("scroll", onScroll, true);
-  element.addEventListener("focusin", onFocusIn);
-  element.addEventListener("focusout", onFocusOut);
+  document.addEventListener("focusin", noticeFocus);
+  document.addEventListener("click", noticeFocus, true);
 
   return {
     restore: () => {
@@ -90,8 +94,8 @@ export const rememberInside = (element: HTMLElement): PanelMemory => {
     },
     stop: () => {
       element.removeEventListener("scroll", onScroll, true);
-      element.removeEventListener("focusin", onFocusIn);
-      element.removeEventListener("focusout", onFocusOut);
+      document.removeEventListener("focusin", noticeFocus);
+      document.removeEventListener("click", noticeFocus, true);
     },
   };
 };

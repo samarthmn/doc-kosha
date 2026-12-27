@@ -49,8 +49,8 @@ beside their own props. It stays the same object all the time.
 `icon`, `hiddenUntilEnabled` and `component`. The app gives it a place at the
 right side of the page (`dock: "side"`), in the right column of a document as
 one of its tabs (`"document"`), or over the whole screen on small ones
-(`"cover"`). The component keeps its state while the person moves between
-pages. It gets:
+(`"cover"`). The component keeps its state while the person moves inside
+one data room or inside the library; another room starts a new one. It gets:
 
 - `place`: the open data room, folder and document with their names, and
   `reached`, which says whether the person came by hand (`person`) or through
