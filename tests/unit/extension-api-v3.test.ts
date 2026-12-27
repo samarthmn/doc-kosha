@@ -10,7 +10,7 @@ import {
   validateServerManifest,
 } from "../../src/extensions/validate";
 
-// Version 3 of the extension API: the app takes only an add-on built for it,
+// Since version 3 of the extension API the app takes only an add-on built for it,
 // drops malformed new entries, answers /.well-known/ for exactly the paths the
 // add-on names, and asks for a sign-in on add-on screens.
 
@@ -41,19 +41,19 @@ const base = {
 };
 
 test("an add-on built for another version is refused as a whole", () => {
-  assert.equal(EXTENSION_API_VERSION, 3);
+  assert.equal(EXTENSION_API_VERSION, 4);
   assert.equal(validateServerManifest(base).ok, true);
   assert.equal(validateClientManifest(base).ok, true);
-  for (const apiVersion of [1, 2, 4, "3", undefined]) {
+  for (const apiVersion of [1, 2, 3, 5, "4", undefined]) {
     for (const validate of [validateServerManifest, validateClientManifest]) {
       const result = validate({ ...base, apiVersion });
       assert.equal(result.ok, false);
-      assert.match(!result.ok ? result.reason : "", /needs 3/);
+      assert.match(!result.ok ? result.reason : "", /needs 4/);
     }
   }
 });
 
-test("malformed entries of version 3 are dropped and named, the rest stays", () => {
+test("malformed entries are dropped and named, the rest stays", () => {
   const action = (eventType: string, more: object = {}) => ({
     eventType,
     label: "Did it",

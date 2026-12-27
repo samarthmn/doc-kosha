@@ -70,8 +70,13 @@ const setUp = async () => {
     /** The approved areas, as the database hands them out for each try. */
     regions: [{ suggestionId: SET, pageIndex: 1, ...AREA }],
     storagePath: PATH,
+    /** The step in which the engine breaks off, as when its worker is stopped. */
+    breaksIn: null as "redact" | "pageImages" | "pageText" | null,
     saved: 0,
     stored: 0,
+  };
+  const breakOff = (step: typeof world.breaksIn) => {
+    if (world.breaksIn === step) throw new Error("Worker was terminated");
   };
   const query = {
     select: () => query,
@@ -121,38 +126,47 @@ const setUp = async () => {
     }),
     hasPermission: async () => true,
     download: async () => ({ ok: true, buffer: Buffer.from("%PDF-") }),
-    redact: async () => ({
-      ok: true,
-      pdfBytes: new ArrayBuffer(8),
-      pageCount: 3,
-      ...world.warnings,
-    }),
+    redact: async () => {
+      breakOff("redact");
+      return {
+        ok: true,
+        pdfBytes: new ArrayBuffer(8),
+        pageCount: 3,
+        ...world.warnings,
+      };
+    },
     provider: {
       capabilities: new Set(["page_text", "page_images"]),
       pageCount: async () => world.pageCount,
-      pageImages: async () => ({
-        ok: true,
-        pages: [
-          ...new Set(world.regions.map(({ pageIndex }) => pageIndex)),
-        ].map((pageIndex) => ({
-          pageIndex,
-          failure: null,
-          reason: null,
-          leftOutImages: 0,
-          images: world.pictures,
-          ...world.page,
-        })),
-      }),
-      pageText: async () => ({
-        ok: true,
-        pages: [],
-        regions: world.regions.map((_, index) => ({
-          index,
-          failure: null,
-          glyphCount: 0,
-          text: "",
-        })),
-      }),
+      pageImages: async () => {
+        breakOff("pageImages");
+        return {
+          ok: true,
+          pages: [
+            ...new Set(world.regions.map(({ pageIndex }) => pageIndex)),
+          ].map((pageIndex) => ({
+            pageIndex,
+            failure: null,
+            reason: null,
+            leftOutImages: 0,
+            images: world.pictures,
+            ...world.page,
+          })),
+        };
+      },
+      pageText: async () => {
+        breakOff("pageText");
+        return {
+          ok: true,
+          pages: [],
+          regions: world.regions.map((_, index) => ({
+            index,
+            failure: null,
+            glyphCount: 0,
+            text: "",
+          })),
+        };
+      },
     },
     put: async () => {
       world.stored += 1;
@@ -440,4 +454,28 @@ test("a browser cannot say that its suggestions come from AI", async () => {
   );
   assert.doesNotMatch(route, /source:\s*"ai"/);
   assert.match(route, /source:\s*"synthetic"/);
+});
+
+test("a redaction whose worker is stopped in any step stores no file and never counts as applied", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  for (const step of ["pageImages", "redact", "pageText"] as const) {
+    const { world, apply } = await setUp();
+    world.breaksIn = step;
+    const broken = await apply();
+    assert.equal(broken.ok, false, step);
+    assert.deepEqual([world.stored, world.saved], [0, 0], step);
+    const released = world.calls.filter(
+      ({ name }) => name === "finish_redaction_suggestion_apply",
+    );
+    assert.deepEqual(
+      released.map(({ args }) => [args.p_applied, args.p_result_version_ref]),
+      [[false, null]],
+      step,
+    );
+    // The same set can be applied again.
+    world.breaksIn = null;
+    assert.equal((await apply()).ok, true, step);
+    assert.deepEqual([world.stored, world.saved], [1, 1], step);
+    assert.equal(world.calls.at(-1)?.args.p_applied, true, step);
+  }
 });

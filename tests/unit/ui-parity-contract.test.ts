@@ -215,12 +215,30 @@ const auditPhosphorIcons = (path: string, source: string): string[] => {
     );
     return `${path}:${position.line + 1} ${message}`;
   };
+  /** An icon of another package takes only a class, so an element around it hides it. */
+  const isInsideHidden = (node: ts.Node): boolean => {
+    for (let above = node.parent; above; above = above.parent) {
+      if (
+        ts.isJsxElement(above) &&
+        above.openingElement !== node &&
+        isSemanticallyTrue(
+          above.openingElement.attributes,
+          "aria-hidden",
+          sourceFile,
+        )
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
   const visit = (node: ts.Node): void => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tagName = getTagName(node, sourceFile);
       if (
         iconNames.has(tagName) &&
-        !isSemanticallyTrue(node.attributes, "aria-hidden", sourceFile)
+        !isSemanticallyTrue(node.attributes, "aria-hidden", sourceFile) &&
+        !isInsideHidden(node)
       ) {
         violations.push(formatViolation(node, `<${tagName}>`));
       }
@@ -371,6 +389,15 @@ test("the icon audit rejects aria-hidden={false}", () => {
   assert.deepEqual(auditPhosphorIcons("negative-fixture.tsx", fixture), [
     "negative-fixture.tsx:3 <Eye>",
   ]);
+  const around = (hidden: string) => `
+    import { Eye } from "@phosphor-icons/react";
+    export const Fixture = () => <span ${hidden}><Eye /></span>;
+  `;
+  assert.deepEqual(
+    auditPhosphorIcons("hidden-around.tsx", around('aria-hidden="true"')),
+    [],
+  );
+  assert.equal(auditPhosphorIcons("shown.tsx", around("")).length, 1);
 });
 
 test("NDA structure help stays visible without a hover-only trigger", async () => {
