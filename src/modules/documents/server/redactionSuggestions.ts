@@ -1,6 +1,6 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   ExtensionRedactionSuggestion,
   ExtensionRedactionSuggestionInput,
@@ -878,23 +878,31 @@ export type ApplyRedactionSuggestionsInput = {
   /** The version the person reviewed. */
   versionRef: string;
   /**
-   * Save even when the engine warns that it removed more than the regions
-   * (`over_redaction`), or that text under a black area or a copy of removed
-   * content may be left. Without it such a result is not saved and the answer
-   * is 409 REDACTION_WARNING.
+   * The person's yes to 409 PICTURE_WILL_BE_REMOVED, with the `areas` and
+   * `pages` of that answer: whole pictures go with the regions that touch them.
+   *
+   * A yes counts only for what the person saw: while the file and the approved
+   * areas are the same, and while the question would name nothing more than the
+   * yes does. Otherwise nothing is saved and the question comes again.
    */
-  acceptWarnings?: boolean;
+  picturesConfirmed?: { areas: string; pages: number[] };
   /**
-   * Save although whole pictures go with the regions that touch them.
-   * Without it the answer is 409 PICTURE_WILL_BE_REMOVED with the pages, and
-   * nothing is saved. Set it only after the person has confirmed.
+   * The person's yes to 409 REDACTION_WARNING, with the `areas` and `warnings`
+   * of that answer: the engine removed more than the regions
+   * (`over_redaction`), or text under a black area or a copy of removed content
+   * may be left. It counts as above.
    */
-  confirmPictures?: boolean;
+  warningsAccepted?: { areas: string; warnings: string[] };
 };
 
-/** `pages` (zero-based) comes with PICTURE_WILL_BE_REMOVED. */
+/** What a question names, for the yes to name it again. */
 export type RedactionApplyFailure = ServiceFailure & {
+  /** With both questions: stands for the file and its approved areas. */
+  areas?: string;
+  /** With PICTURE_WILL_BE_REMOVED. Zero-based. */
   pages?: readonly number[];
+  /** With REDACTION_WARNING. */
+  warnings?: readonly RedactionWarningCode[];
 };
 
 export type AppliedRedactionSuggestions = {
@@ -911,10 +919,42 @@ const applyInputSchema = z
   .object({
     setId: uuidSchema,
     versionRef: versionRefSchema,
-    acceptWarnings: z.boolean().optional(),
-    confirmPictures: z.boolean().optional(),
+    picturesConfirmed: z
+      .object({
+        areas: z.string().max(64),
+        pages: z.array(z.number().int().nonnegative()).max(100_000),
+      })
+      .optional(),
+    warningsAccepted: z
+      .object({
+        areas: z.string().max(64),
+        warnings: z.array(z.string().max(64)).max(100),
+      })
+      .optional(),
   })
   .strict();
+
+/** The same for the same areas of the same file, in any order. */
+const markOfAreas = (
+  storagePath: string,
+  areas: readonly RedactionArea[],
+): string =>
+  createHash("sha256")
+    .update(
+      JSON.stringify([
+        storagePath,
+        areas
+          .map(({ pageIndex, left, top, width, height }) =>
+            JSON.stringify([pageIndex, left, top, width, height]),
+          )
+          .sort(),
+      ]),
+    )
+    .digest("hex");
+
+/** Whether a yes that named these things covers all that is asked about now. */
+const covers = <Item>(named: readonly Item[], now: readonly Item[]): boolean =>
+  now.every((item) => named.includes(item));
 
 const pictureRefusal = (pages: number[]) =>
   refused(
@@ -1202,7 +1242,13 @@ export const applyRedactionSuggestions = async (
 
     const hasPermission = deps.hasPermission ?? readCallerPermission;
     const provider = deps.provider ?? documentProcessingProvider;
-    const confirmPictures = parsed.data.confirmPictures === true;
+    const areas = markOfAreas(claim.storagePath, regions.data);
+    const { picturesConfirmed, warningsAccepted } = parsed.data;
+    const confirmedPages =
+      picturesConfirmed?.areas === areas ? picturesConfirmed.pages : [];
+    const acceptedWarnings: readonly string[] =
+      warningsAccepted?.areas === areas ? warningsAccepted.warnings : [];
+    let picturePages: number[] = [];
     // 2. The same server logic as /api/documents/redaction.
     const redacted = await runDocumentRedaction(
       {
@@ -1223,33 +1269,25 @@ export const applyRedactionSuggestions = async (
             const changed = REFUSALS.VERSION_CHANGED();
             return refused(changed.status, changed.message, changed.code);
           }
-          if (confirmPictures) return null;
-          const pages = await findPicturePages(
+          picturePages = await findPicturePages(
             provider,
             pdf,
             regions.data,
             () => remainingOperationTimeMs(deadline),
           );
-          return pages.length > 0 ? pictureRefusal(pages) : null;
+          return covers(confirmedPages, picturePages)
+            ? null
+            : pictureRefusal(picturePages);
         },
       },
       deps,
     );
-    // Asked first and for all warnings at once: one consent covers them all.
-    if (
-      redacted.ok &&
-      parsed.data.acceptWarnings !== true &&
-      redacted.warningCodes.some((code) => code !== "over_redaction")
-    ) {
-      await release(false, null);
-      return serviceConflict(
-        `${describeRedactionWarnings(redacted.warningCodes)} Nothing was saved; confirm to save this result anyway.`,
-        "REDACTION_WARNING",
-      );
-    }
     if (!redacted.ok) {
       await release(false, null);
-      if (redacted.kind === "refused") return refusalToFailure(redacted);
+      if (redacted.kind === "refused") {
+        const failure = refusalToFailure(redacted);
+        return failure.pages ? { ...failure, areas } : failure;
+      }
       const publicFailure = toPublicEngineErrorResponse(redacted.failure);
       return serviceFailure(
         publicFailure.status,
@@ -1257,29 +1295,40 @@ export const applyRedactionSuggestions = async (
         `${publicFailure.body.message} Nothing was saved.`,
       );
     }
-    if (redacted.warningCodes.includes("over_redaction")) {
-      const pictures = redacted.overRedactions.filter(
-        ({ kind }) => kind === "image_xobject" || kind === "inline_image",
-      );
-      // The engine removed part of a picture the check above did not find.
-      if (pictures.length > 0 && !confirmPictures) {
-        await release(false, null);
-        const pages = [...new Set(pictures.map(({ pageIndex }) => pageIndex))];
-        return refusalToFailure(
-          pictureRefusal(pages.sort((first, second) => first - second)),
-        );
-      }
-      // Confirmed pictures are no news; everything else is.
-      const onlyPictures =
-        pictures.length > 0 &&
-        pictures.length === redacted.overRedactions.length;
-      if (!onlyPictures && parsed.data.acceptWarnings !== true) {
-        await release(false, null);
-        return serviceConflict(
-          "The engine reports that it may have removed more than the approved regions. Nothing was saved; confirm to save this result anyway.",
+    const pictures = redacted.overRedactions.filter(
+      ({ kind }) => kind === "image_xobject" || kind === "inline_image",
+    );
+    // The engine can remove part of a picture the check above did not find. The
+    // question names the pages of both, so that one yes is enough.
+    const allPicturePages = [
+      ...new Set([
+        ...picturePages,
+        ...pictures.map(({ pageIndex }) => pageIndex),
+      ]),
+    ].sort((first, second) => first - second);
+    if (!covers(confirmedPages, allPicturePages)) {
+      await release(false, null);
+      return {
+        ...refusalToFailure(pictureRefusal(allPicturePages)),
+        areas,
+      };
+    }
+    // Confirmed pictures are no news; everything else is, in one question.
+    const onlyPictures =
+      pictures.length > 0 && pictures.length === redacted.overRedactions.length;
+    const warnings = redacted.warningCodes.filter(
+      (code) => code !== "over_redaction" || !onlyPictures,
+    );
+    if (!covers(acceptedWarnings, warnings)) {
+      await release(false, null);
+      return {
+        ...serviceConflict(
+          `${describeRedactionWarnings(warnings)} Nothing was saved; confirm to save this result anyway.`,
           "REDACTION_WARNING",
-        );
-      }
+        ),
+        areas,
+        warnings,
+      };
     }
 
     // The bytes that are saved, copied before the engine reads the output

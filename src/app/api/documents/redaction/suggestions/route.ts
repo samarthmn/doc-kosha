@@ -22,8 +22,10 @@ import {
 // POST { action: "review", ... }           approve, reject or reset one
 // POST { action: "apply", ... }            apply the approved suggestions;
 //                                          409 PICTURE_WILL_BE_REMOVED with
-//                                          the zero-based `pages` until it
-//                                          comes with confirmPictures
+//                                          `areas` and zero-based `pages`, or
+//                                          409 REDACTION_WARNING with `areas`
+//                                          and `warnings`, until the yes to it
+//                                          names the same
 //
 // The service checks the member's rights on every call.
 
@@ -70,8 +72,14 @@ const bodySchema = z.discriminatedUnion("action", [
     workspaceId: z.string().uuid(),
     setId: z.string().uuid(),
     versionRef: z.string().max(64),
-    acceptWarnings: z.boolean().optional(),
-    confirmPictures: z.boolean().optional(),
+    // A page from before these had names sends other fields, which count as no
+    // yes at all: it is asked again.
+    picturesConfirmed: z
+      .object({ areas: z.string(), pages: z.array(z.number()) })
+      .optional(),
+    warningsAccepted: z
+      .object({ areas: z.string(), warnings: z.array(z.string()) })
+      .optional(),
   }),
 ]);
 
@@ -80,7 +88,9 @@ const failureResponse = (failure: RedactionApplyFailure) =>
     {
       error: failure.message,
       code: failure.code,
+      ...(failure.areas ? { areas: failure.areas } : {}),
       ...(failure.pages ? { pages: failure.pages } : {}),
+      ...(failure.warnings ? { warnings: failure.warnings } : {}),
     },
     { status: failure.status, headers: NO_STORE },
   );
@@ -182,8 +192,8 @@ export async function POST(req: NextRequest) {
           {
             setId: body.setId,
             versionRef: body.versionRef,
-            acceptWarnings: body.acceptWarnings,
-            confirmPictures: body.confirmPictures,
+            picturesConfirmed: body.picturesConfirmed,
+            warningsAccepted: body.warningsAccepted,
           },
           { runAfterResponse: after },
         );

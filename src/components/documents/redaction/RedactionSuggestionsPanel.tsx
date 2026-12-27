@@ -90,7 +90,13 @@ type LoadState =
   | { kind: "error"; message: string }
   | { kind: "ready"; versionRef: string; sets: RedactionSuggestionSet[] };
 
-type ApiError = { error?: string; code?: string; pages?: number[] };
+type ApiError = {
+  error?: string;
+  code?: string;
+  areas?: string;
+  pages?: number[];
+  warnings?: string[];
+};
 
 const SUGGESTIONS_PATH = "/api/documents/redaction/suggestions";
 
@@ -102,7 +108,9 @@ const readError = async (response: Response, fallback: string) => {
   return {
     message: payload?.error || fallback,
     code: payload?.code ?? null,
+    areas: payload?.areas ?? "",
     pages: payload?.pages ?? [],
+    warnings: payload?.warnings ?? [],
   };
 };
 
@@ -232,27 +240,30 @@ export type RedactionSuggestionsController = ReturnType<
   typeof useRedactionSuggestions
 >;
 
-/** What the person has confirmed so far. */
-type ApplyConsent = { acceptWarnings: boolean; confirmPictures: boolean };
-
-const NO_CONSENT: ApplyConsent = {
-  acceptWarnings: false,
-  confirmPictures: false,
+/**
+ * What the person has confirmed so far, each as the question named it. The
+ * server compares it with what it would ask now.
+ */
+type ApplyConsent = {
+  picturesConfirmed?: { areas: string; pages: number[] };
+  warningsAccepted?: { areas: string; warnings: string[] };
 };
 
-type ApplyOutcome =
-  | { kind: "applied" }
-  | { kind: "warning"; message: string }
+/** `areas` stands for the file and the approved areas the question is about. */
+type Asked = { areas: string } & (
+  | { kind: "warning"; message: string; warnings: string[] }
   | { kind: "pictures"; pages: number[] }
-  | { kind: "failed" };
+);
+
+type ApplyOutcome = { kind: "applied" } | Asked | { kind: "failed" };
 
 /** A question the server asked before it saves. */
-type ApplyQuestion = {
+type ApplyQuestion = Asked & {
   set: RedactionSuggestionSet;
   consent: ApplyConsent;
-} & (
-  { kind: "warning"; message: string } | { kind: "pictures"; pages: number[] }
-);
+  /** The approved areas are not the ones of the question before. */
+  areasChanged: boolean;
+};
 
 const SOURCE_LABEL: Partial<Record<string, string>> = {
   ai: "Suggested by DocKosha AI",
@@ -455,10 +466,19 @@ export const RedactionSuggestionsPanel: React.FC<
             "The suggestions could not be applied. Nothing was saved.",
           );
           if (failure.code === "REDACTION_WARNING") {
-            return { kind: "warning", message: failure.message };
+            return {
+              kind: "warning",
+              areas: failure.areas,
+              message: failure.message,
+              warnings: failure.warnings,
+            };
           }
           if (failure.code === "PICTURE_WILL_BE_REMOVED") {
-            return { kind: "pictures", pages: failure.pages };
+            return {
+              kind: "pictures",
+              areas: failure.areas,
+              pages: failure.pages,
+            };
           }
           setApplyError(failure.message);
           showError(failure.message);
@@ -485,8 +505,14 @@ export const RedactionSuggestionsPanel: React.FC<
     async (set: RedactionSuggestionSet, consent: ApplyConsent) => {
       const outcome = await apply(set, consent);
       if (outcome.kind === "warning" || outcome.kind === "pictures") {
-        setQuestion({ set, consent, ...outcome });
+        const areasChanged = [
+          consent.picturesConfirmed,
+          consent.warningsAccepted,
+        ].some((yes) => yes !== undefined && yes.areas !== outcome.areas);
+        setQuestion({ set, consent, areasChanged, ...outcome });
         setIsQuestionOpen(true);
+        // Somebody else reviewed meanwhile: show what is approved now.
+        if (areasChanged) void reload();
       } else if (outcome.kind === "failed") {
         // The button was disabled meanwhile, which takes the focus off it.
         window.requestAnimationFrame(() => {
@@ -495,7 +521,7 @@ export const RedactionSuggestionsPanel: React.FC<
         });
       }
     },
-    [apply],
+    [apply, reload],
   );
 
   const focusRow = useCallback((id: string | undefined) => {
@@ -856,7 +882,7 @@ export const RedactionSuggestionsPanel: React.FC<
               onClick={() => {
                 const set = confirmSet;
                 setConfirmSet(null);
-                if (set) void runApply(set, NO_CONSENT);
+                if (set) void runApply(set, {});
               }}
             >
               Apply and replace
@@ -874,6 +900,9 @@ export const RedactionSuggestionsPanel: React.FC<
                 : "Review redaction result"}
             </AlertDialogTitle>
             <AlertDialogDescription className="max-h-[50dvh] overflow-y-auto break-words">
+              {question?.areasChanged
+                ? "The approved areas changed while you were asked. "
+                : null}
               {question?.kind === "pictures"
                 ? describePictureRemoval(question.pages)
                 : (question?.message ??
@@ -886,11 +915,17 @@ export const RedactionSuggestionsPanel: React.FC<
               onClick={() => {
                 setIsQuestionOpen(false);
                 if (!question) return;
+                const { areas, consent } = question;
                 void runApply(question.set, {
-                  ...question.consent,
+                  ...consent,
                   ...(question.kind === "pictures"
-                    ? { confirmPictures: true }
-                    : { acceptWarnings: true }),
+                    ? { picturesConfirmed: { areas, pages: question.pages } }
+                    : {
+                        warningsAccepted: {
+                          areas,
+                          warnings: question.warnings,
+                        },
+                      }),
                 });
               }}
             >
