@@ -8,7 +8,7 @@ output of the DocYantra engine, not a black rectangle drawn over the page in
 your browser.
 
 Redaction is an application capability provided by the mandatory direct
-DocYantra `0.0.30` dependency. Work outside its validated envelope returns a
+DocYantra `0.0.31` dependency. Work outside its validated envelope returns a
 typed `unsupported_feature` result; nothing is saved and no partially redacted
 file is produced. See [the conversion envelope](/docs/how-it-works/conversion-envelope).
 
@@ -36,9 +36,13 @@ file is produced. See [the conversion envelope](/docs/how-it-works/conversion-en
 
 Step 6 is not a formality. Redaction is a destructive transform on a real document; the only way to be certain about the result is to look at it.
 
-## The over-redaction warning
+## The review before saving
 
-If DocYantra reports that extra visible objects may have been removed beyond the areas you selected, DocKosha stops and shows **Review redaction result** before anything is saved.
+DocKosha stops and shows **Review redaction result** before anything is saved if DocYantra reports that:
+
+- visible content beyond the areas you selected may have been removed, such as text or a whole picture,
+- a black area covers text that was not removed, or
+- a link, form field, note or picture that stays may repeat what you removed.
 
 - **Cancel** keeps your selections so you can refine them, and discards the generated PDF.
 - **Confirm** saves the generated PDF as chosen.
@@ -59,7 +63,7 @@ Redaction is a server-side operation. The coordinates your browser sends are val
 Every failure below returns an error and saves nothing — you never get a partially redacted or downgraded file:
 
 - **Password-protected PDF** — cannot be redacted.
-- **Unsupported PDF structure** — the engine cannot safely rewrite the file.
+- **Unsupported PDF structure** — the engine cannot safely rewrite the file. If a link, form field or note repeats the marked text, mark that as well. Otherwise print the file to a new PDF, upload that and try again.
 - **The PDF could not be read** — malformed container.
 - **Too large** — the input exceeds the processing size bound (100 MB).
 - **Deadline exceeded** — the operation ran past its 90-second budget.

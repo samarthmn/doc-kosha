@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import test from "node:test";
-import { REDACTION_WARNING_CODES } from "@/lib/redactionWarnings";
+import {
+  describeRedactionWarnings,
+  INFORMATIONAL_REDACTION_WARNING_CODES,
+  REDACTION_WARNING_CODES,
+} from "@/lib/redactionWarnings";
 
 Object.assign(process.env, {
   NEXT_PUBLIC_APP_ENV: "local",
@@ -20,8 +25,18 @@ Object.assign(process.env, {
   COOKIE_SECRET: "0123456789abcdef0123456789abcdef",
 });
 
-// The eight codes the engine's redaction report adds for removed document
-// data. Each arrives once per report, with kind "document" and page 0.
+// The "server-only" marker throws outside a Next server build.
+const nodeRequire = createRequire(import.meta.url);
+const serverOnlyPath = nodeRequire.resolve("server-only");
+nodeRequire.cache[serverOnlyPath] = {
+  id: serverOnlyPath,
+  filename: serverOnlyPath,
+  loaded: true,
+  exports: {},
+} as unknown as NodeJS.Module;
+
+// The codes the engine's redaction report adds for removed document data.
+// Each arrives once per report, with kind "document" and page 0.
 const DOCUMENT_DATA_CODES = [
   "document_info_removed",
   "xmp_metadata_removed",
@@ -31,6 +46,10 @@ const DOCUMENT_DATA_CODES = [
   "page_labels_removed",
   "thumbnails_removed",
   "piece_info_removed",
+  "tags_removed",
+  "scripts_removed",
+  "form_data_removed",
+  "hidden_pages_removed",
 ] as const;
 
 const sourceBytes = Uint8Array.of(1, 2, 3, 4);
@@ -73,13 +92,13 @@ test("a report with each document-data warning code is accepted and reports noth
     );
     assert.equal(result.ok, true, `${code} must not fail the redaction`);
     if (!result.ok) continue;
-    // Informational: the studio's gate is for over_redaction only.
+    // Informational: nobody is asked about it.
     assert.deepEqual(result.warningCodes, [], code);
     assert.equal(reports.length, 0, code);
   }
 });
 
-test("all eight codes alone report nothing", async () => {
+test("all document-data codes alone report nothing", async () => {
   const reports: Parameters<typeof redactWith>[1] = [];
   const result = await redactWith(
     DOCUMENT_DATA_CODES.map((code) => ({ code, kind: "document", page: 0 })),
@@ -91,7 +110,7 @@ test("all eight codes alone report nothing", async () => {
   assert.equal(reports.length, 0);
 });
 
-test("all eight codes with an over-redaction warning keep the gate and report only over_redaction", async () => {
+test("all document-data codes with an over-redaction warning keep the gate and report only over_redaction", async () => {
   const reports: Parameters<typeof redactWith>[1] = [];
   const result = await redactWith(
     [
@@ -114,7 +133,7 @@ test("all eight codes with an over-redaction warning keep the gate and report on
   assert.deepEqual(reports[0].kindCounts, { text: 1 });
 });
 
-test("all eight codes with an unknown code report only other", async () => {
+test("all document-data codes with an unknown code report only other", async () => {
   const reports: Parameters<typeof redactWith>[1] = [];
   const result = await redactWith(
     [
@@ -137,6 +156,185 @@ test("all eight codes with an unknown code report only other", async () => {
   assert.deepEqual(reports[0].kindCounts, { unknown: 1 });
 });
 
-test("the client allowlist still gates only over_redaction", () => {
-  assert.deepEqual([...REDACTION_WARNING_CODES], ["over_redaction"]);
+test("removed text that no reader sees asks nothing and reports nothing", async () => {
+  const reports: Parameters<typeof redactWith>[1] = [];
+  const result = await redactWith(
+    [{ code: "hidden_text_removed", kind: "text", page: 0 }],
+    reports,
+  );
+  assert.deepEqual(result.ok && result.warningCodes, []);
+  assert.equal(reports.length, 0);
+  assert.deepEqual(
+    [...INFORMATIONAL_REDACTION_WARNING_CODES].sort(),
+    [...DOCUMENT_DATA_CODES, "hidden_text_removed"].sort(),
+  );
+});
+
+test("text left under a black area and possible copies reach the browser", async () => {
+  const { buildRedactionWarningsHeader } =
+    await import("@/server/redactionService");
+  const reports: Parameters<typeof redactWith>[1] = [];
+  const result = await redactWith(
+    [
+      { code: "covered_text_kept", kind: "text", page: 0 },
+      { code: "possible_copy_kept", kind: "annotation", page: 2 },
+      { code: "possible_copy_kept", kind: "document", page: 0 },
+    ],
+    reports,
+  );
+  assert.ok(result.ok);
+  assert.equal(
+    buildRedactionWarningsHeader(result.warningCodes),
+    "covered_text_kept,possible_copy_kept",
+  );
+  assert.deepEqual(reports[0].codes, [
+    "covered_text_kept",
+    "possible_copy_kept",
+  ]);
+  assert.equal(reports[0].otherCount, 0);
+});
+
+test("each question has its own words, and one question holds them all", () => {
+  const each = REDACTION_WARNING_CODES.map((code) =>
+    describeRedactionWarnings([code]),
+  );
+  assert.equal(new Set(each).size, 3);
+  assert.ok(each.every((text) => text.length > 0));
+  assert.equal(
+    describeRedactionWarnings([...REDACTION_WARNING_CODES].reverse()),
+    each.join(" "),
+  );
+  assert.equal(describeRedactionWarnings([]), "");
+});
+
+test("suggestions with a warning are stored only after the question", async () => {
+  const { applyRedactionSuggestions } =
+    await import("@/modules/documents/server/redactionSuggestions");
+  const { computeVersionRef } =
+    await import("@/modules/documents/server/versionRef");
+  const id = (digit: string) =>
+    `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
+  const workspaceId = id("1");
+  const documentId = id("2");
+  const userId = id("3");
+  const storagePath = `workspaces/${workspaceId}/folders/root/before.pdf`;
+  const query = {
+    select: () => query,
+    eq: () => query,
+    maybeSingle: async () => ({
+      data: {
+        id: documentId,
+        workspace_id: workspaceId,
+        data_room_id: null,
+        folder_id: null,
+        title: "contract.pdf",
+        file_type: "pdf",
+        storage_path: storagePath,
+        converted_storage_path: null,
+        conversion_status: "completed",
+        num_pages: 1,
+      },
+      error: null,
+    }),
+  };
+  let releases = 0;
+  let stores = 0;
+  const apply = (warningCodes: string[], acceptWarnings?: boolean) =>
+    applyRedactionSuggestions(
+      {
+        workspaceId,
+        userId,
+        actor: { type: "member", userId },
+      } as Parameters<typeof applyRedactionSuggestions>[0],
+      {
+        setId: id("4"),
+        versionRef: computeVersionRef({ workspaceId, documentId, storagePath }),
+        acceptWarnings,
+      },
+      {
+        createServiceClient: () => ({
+          from: () => query,
+          rpc: async (name: string) => {
+            if (name !== "claim_redaction_suggestion_apply") {
+              releases += 1;
+              return { data: { ok: true }, error: null };
+            }
+            return {
+              data: {
+                ok: true,
+                applyToken: id("5"),
+                documentId,
+                dataRoomId: null,
+                folderId: null,
+                storagePath,
+                regions: [
+                  {
+                    suggestionId: id("6"),
+                    pageIndex: 0,
+                    left: 10,
+                    top: 10,
+                    width: 20,
+                    height: 5,
+                  },
+                ],
+              },
+              error: null,
+            };
+          },
+        }),
+        hasPermission: async () => true,
+        download: async () => ({ ok: true, buffer: Uint8Array.of(1, 2, 3) }),
+        redact: async () => ({
+          ok: true,
+          pdfBytes: new ArrayBuffer(8),
+          pageCount: 1,
+          warningCodes,
+        }),
+        provider: {
+          capabilities: new Set(["page_text", "page_images"]),
+          pageImages: async () => ({
+            ok: true,
+            pages: [
+              {
+                pageIndex: 0,
+                failure: null,
+                reason: null,
+                leftOutImages: 0,
+                images: [],
+              },
+            ],
+          }),
+          pageText: async () => ({
+            ok: true,
+            pages: [],
+            regions: [{ index: 0, failure: null, glyphCount: 0, text: "" }],
+          }),
+        },
+        // Refused, so that the test ends before the save.
+        put: async () => {
+          stores += 1;
+          return { ok: false };
+        },
+        isReferenced: async () => true,
+        remove: async () => ({ ok: true }),
+      } as unknown as NonNullable<
+        Parameters<typeof applyRedactionSuggestions>[2]
+      >,
+    );
+
+  for (const codes of [
+    ["covered_text_kept"],
+    ["over_redaction", "possible_copy_kept"],
+  ] as const) {
+    releases = 0;
+    const asked = await apply([...codes]);
+    assert.ok(!asked.ok);
+    assert.equal(asked.status, 409);
+    assert.equal(asked.code, "REDACTION_WARNING");
+    assert.ok(asked.message.startsWith(describeRedactionWarnings(codes)));
+    assert.equal(releases, 1, "the suggestions can be applied again");
+  }
+  assert.equal(stores, 0);
+  await apply(["covered_text_kept"], true);
+  assert.equal(stores, 1);
 });
