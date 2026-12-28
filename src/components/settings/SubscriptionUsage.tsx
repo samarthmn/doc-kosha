@@ -810,7 +810,7 @@ const SubscriptionUsage: React.FC = () => {
           The full comparison lives in the{" "}
           <a
             className="underline underline-offset-4"
-            href="https://docs.dockosha.com/docs/reference/capability-matrix"
+            href="/docs/reference/capability-matrix"
             target="_blank"
             rel="noreferrer"
           >

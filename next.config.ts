@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
+import { createMDX } from "fumadocs-mdx/next";
 import { DEFAULT_POSTHOG_HOST } from "./src/lib/analytics/posthogConfig";
 
 type SecurityHeader = {
@@ -267,7 +268,7 @@ const WEBPACK_EXTENSION_ALIASES = Object.fromEntries(
   ]),
 );
 
-const nextConfig: NextConfig & { turbopack?: any } = {
+const baseConfig: NextConfig & { turbopack?: any } = {
   /* config options here */
   // Keep response headers in Next config, not middleware: the middleware
   // matcher excludes /api, /_next, and dotted paths. The custom-domain worker
@@ -321,6 +322,12 @@ const nextConfig: NextConfig & { turbopack?: any } = {
     resolveAlias: EXTENSION_ALIASES,
   },
 };
+
+// The help pages at /docs (source.config.ts). Only .ts and .tsx files are routes.
+const nextConfig = createMDX()({
+  ...baseConfig,
+  pageExtensions: ["tsx", "ts"],
+});
 
 const appEnv = process.env.NEXT_PUBLIC_APP_ENV?.trim().toLowerCase();
 const isProductionAppEnv =

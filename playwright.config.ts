@@ -93,7 +93,7 @@ const webServers: WebServerItem[] = [
     // server is unsuitable for this repository: both Turbopack and webpack can
     // exhaust low host watch limits, while polling reloads the app as Playwright
     // writes traces under the repository. Production mode needs no watchers.
-    command: `node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs && pnpm exec next build --webpack && pnpm exec next start -H 127.0.0.1 -p ${appPort}`,
+    command: `node scripts/prepare-engine-assets.mjs && node scripts/sync-pdfjs-assets.mjs && pnpm docs:prepare && pnpm exec next build --webpack && pnpm exec next start -H 127.0.0.1 -p ${appPort}`,
     // A first build in an isolated environment can exceed Playwright's default
     // 60-second web-server startup budget on constrained local hosts.
     timeout: 600_000,
