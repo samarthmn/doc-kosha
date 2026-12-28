@@ -33,6 +33,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     "/security/questionnaire",
     "/security/dpa",
     "/pricing",
+    "/pricing/features",
     "/faq",
     "/contact",
     ...customerStories.map((story) => story.href),

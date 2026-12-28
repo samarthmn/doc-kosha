@@ -195,9 +195,17 @@ insert into public.analytics_v2_resource_viewers_daily (
   viewer_key, viewer_email, view_count
 )
 select
-  '92000000-0000-4000-8000-000000000010', 'document', document_id, link_id, document_id,
+  '92000000-0000-4000-8000-000000000010'::uuid, 'document'::public.resource_type, document_id, link_id, document_id,
   label, current_date, label, label || '@viewer.test', 1
-from files;
+from files
+union all
+-- A view of a room's file is a view of the room too; its viewers are counted
+-- from these rows.
+select
+  '92000000-0000-4000-8000-000000000010'::uuid, 'data_room'::public.resource_type, data_room_id, link_id, null,
+  label, current_date, label, label || '@viewer.test', 1
+from files
+where data_room_id is not null;
 
 insert into public.analytics_v2_viewer_state (
   workspace_id, resource_type, resource_id, link_id, viewer_key, viewer_email

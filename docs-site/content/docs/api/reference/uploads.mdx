@@ -1,0 +1,222 @@
+---
+title: "Uploads"
+description: "Add a file to DocKosha with the API in three steps: start the upload, send the file, and complete it."
+---
+
+An upload has three steps. The file itself goes straight to storage, not through the API.
+
+1. [Start the upload](#start-an-upload). You get an address for the file.
+2. [Send the file](#send-the-file) to that address.
+3. [Complete the upload](#complete-an-upload). DocKosha checks the file and creates the document.
+
+An upload always creates a new document. It does not replace the file of a document that exists.
+
+## Start an upload
+
+```http
+POST /api/v1/uploads
+```
+
+**Scope:** `documents:write` · **Extra rate limit:** [`uploads`](/docs/api/rate-limits)
+
+DocKosha checks that you may add files there, that it takes this file type, that the name is free and that the file fits into your storage.
+
+| Body field     | Type         | Required | What it is                                                     |
+| -------------- | ------------ | -------- | -------------------------------------------------------------- |
+| `file_name`    | string       | Yes      | The name with its extension, such as `report.pdf`.             |
+| `content_type` | string       | Yes      | The type of the file, such as `application/pdf`.               |
+| `size_bytes`   | integer      | Yes      | The exact size of the file in bytes.                           |
+| `data_room_id` | uuid or null | No       | The data room. Leave it out for the workspace documents.       |
+| `folder_id`    | uuid or null | No       | The folder, in the same place. Leave it out for the top level. |
+
+DocKosha takes these file types: `pdf`, `pptx`, `docx`, `xlsx`, `xlsm`, `csv`, `md`, `jpg`, `jpeg`, `png`, `webp`, `mp4`, `mov`, `avi`, `mkv`, `webm`, `mp3`, `wav`, `ogg` and `aac`.
+
+```bash tab="cURL"
+curl -X POST "$DOCKOSHA_URL/api/v1/uploads" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "folder_id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+    "file_name": "report.pdf",
+    "content_type": "application/pdf",
+    "size_bytes": 482113
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(`${process.env.DOCKOSHA_URL}/api/v1/uploads`, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    data_room_id: "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    folder_id: "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+    file_name: "report.pdf",
+    content_type: "application/pdf",
+    size_bytes: 482113,
+  }),
+});
+const upload = await response.json();
+```
+
+The answer, with status `201`:
+
+```json
+{
+  "id": "a7c4e19b-53d2-8f06-9b71-20e8f6d3c45a",
+  "upload_url": "https://storage.example.com/upload?signature=EXAMPLE",
+  "method": "PUT",
+  "headers": {
+    "Content-Type": "application/pdf",
+    "Cache-Control": "3600"
+  },
+  "expires_at": "2026-12-01T10:30:00.000Z",
+  "intent_token": "EXAMPLE_INTENT_TOKEN"
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`, `UNSUPPORTED_FILE_TYPE`; 403 `FORBIDDEN`, `STORAGE_LIMIT_EXCEEDED`; 404 `NOT_FOUND`; 409 `DOCUMENT_NAME_TAKEN`; 503 `USAGE_UNAVAILABLE`. See [errors](/docs/api/errors).
+
+## Send the file
+
+Send the file with `PUT` to `upload_url`. Use exactly the `headers` from the answer, and **no** `Authorization` header. You have until `expires_at`, about one hour.
+
+```bash tab="cURL"
+curl -X PUT "$UPLOAD_URL" \
+  -H "Content-Type: application/pdf" \
+  -H "Cache-Control: 3600" \
+  --data-binary @report.pdf
+```
+
+```js tab="JavaScript"
+import { readFile } from "node:fs/promises";
+
+const sent = await fetch(upload.upload_url, {
+  method: upload.method,
+  headers: upload.headers,
+  body: await readFile("report.pdf"),
+});
+if (!sent.ok) throw new Error(`The file was not stored: ${sent.status}`);
+```
+
+## Complete an upload
+
+```http
+POST /api/v1/uploads/{uploadId}/complete
+```
+
+**Scope:** `documents:write` · **Extra rate limit:** [`uploads`](/docs/api/rate-limits)
+
+Checks the stored file and creates the document. You must use the same key that started the upload.
+
+| Body field     | Type   | Required | What it is                                         |
+| -------------- | ------ | -------- | -------------------------------------------------- |
+| `intent_token` | string | Yes      | The `intent_token` from the first step, unchanged. |
+
+You can repeat this call safely. The first time, the status is `201`. After that it is `200` with `replayed: true`, always with the same document.
+
+```bash tab="cURL"
+curl -X POST "$DOCKOSHA_URL/api/v1/uploads/$UPLOAD_ID/complete" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "intent_token": "EXAMPLE_INTENT_TOKEN"
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/uploads/${uploadId}/complete`,
+  {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      intent_token: "EXAMPLE_INTENT_TOKEN",
+    }),
+  },
+);
+const { document } = await response.json();
+```
+
+The answer, with status `201`:
+
+```json
+{
+  "document": {
+    "id": "91d3a6f8-0e42-4c7b-8f59-b4e7206ac5d1",
+    "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "folder_id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+    "title": "report.pdf",
+    "file_type": "pdf",
+    "size_bytes": 482113,
+    "num_pages": null,
+    "conversion_status": "completed",
+    "version_ref": "dv_4f1c9a7e02b84d6f9135c8e07ab2d640",
+    "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+    "created_at": "2026-12-01T09:31:00.000Z",
+    "updated_at": "2026-12-01T09:31:00.000Z"
+  },
+  "replayed": false
+}
+```
+
+**Errors of this call:** 400 `INVALID_UPLOAD_TOKEN`, `UNSUPPORTED_FILE_TYPE`, `UPLOAD_SIZE_MISMATCH`, `UPLOAD_INTENT_MISMATCH`; 403 `FORBIDDEN`, `STORAGE_LIMIT_EXCEEDED`; 409 `UPLOAD_OBJECT_MISSING`, `DOCUMENT_NAME_TAKEN`, `UPLOAD_FINISH_IN_PROGRESS`, `UPLOAD_DESTINATION_DELETING`; 410 `UPLOAD_DOCUMENT_GONE`; 422 `UPLOAD_TYPE_MISMATCH`; 500 `UPLOAD_FINISH_FAILED`; 503 `UPLOAD_FINISH_UNAVAILABLE`. See [errors](/docs/api/errors).
+
+An Office file is converted to PDF after this. [Read the document](/docs/api/reference/documents#read-a-document) and look at `conversion_status` to see when it is ready.
+
+## A complete example
+
+This Node.js script uploads `report.pdf` to a data room. Save it as `upload.mjs`, set the variable `ROOM_ID` as well, and run `node upload.mjs`.
+
+```js title="upload.mjs"
+import { readFile } from "node:fs/promises";
+
+const api = `${process.env.DOCKOSHA_URL}/api/v1`;
+
+async function post(path, body) {
+  const response = await fetch(`${api}${path}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const answer = await response.json();
+  if (!response.ok) {
+    throw new Error(`${answer.error.code} (${answer.error.request_id})`);
+  }
+  return answer;
+}
+
+const file = await readFile("report.pdf");
+
+// 1. Start the upload.
+const upload = await post("/uploads", {
+  data_room_id: process.env.ROOM_ID,
+  file_name: "report.pdf",
+  content_type: "application/pdf",
+  size_bytes: file.byteLength,
+});
+
+// 2. Send the file, without the API key.
+const sent = await fetch(upload.upload_url, {
+  method: upload.method,
+  headers: upload.headers,
+  body: file,
+});
+if (!sent.ok) throw new Error(`The file was not stored: ${sent.status}`);
+
+// 3. Complete the upload.
+const { document } = await post(`/uploads/${upload.id}/complete`, {
+  intent_token: upload.intent_token,
+});
+console.log(document.id, document.title);
+```

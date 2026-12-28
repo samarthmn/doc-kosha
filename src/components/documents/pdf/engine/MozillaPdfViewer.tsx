@@ -87,10 +87,18 @@ export type MozillaPdfViewerHandle = PdfViewerCommands & {
   historyForward: () => void;
 };
 
+/**
+ * A page to show, counted from 1. A new object is a new request, also for the
+ * same page. A page past the end shows the last page.
+ */
+export type PdfPageRequest = { readonly pageNumber: number };
+
 export type MozillaPdfViewerProps = {
   file: PdfDocumentSource;
   className?: string;
   initialZoom?: PdfZoomValue;
+  /** Opens the document at this page, and goes there when it changes. */
+  pageRequest?: PdfPageRequest | null;
   overlays?: readonly PdfViewerOverlay[];
   loading?: React.ReactNode;
   /** Animate programmatic page jumps; disabled for reduced-motion users. */
@@ -164,6 +172,9 @@ const OVERLAY_HOST_Z_INDEX: Record<PdfOverlayLayer, string> = {
   "over-text": "4",
 };
 const OVERLAY_LAYERS: readonly PdfOverlayLayer[] = ["under-text", "over-text"];
+
+/** What a reader does to take over from the page the document opened at. */
+const READER_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"];
 
 const PdfPasswordPrompt: React.FC<PasswordPromptProps> = ({
   incorrect,
@@ -281,6 +292,7 @@ export const MozillaPdfViewer = forwardRef<
     file,
     className,
     initialZoom = "fit-page",
+    pageRequest = null,
     overlays = [],
     loading,
     smoothScroll = false,
@@ -308,6 +320,7 @@ export const MozillaPdfViewer = forwardRef<
   } | null>(null);
   const overlaysRef = useRef(overlays);
   const initialZoomRef = useRef(initialZoom);
+  const pageRequestRef = useRef(pageRequest);
   const onDocumentLoadRef = useRef(onDocumentLoad);
   const onPageChangeRef = useRef(onPageChange);
   const onScaleChangeRef = useRef(onScaleChange);
@@ -330,6 +343,7 @@ export const MozillaPdfViewer = forwardRef<
   overlaysRef.current = overlays;
   pdfL10nSourceRef.current = { messages: pdfMessages, locale: language };
   initialZoomRef.current = initialZoom;
+  pageRequestRef.current = pageRequest;
   onDocumentLoadRef.current = onDocumentLoad;
   onPageChangeRef.current = onPageChange;
   onScaleChangeRef.current = onScaleChange;
@@ -447,6 +461,8 @@ export const MozillaPdfViewer = forwardRef<
     let pdfViewer: PDFViewer | null = null;
     let pdfL10n: PdfViewerL10n | null = null;
     let loadingTask: PDFDocumentLoadingTask | null = null;
+    const readerWatch = new AbortController();
+    let readerTookOver = false;
     let handleFindMatchesCount:
       ((event: FindMatchesCountEvent) => void) | null = null;
     let handleFindControlState:
@@ -600,8 +616,40 @@ export const MozillaPdfViewer = forwardRef<
       });
     };
 
+    // Without the smooth scrolling of later jumps: pdf.js reads the current
+    // page from the scroll position right after the pages are set up.
+    const openAtRequestedPage = (): void => {
+      const request = pageRequestRef.current;
+      if (!request) return;
+      const scrollBehavior = container.style.scrollBehavior;
+      container.style.scrollBehavior = "auto";
+      commands.goToPage(request.pageNumber - 1);
+      container.style.scrollBehavior = scrollBehavior;
+    };
+
     const handlePagesInit = (): void => {
       commands.setZoom(initialZoomRef.current);
+      if (!pageRequestRef.current) return;
+      openAtRequestedPage();
+      for (const type of READER_EVENTS) {
+        window.addEventListener(
+          type,
+          () => {
+            readerTookOver = true;
+          },
+          { capture: true, passive: true, signal: readerWatch.signal },
+        );
+      }
+    };
+
+    // Until every page is read, pdf.js lays them all out in the size of the
+    // first one. Where sizes differ, the requested page has moved by now.
+    const handlePagesLoaded = (): void => {
+      readerWatch.abort();
+      if (!active || readerTookOver || pdfViewer?.hasEqualPageSizes !== false) {
+        return;
+      }
+      openAtRequestedPage();
     };
 
     const run = async (): Promise<void> => {
@@ -667,6 +715,7 @@ export const MozillaPdfViewer = forwardRef<
         eventBus.on("textlayerrendered", handleTextLayerRendered);
         eventBus.on("pagechanging", handlePageChanging);
         eventBus.on("pagesinit", handlePagesInit);
+        eventBus.on("pagesloaded", handlePagesLoaded);
         eventBus.on("scalechanging", handleScaleChanging);
         eventBus.on("updatefindmatchescount", handleFindMatchesCount);
         eventBus.on("updatefindcontrolstate", handleFindControlState);
@@ -728,6 +777,7 @@ export const MozillaPdfViewer = forwardRef<
 
     return () => {
       active = false;
+      readerWatch.abort();
       passwordRequestRef.current = null;
       detachAllTextLayers();
       if (eventBus) {
@@ -736,6 +786,7 @@ export const MozillaPdfViewer = forwardRef<
         eventBus.off("textlayerrendered", handleTextLayerRendered);
         eventBus.off("pagechanging", handlePageChanging);
         eventBus.off("pagesinit", handlePagesInit);
+        eventBus.off("pagesloaded", handlePagesLoaded);
         eventBus.off("scalechanging", handleScaleChanging);
         if (handleFindMatchesCount) {
           eventBus.off("updatefindmatchescount", handleFindMatchesCount);
@@ -758,6 +809,12 @@ export const MozillaPdfViewer = forwardRef<
       viewerElement.replaceChildren();
     };
   }, [commands, file]);
+
+  // A request made while the document is open. One made before that waits for
+  // the pages, which `handlePagesInit` hears about.
+  useEffect(() => {
+    if (pageRequest) commands.goToPage(pageRequest.pageNumber - 1);
+  }, [commands, pageRequest]);
 
   // A language change re-labels pages that are already on screen.
   useEffect(() => {

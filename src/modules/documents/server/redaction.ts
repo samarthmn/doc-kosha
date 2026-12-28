@@ -25,6 +25,7 @@ import {
 } from "@/server/operationDeadline";
 import {
   redactPdf,
+  type OverRedaction,
   type RedactionWarningCode,
 } from "@/server/redactionService";
 import { downloadToBufferBounded } from "@/server/storage";
@@ -92,6 +93,17 @@ type DocumentsReader = Pick<
   "from"
 >;
 
+/** A refusal with its own status and message. */
+export type DocumentRedactionRefusal = {
+  ok: false;
+  kind: "refused";
+  status: number;
+  error: string;
+  code?: string;
+  /** Zero-based pages the refusal is about. */
+  pages?: number[];
+};
+
 export type DocumentRedactionOutcome =
   | {
       ok: true;
@@ -99,18 +111,12 @@ export type DocumentRedactionOutcome =
       /** The engine's count, else the document's stored count. */
       pageCount: number | null;
       warningCodes: RedactionWarningCode[];
+      overRedactions: OverRedaction[];
       document: RedactionSourceDocument;
       /** The file that was redacted. Server-side only. */
       source: { logicalBucket: RedactionBucket; path: string };
     }
-  /** A refusal with the route's own status and message. */
-  | {
-      ok: false;
-      kind: "refused";
-      status: number;
-      error: string;
-      code?: string;
-    }
+  | DocumentRedactionRefusal
   /** The engine failed; map with `toPublicEngineErrorResponse`. */
   | {
       ok: false;
@@ -123,16 +129,18 @@ export type DocumentRedactionDeps = {
   download?: typeof downloadToBufferBounded;
 };
 
-const refused = (
+export const refused = (
   status: number,
   error: string,
   code?: string,
-): Extract<DocumentRedactionOutcome, { kind: "refused" }> => ({
+  pages?: number[],
+): DocumentRedactionRefusal => ({
   ok: false,
   kind: "refused",
   status,
   error,
   ...(code ? { code } : {}),
+  ...(pages ? { pages } : {}),
 });
 
 /**
@@ -152,6 +160,11 @@ export const runDocumentRedaction = async (
     openedSource?: { storagePath: string; convertedStoragePath: string | null };
     deadline: OperationDeadline;
     canEdit: (document: RedactionSourceDocument) => Promise<boolean>;
+    /** Looks at the document and its PDF first; a refusal stops here. */
+    inspectSource?: (
+      document: RedactionSourceDocument,
+      pdf: Uint8Array,
+    ) => Promise<DocumentRedactionRefusal | null>;
   },
   deps: DocumentRedactionDeps = {},
 ): Promise<DocumentRedactionOutcome> => {
@@ -229,6 +242,9 @@ export const runDocumentRedaction = async (
     );
   }
 
+  const refusal = await params.inspectSource?.(doc, source.buffer);
+  if (refusal) return refusal;
+
   const redacted = await (deps.redact ?? redactPdf)({
     sourcePdf: source.buffer,
     redactions: params.redactions,
@@ -245,6 +261,7 @@ export const runDocumentRedaction = async (
     pdfBytes: redacted.pdfBytes,
     pageCount: redacted.pageCount ?? fallbackPageCount,
     warningCodes: redacted.warningCodes,
+    overRedactions: redacted.overRedactions,
     document: doc,
     source: { logicalBucket: bucket, path },
   };

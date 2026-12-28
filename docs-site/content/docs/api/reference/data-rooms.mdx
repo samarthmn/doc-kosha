@@ -1,0 +1,356 @@
+---
+title: "Data rooms"
+description: "List, read, create and rename data rooms with the DocKosha API, and read all folders and documents of a data room."
+---
+
+A data room holds folders and documents that you share together. In the API, its address is `/rooms`. A data room cannot be deleted through the API.
+
+## The data room object
+
+| Field          | Type           | What it is                                                         |
+| -------------- | -------------- | ------------------------------------------------------------------ |
+| `id`           | uuid           | The id of the data room.                                           |
+| `workspace_id` | uuid           | The workspace it belongs to.                                       |
+| `name`         | string         | Its name.                                                          |
+| `description`  | string or null | Its description.                                                   |
+| `is_disabled`  | boolean        | If true, the data room is still listed, but its links do not open. |
+| `created_by`   | uuid           | The member who created it.                                         |
+| `created_at`   | timestamp      | When it was created.                                               |
+
+## List data rooms
+
+```http
+GET /api/v1/rooms
+```
+
+**Scope:** `rooms:read`
+
+Lists the data rooms that the key can reach, disabled ones too.
+
+| Query parameter | Type     | What it does                                                                  |
+| --------------- | -------- | ----------------------------------------------------------------------------- |
+| `limit`         | 1 to 200 | Items on a page. 50 if you leave it out.                                      |
+| `cursor`        | string   | The `next_cursor` of the page before. See [pagination](/docs/api/pagination). |
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/rooms?limit=50" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/rooms?limit=50`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { data, next_cursor } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "data": [
+    {
+      "id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+      "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+      "name": "Series A",
+      "description": "Documents for investors",
+      "is_disabled": false,
+      "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+      "created_at": "2026-12-01T09:30:00.000Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+## Create a data room
+
+```http
+POST /api/v1/rooms
+```
+
+**Scope:** `rooms:create` · **Extra rate limit:** [`room_create`](/docs/api/rate-limits)
+
+Creates a data room, with all its folders if you send them. If one folder is not valid, nothing is created. The key must reach **all data rooms**.
+
+| Body field             | Type           | Required | What it is                                                                                                                                    |
+| ---------------------- | -------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                 | string         | Yes      | The name, up to 200 characters.                                                                                                               |
+| `description`          | string or null | No       | Up to 2,000 characters.                                                                                                                       |
+| `folders`              | array          | No       | The folders, as a flat list. Up to 1,000 folders, up to 10 levels deep.                                                                       |
+| `folders[].key`        | string         | Yes      | A name you choose for the folder. It is used only inside this request.                                                                        |
+| `folders[].parent_key` | string or null | No       | The `key` of the parent folder. Leave it out for the top level.                                                                               |
+| `folders[].name`       | string         | Yes      | The folder name, up to 120 characters, without `/` or `\`. Folders side by side need different names; upper and lower case count as the same. |
+
+The body can be up to 1 MiB. Send an [`Idempotency-Key`](/docs/api/idempotency), so a repeated request does not create a second data room.
+
+```bash tab="cURL"
+curl -X POST "$DOCKOSHA_URL/api/v1/rooms" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '{
+    "name": "Series A",
+    "description": "Documents for investors",
+    "folders": [
+      {
+        "key": "finance",
+        "name": "Finance"
+      },
+      {
+        "key": "finance-2026",
+        "parent_key": "finance",
+        "name": "2026"
+      }
+    ]
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(`${process.env.DOCKOSHA_URL}/api/v1/rooms`, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    "Content-Type": "application/json",
+    "Idempotency-Key": crypto.randomUUID(),
+  },
+  body: JSON.stringify({
+    name: "Series A",
+    description: "Documents for investors",
+    folders: [
+      {
+        key: "finance",
+        name: "Finance",
+      },
+      {
+        key: "finance-2026",
+        parent_key: "finance",
+        name: "2026",
+      },
+    ],
+  }),
+});
+const { room, folders } = await response.json();
+```
+
+The answer, with status `201`:
+
+```json
+{
+  "room": {
+    "id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+    "name": "Series A",
+    "description": "Documents for investors",
+    "is_disabled": false,
+    "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+    "created_at": "2026-12-01T09:30:00.000Z"
+  },
+  "folders": [
+    {
+      "key": "finance",
+      "parent_key": null,
+      "folder": {
+        "id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+        "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+        "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+        "parent_folder_id": null,
+        "name": "Finance",
+        "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+        "created_at": "2026-12-01T09:30:00.000Z"
+      }
+    },
+    {
+      "key": "finance-2026",
+      "parent_key": "finance",
+      "folder": {
+        "id": "e47a0c95-2d68-4b1f-93fa-08c6d1b5e730",
+        "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+        "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+        "parent_folder_id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+        "name": "2026",
+        "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+        "created_at": "2026-12-01T09:30:00.000Z"
+      }
+    }
+  ],
+  "replayed": false
+}
+```
+
+**Errors of this call:** 410 `ROOM_DELETED`; 400 `INVALID_INPUT`, `INVALID_ROOM`, `INVALID_TREE`, `INVALID_FOLDER_NAME`, `DUPLICATE_KEY`, `DUPLICATE_NAME`, `UNKNOWN_PARENT`, `TREE_CYCLE`, `TOO_DEEP`, `TOO_MANY_FOLDERS`; 403 `ROOMS_CREATE_NEEDS_ALL_ROOMS`, `FORBIDDEN`, `SUBSCRIPTION_INACTIVE`; 409 `REQUEST_KEY_REUSED`. See [errors](/docs/api/errors).
+
+`replayed` is true, with status `200`, when an earlier request with the same `Idempotency-Key` had already created this data room and its saved answer has expired.
+
+## Read a data room
+
+```http
+GET /api/v1/rooms/{roomId}
+```
+
+**Scope:** `rooms:read`
+
+Reads one data room.
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/rooms/$ROOM_ID" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/rooms/${roomId}`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { room } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "room": {
+    "id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+    "name": "Series A",
+    "description": "Documents for investors",
+    "is_disabled": false,
+    "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+    "created_at": "2026-12-01T09:30:00.000Z"
+  }
+}
+```
+
+## Change a data room
+
+```http
+PATCH /api/v1/rooms/{roomId}
+```
+
+**Scope:** `rooms:write`
+
+Changes the name, the description or both. Send at least one of them.
+
+| Body field    | Type           | Required | What it is                                                      |
+| ------------- | -------------- | -------- | --------------------------------------------------------------- |
+| `name`        | string         | No       | The new name, up to 200 characters.                             |
+| `description` | string or null | No       | The new description, up to 2,000 characters. `null` removes it. |
+
+```bash tab="cURL"
+curl -X PATCH "$DOCKOSHA_URL/api/v1/rooms/$ROOM_ID" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Series A 2027"
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/rooms/${roomId}`,
+  {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      name: "Series A 2027",
+    }),
+  },
+);
+const { room } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "room": {
+    "id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+    "name": "Series A 2027",
+    "description": "Documents for investors",
+    "is_disabled": false,
+    "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+    "created_at": "2026-12-01T09:30:00.000Z"
+  }
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`, `INVALID_ROOM`; 403 `FORBIDDEN`. See [errors](/docs/api/errors).
+
+## Read folders and documents of a data room
+
+```http
+GET /api/v1/rooms/{roomId}/tree
+```
+
+**Scope:** `rooms:read`
+
+Lists every folder and document of the data room in one list. `kind` says what an entry is. A folder names its parent in `parent_folder_id`, a document names its folder in `folder_id`; both are `null` at the top level.
+
+| Query parameter | Type     | What it does                                                                  |
+| --------------- | -------- | ----------------------------------------------------------------------------- |
+| `limit`         | 1 to 200 | Items on a page. 50 if you leave it out.                                      |
+| `cursor`        | string   | The `next_cursor` of the page before. See [pagination](/docs/api/pagination). |
+
+A folder can come later in the list than what is inside it. Read [all pages](/docs/api/pagination) first, then build the tree.
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/rooms/$ROOM_ID/tree?limit=200" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/rooms/${roomId}/tree?limit=200`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { data, next_cursor } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "data": [
+    {
+      "kind": "folder",
+      "id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+      "parent_folder_id": null,
+      "name": "Finance",
+      "created_at": "2026-12-01T09:30:00.000Z"
+    },
+    {
+      "kind": "document",
+      "id": "91d3a6f8-0e42-4c7b-8f59-b4e7206ac5d1",
+      "folder_id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+      "title": "report.pdf",
+      "file_type": "pdf",
+      "size_bytes": 482113,
+      "created_at": "2026-12-01T09:31:00.000Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+## Related
+
+- [Folders](/docs/api/reference/folders)
+- [Documents](/docs/api/reference/documents)
+- [Create a data room in the app](/docs/guides/create-a-data-room)

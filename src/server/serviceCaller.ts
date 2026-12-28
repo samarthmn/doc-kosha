@@ -41,11 +41,16 @@ const GRANT_ACTOR_REF_PATTERN = /^grant:[A-Za-z0-9][A-Za-z0-9._-]{0,193}$/;
 
 export type ServiceCallerMemberActor = { type: "member"; userId: string };
 /**
- * `name` is the key's display name, saved with each audit entry so the entry
- * keeps it after the key is gone. Never the key's secret or hash.
+ * `name` is the display name of the key or the connected agent, saved with
+ * each audit entry so the entry keeps it after the key or connection is gone.
+ * Never a secret or a hash.
  */
 export type ServiceCallerKeyActor = { type: "key"; ref: string; name?: string };
-export type ServiceCallerAgentActor = { type: "agent"; ref: string };
+export type ServiceCallerAgentActor = {
+  type: "agent";
+  ref: string;
+  name?: string;
+};
 
 export type ServiceCallerActor =
   ServiceCallerMemberActor | ServiceCallerKeyActor | ServiceCallerAgentActor;
@@ -71,19 +76,21 @@ const uuidSchema = z
   .regex(UUID_PATTERN, "Expected a uuid")
   .transform((value) => value.toLowerCase());
 
+// At most what set_audit_actor accepts. A blank name counts as none.
+const actorNameSchema = z
+  .string()
+  .trim()
+  .max(200)
+  .transform((name) => name || undefined)
+  .optional();
+
 const serviceCallerActorSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("member"), userId: uuidSchema }).strict(),
   z
     .object({
       type: z.literal("key"),
       ref: z.string().regex(KEY_ACTOR_REF_PATTERN, "Expected key:<keyId>"),
-      // At most what set_audit_actor accepts. A blank name counts as none.
-      name: z
-        .string()
-        .trim()
-        .max(200)
-        .transform((name) => name || undefined)
-        .optional(),
+      name: actorNameSchema,
     })
     .strict(),
   z
@@ -92,6 +99,7 @@ const serviceCallerActorSchema = z.discriminatedUnion("type", [
       ref: z
         .string()
         .regex(GRANT_ACTOR_REF_PATTERN, "Expected grant:<grantId>"),
+      name: actorNameSchema,
     })
     .strict(),
 ]);
@@ -254,19 +262,19 @@ export const callerAuditActor = (caller: ServiceCaller): AuditActor => {
 };
 
 /**
- * The name an audit entry shows for the caller: a key's own name. Kept apart
- * from `callerAuditActor`, which also names the actor of jobs and hooks. A
- * member's name comes from the database, and a grant has none yet.
+ * The name an audit entry shows for the caller: the key's or the connected
+ * agent's own name. Kept apart from `callerAuditActor`, which also names the
+ * actor of jobs and hooks. A member's name comes from the database.
  */
 export const callerAuditActorDisplay = (
   caller: ServiceCaller,
 ): AuditActorDisplay =>
-  caller.actor.type === "key" ? { name: caller.actor.name ?? null } : {};
+  caller.actor.type === "member" ? {} : { name: caller.actor.name ?? null };
 
 /**
  * The jsonb `set_audit_actor(actor jsonb)` accepts for the caller:
  * `{ type: "member", userId }`, `{ type: "key", ref: "key:<id>", name? }` or
- * `{ type: "agent", ref: "grant:<id>" }`. Throws on an invalid caller, as
+ * `{ type: "agent", ref: "grant:<id>", name? }`. Throws on an invalid caller, as
  * `auditActorJson` does; parse untrusted callers first.
  */
 export const callerAuditActorJson = (
@@ -324,16 +332,23 @@ const WORKSPACE_RIGHTS_FUNCTION = {
   "workspace.owner": "user_is_workspace_owner",
 } as const satisfies Record<string, UserRightsFunction>;
 
-/**
- * Whether the caller's user has the right now, in the caller's workspace.
- * Room rights also require the room to belong to `caller.workspaceId`. Fails
- * closed: an invalid caller or id, a database error or a thrown error gives
- * false. Key and grant scopes are the add-on's to check before calling.
- */
-export const callerHasPermission = async (
+/** Null: the database did not say. Never a yes, and not a lasting no either. */
+export type CallerPermissionReader = (
   caller: ServiceCaller,
   permission: CallerPermission,
-): Promise<boolean> => {
+) => Promise<boolean | null>;
+
+/**
+ * Whether the caller's user has the right now, in the caller's workspace.
+ * Room rights also require the room to belong to `caller.workspaceId`. An
+ * invalid caller or id gives false; a database error or a thrown error gives
+ * null, so that work can be tried again instead of being refused for good.
+ * Key and grant scopes are the add-on's to check before calling.
+ */
+export const readCallerPermission: CallerPermissionReader = async (
+  caller,
+  permission,
+) => {
   const parsed = serviceCallerSchema.safeParse(caller);
   if (!parsed.success) return false;
   const { userId, workspaceId } = parsed.data;
@@ -365,7 +380,7 @@ export const callerHasPermission = async (
           .maybeSingle();
         if (room.error) {
           console.error("[service-caller] room lookup failed", room.error);
-          return false;
+          return null;
         }
         if (!room.data) return false;
         answer = await rights.rpc(
@@ -385,7 +400,7 @@ export const callerHasPermission = async (
         kind: permission.kind,
         error: answer.error,
       });
-      return false;
+      return null;
     }
     return answer.data === true;
   } catch (error) {
@@ -393,6 +408,13 @@ export const callerHasPermission = async (
       kind: permission.kind,
       error,
     });
-    return false;
+    return null;
   }
 };
+
+/** The same, closed: a right that cannot be read counts as missing. */
+export const callerHasPermission = async (
+  caller: ServiceCaller,
+  permission: CallerPermission,
+): Promise<boolean> =>
+  (await readCallerPermission(caller, permission)) === true;

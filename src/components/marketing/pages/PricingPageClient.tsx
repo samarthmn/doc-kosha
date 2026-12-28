@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
+import { ArrowRight } from "@phosphor-icons/react/ssr";
 import { BillingIntervalToggle } from "@/components/billing/BillingIntervalToggle";
 import MarketingPlanCard from "@/components/marketing/pricing/MarketingPlanCard";
 import PricingCommonFeatures from "@/components/marketing/pricing/PricingCommonFeatures";
@@ -8,6 +10,8 @@ import PricingDetailedFeatures from "@/components/marketing/pricing/PricingDetai
 import PricingWhyChoose from "@/components/marketing/pricing/PricingWhyChoose";
 import PricingEngineKeys from "@/components/marketing/pricing/PricingEngineKeys";
 import PricingCTABanner from "@/components/marketing/pricing/PricingCTABanner";
+import { getPlanFeatureGroups } from "@/components/marketing/pricing/planFeatures";
+import { listedPricingFaqs } from "@/components/marketing/pricing/pricingFaqs";
 import { listedPaidFeatures } from "@/components/billing/paidFeatureListing";
 import type { PaidFeature } from "@/modules/billing/features";
 import {
@@ -33,7 +37,10 @@ const freePlanId: PlanId = "free";
 
 interface PricingPageClientProps {
   initialPrices: DisplayPrices;
-  /** Paid features whose add-on this build has installed (server decision). */
+  /**
+   * Paid features this build has installed and offers to every workspace
+   * (server decision).
+   */
   installedPaidFeatures?: readonly PaidFeature[];
 }
 
@@ -50,14 +57,16 @@ export const PricingPageClient: React.FC<PricingPageClientProps> = ({
     appendLandingAttribution(params, { source: PRICING_PAGE_SOURCE });
     return `/auth/sign-in?${params.toString()}`;
   }, []);
-  const faqSections: FaqSection[] = pricingCopy.faq?.items?.length
-    ? [
-        {
-          title: pricingCopy.faq.title ?? "Pricing FAQs",
-          items: pricingCopy.faq.items,
-        },
-      ]
-    : [];
+  const planFeatureGroups = useMemo(
+    () => getPlanFeatureGroups(installedPaidFeatures),
+    [installedPaidFeatures],
+  );
+  const faqSections: FaqSection[] = [
+    {
+      title: pricingCopy.faq.title,
+      items: listedPricingFaqs(installedPaidFeatures),
+    },
+  ];
 
   return (
     <>
@@ -119,6 +128,14 @@ export const PricingPageClient: React.FC<PricingPageClientProps> = ({
               ctaLabel="Start free"
               index={paidPlanOrder.length}
             />
+
+            <Link
+              href="/pricing/features"
+              className="inline-flex min-h-11 items-center gap-2 rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              {pricingCopy.planFeatures.detailsLabel}
+              <ArrowRight aria-hidden className="size-4" />
+            </Link>
           </div>
         </MarketingContainer>
       </MarketingSection>
@@ -137,7 +154,7 @@ export const PricingPageClient: React.FC<PricingPageClientProps> = ({
 
       <MarketingSection className="py-20">
         <MarketingContainer>
-          <PricingDetailedFeatures />
+          <PricingDetailedFeatures groups={planFeatureGroups} />
         </MarketingContainer>
       </MarketingSection>
 

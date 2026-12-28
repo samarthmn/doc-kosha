@@ -114,9 +114,14 @@ const applyWithFailedSave = async (options: {
       pdfBytes: new ArrayBuffer(8),
       pageCount: 1,
       warningCodes: [],
+      overRedactions: [],
     }),
     provider: {
-      capabilities: new Set(["page_text"]),
+      capabilities: new Set(["page_text", "page_images"]),
+      pageImages: async () => ({
+        ok: true,
+        pages: [{ pageIndex: 0, failure: null, leftOutImages: 0, images: [] }],
+      }),
       pageText: async () => ({
         ok: true,
         pages: [],

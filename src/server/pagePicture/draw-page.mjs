@@ -1,9 +1,10 @@
-// Draws one page of a PDF as a JPEG. drawPage.ts runs this file as its own
-// Node process, one process for each page, because PDF.js can loop for ever or
-// use gigabytes on a hostile file. It is never bundled or imported.
+// Draws one page of a PDF, or a picture file, as a JPEG. drawPage.ts runs this
+// file as its own Node process, one process for each page, because PDF.js can
+// loop for ever or use gigabytes on a hostile file. It is never bundled or
+// imported.
 //
-//   stdin   the PDF
-//   argv[2] the page and the limits, as JSON (see `DrawPageLimits`)
+//   stdin   the PDF or the picture
+//   argv[2] what it is, the page and the limits, as JSON (see `DrawLimits`)
 //   stdout  the JPEG, and nothing else
 //   exit    0, or one of REFUSED below; any other end is not a refusal
 //
@@ -16,6 +17,8 @@ import process from "node:process";
 import { setInterval, setTimeout } from "node:timers";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker, isMainThread, workerData } from "node:worker_threads";
+
+import { readPictureHeader } from "./picture-header.mjs";
 
 /** Exit codes, read by drawPage.ts. */
 const REFUSED = { damaged: 10, too_complex: 11, unsupported: 12 };
@@ -104,6 +107,15 @@ const encodeWithin = (canvas, createCanvas, maxOutputBytes) => {
   }
 };
 
+/**
+ * Drawing uses the outlines in the file or the fonts of PDF.js, so the canvas
+ * package need not search this machine for fonts.
+ */
+const loadCanvas = () => {
+  process.env.DISABLE_SYSTEM_FONTS_LOAD = "1";
+  return import("@napi-rs/canvas");
+};
+
 const drawPage = async (limits) => {
   let missingPart = null;
   console.warn = (message) => {
@@ -114,10 +126,7 @@ const drawPage = async (limits) => {
   console.log = () => undefined;
   console.error = () => undefined;
 
-  // Drawing uses the outlines in the file or the fonts of PDF.js, so the
-  // canvas package need not search this machine for fonts.
-  process.env.DISABLE_SYSTEM_FONTS_LOAD = "1";
-  const { createCanvas } = await import("@napi-rs/canvas");
+  const { createCanvas } = await loadCanvas();
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const pdfjsFolder = path.dirname(
     createRequire(import.meta.url).resolve("pdfjs-dist/package.json"),
@@ -174,10 +183,46 @@ const drawPage = async (limits) => {
   }
 };
 
+/** A PNG, JPEG or WebP file as one page, on white where it lets light through. */
+const drawPicture = async (limits) => {
+  const file = await readStdin();
+  const header = readPictureHeader(file);
+  if (header.refusal) return refuse(header.refusal);
+  if (header.width * header.height > limits.maxImagePixels) {
+    return refuse("too_complex");
+  }
+
+  const { createCanvas, loadImage } = await loadCanvas();
+  let picture;
+  try {
+    // Its width and height are those after the camera's rotation.
+    picture = await loadImage(file);
+  } catch {
+    return refuse("damaged");
+  }
+  const scale = Math.min(
+    1,
+    limits.maxSidePixels / Math.max(picture.width, picture.height),
+  );
+  const canvas = createCanvas(
+    Math.max(1, Math.round(picture.width * scale)),
+    Math.max(1, Math.round(picture.height * scale)),
+  );
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  const jpeg = encodeWithin(canvas, createCanvas, limits.maxOutputBytes);
+  if (!jpeg) return refuse("too_complex");
+  process.stdout.write(jpeg, () => process.exit(0));
+};
+
 if (isMainThread) {
   const limits = JSON.parse(process.argv[2]);
   new Worker(fileURLToPath(import.meta.url), { workerData: limits });
-  await drawPage(limits);
+  await (limits.source === "picture" ? drawPicture : drawPage)(limits);
 } else {
   watchLimits(workerData);
 }

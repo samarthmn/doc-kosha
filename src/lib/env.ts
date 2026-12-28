@@ -150,13 +150,15 @@ const serverEnvSchema = z
     CLOUDFLARE_CUSTOM_HOSTNAME_FALLBACK_ORIGIN: optionalNonEmptyStringFromEnv,
     CLOUDFLARE_WORKER_ORIGIN_SECRET: optionalCloudflareOriginSecretFromEnv,
 
-    // Off switches for the Sprint 3 paths (read through featureSwitches.ts).
+    // Off switches for changed paths (read through featureSwitches.ts).
     // Unknown values fall back to each switch's default.
     PUBLIC_LINK_ACCESS_DECISION: optionalSwitchFromEnv,
     UPLOAD_FINISH_MODE: optionalSwitchFromEnv,
     BACKGROUND_JOBS: optionalSwitchFromEnv,
     OTP_LINK_AVAILABILITY: optionalSwitchFromEnv,
     NDA_PASSWORD_ORDER: optionalSwitchFromEnv,
+    BILLING_PERIOD_DATES: optionalSwitchFromEnv,
+    MEMBER_ACCESS_WRITES: optionalSwitchFromEnv,
     // Paid feature switches (read through featureSwitches.ts). Unknown values
     // fall back to each switch's default: REST_API on, MCP_ACCESS and
     // AI_PROCESSING off.
@@ -259,6 +261,8 @@ export const serverEnv = (() => {
     BACKGROUND_JOBS: process.env.BACKGROUND_JOBS,
     OTP_LINK_AVAILABILITY: process.env.OTP_LINK_AVAILABILITY,
     NDA_PASSWORD_ORDER: process.env.NDA_PASSWORD_ORDER,
+    BILLING_PERIOD_DATES: process.env.BILLING_PERIOD_DATES,
+    MEMBER_ACCESS_WRITES: process.env.MEMBER_ACCESS_WRITES,
     REST_API: process.env.REST_API,
     MCP_ACCESS: process.env.MCP_ACCESS,
     AI_PROCESSING: process.env.AI_PROCESSING,

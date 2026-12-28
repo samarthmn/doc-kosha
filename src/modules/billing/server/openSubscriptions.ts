@@ -21,9 +21,10 @@ const isStripeResourceMissing = (err: unknown): boolean =>
 export const retrieveSubscription = async (
   stripe: Stripe,
   subscriptionId: string,
+  options?: Stripe.RequestOptions,
 ): Promise<Stripe.Subscription | null> => {
   try {
-    return await stripe.subscriptions.retrieve(subscriptionId);
+    return await stripe.subscriptions.retrieve(subscriptionId, {}, options);
   } catch (err) {
     if (isStripeResourceMissing(err)) return null;
     throw err;

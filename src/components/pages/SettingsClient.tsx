@@ -4,12 +4,15 @@ import React, { useEffect, useState } from "react";
 import { PageContainer } from "@/components/ui/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DangerZoneSettings } from "@/components/settings/DangerZone";
 import ProfileSettings from "@/components/settings/ProfileSettings";
 import AppearanceSettings from "@/components/settings/AppearanceSettings";
 import PublicLinksSettings from "@/components/settings/PublicLinksSettings";
 import SubscriptionUsage from "@/components/settings/SubscriptionUsage";
 import PrivacySettings from "@/components/settings/PrivacySettings";
 import NotificationSettings from "@/components/settings/NotificationSettings";
+import WorkspaceAuditLogSettings from "@/components/settings/WorkspaceAuditLogSettings";
+import { isDangerZoneOnly } from "@/modules/billing/subscriptionAccess";
 import {
   buildSettingsTabUrl,
   coerceSettingsTab,
@@ -34,6 +37,7 @@ import {
   Palette,
   PuzzlePiece,
   Receipt,
+  ShieldCheck,
   UserCircle,
 } from "@phosphor-icons/react";
 
@@ -42,9 +46,10 @@ type SettingsTabDefinition = {
   label: string;
   icon: typeof UserCircle;
   Panel: React.ComponentType;
+  ownerOnly?: boolean;
 };
 
-const SETTINGS_TABS = [
+const SETTINGS_TABS: ReadonlyArray<SettingsTabDefinition> = [
   {
     value: "profile",
     label: "Profile",
@@ -76,7 +81,14 @@ const SETTINGS_TABS = [
     icon: Receipt,
     Panel: SubscriptionUsage,
   },
-] as const satisfies ReadonlyArray<SettingsTabDefinition>;
+  {
+    value: "audit-log",
+    label: "Audit log",
+    icon: ShieldCheck,
+    Panel: WorkspaceAuditLogSettings,
+    ownerOnly: true,
+  },
+];
 
 /**
  * One shared underline slides between triggers rather than each trigger fading
@@ -118,10 +130,14 @@ const SettingsClient: React.FC = () => {
   // Tabs an add-on adds (`settings.tabs`); none without an add-on.
   const workspaceId = useGlobalStore((store) => store.currentWorkspaceId);
   const addonTabs = useExtensionSettingsTabs(workspaceId);
-  // Read only when an add-on tab exists; it shapes the tab, never access.
-  const { role: workspaceRole, isLoading: roleLoading } = useWorkspaceRole(
-    addonTabs.length > 0 ? workspaceId : null,
+  // It shapes the tabs, never access.
+  const { role: workspaceRole, isLoading: roleLoading } =
+    useWorkspaceRole(workspaceId);
+  const coreTabs = SETTINGS_TABS.filter(
+    (tab) => !tab.ownerOnly || workspaceRole === "owner",
   );
+  // The one part of the Profile tab that opens without an active plan.
+  const dangerZoneOnly = isDangerZoneOnly(searchParams);
   const coreTab = resolveSettingsTab(searchParams);
   const urlTab: string =
     resolveExtensionSettingsTab(searchParams, addonTabs) ?? coreTab;
@@ -144,7 +160,9 @@ const SettingsClient: React.FC = () => {
     setSelectedTab(nextTab);
     commitSettingsTabUrl(
       nextUrl,
-      isSettingsRecoveryTab(urlTab) || isSettingsRecoveryTab(nextTab),
+      dangerZoneOnly ||
+        isSettingsRecoveryTab(urlTab) ||
+        isSettingsRecoveryTab(nextTab),
     );
   };
 
@@ -170,7 +188,7 @@ const SettingsClient: React.FC = () => {
             className="h-auto w-full flex-wrap justify-start gap-0 border-0"
             aria-label="Settings sections"
           >
-            {SETTINGS_TABS.map((tab) => {
+            {coreTabs.map((tab) => {
               const Icon = tab.icon;
               return (
                 <TabsTrigger
@@ -194,30 +212,39 @@ const SettingsClient: React.FC = () => {
                 </TabsTrigger>
               );
             })}
-            {addonTabs.map((tab) => (
-              <TabsTrigger
-                key={tab.value}
-                className="mt-1 h-11 flex-none rounded-none px-3 text-xs data-[state=active]:bg-primary/[0.04] data-[state=active]:after:bg-transparent sm:text-sm"
-                value={tab.value}
-              >
-                <PuzzlePiece size={16} aria-hidden="true" />
-                {tab.label}
-                {selectedTab === tab.value ? (
-                  <motion.span
-                    layoutId={TAB_UNDERLINE_LAYOUT_ID}
-                    className="absolute inset-x-2 -bottom-px h-0.5 bg-primary"
-                    transition={layoutTween}
-                    aria-hidden="true"
-                  />
-                ) : null}
-              </TabsTrigger>
-            ))}
+            {addonTabs.map((tab) => {
+              const Icon = tab.entry.icon ?? PuzzlePiece;
+              return (
+                <TabsTrigger
+                  key={tab.value}
+                  className="mt-1 h-11 flex-none rounded-none px-3 text-xs data-[state=active]:bg-primary/[0.04] data-[state=active]:after:bg-transparent sm:text-sm"
+                  value={tab.value}
+                >
+                  <span className="contents" aria-hidden="true">
+                    <Icon className="size-4" />
+                  </span>
+                  {tab.label}
+                  {selectedTab === tab.value ? (
+                    <motion.span
+                      layoutId={TAB_UNDERLINE_LAYOUT_ID}
+                      className="absolute inset-x-2 -bottom-px h-0.5 bg-primary"
+                      transition={layoutTween}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </TabsTrigger>
+              );
+            })}
           </TabsList>
         </div>
 
         {SETTINGS_TABS.map(({ value, Panel }) => (
           <TabsContent key={value} value={value} className="space-y-6">
-            <Panel />
+            {value === "profile" && dangerZoneOnly ? (
+              <DangerZoneSettings />
+            ) : (
+              <Panel />
+            )}
           </TabsContent>
         ))}
         {addonTabs.map((tab) => (

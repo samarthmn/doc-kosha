@@ -7,7 +7,7 @@ import {
   restApiEnabled,
 } from "@/lib/featureSwitches";
 import type { createSupabaseServerClient } from "@/lib/supabase/serverClient";
-import { hasWorkspaceFeature } from "@/server/workspaceFeature";
+import { readWorkspaceFeature } from "@/server/workspaceFeature";
 import {
   isPaidFeature,
   PAID_FEATURE_KEYS,
@@ -22,15 +22,18 @@ import { isPaidFeatureInstalled } from "../installedFeatures";
  *   subscription inside its period, not a trial).
  * - `installed`: Core serves the feature itself, or the linked add-on's
  *   manifest lists its key.
- * - `enabled`: the feature's server switch is on; a feature without a switch
- *   is always enabled.
+ * - `enabled`: the feature's server switch is on; a feature without a switch is
+ *   always enabled.
  * - `allowed`: all three. Only `allowed` permits the feature.
+ * - `unreadable`: set when something could not be read. `allowed` is false
+ *   then, but asking again may give another answer.
  */
 export type FeatureAccess = {
   eligible: boolean;
   installed: boolean;
   enabled: boolean;
   allowed: boolean;
+  unreadable?: true;
 };
 
 const NO_FEATURE_ACCESS: FeatureAccess = Object.freeze({
@@ -51,8 +54,9 @@ const FEATURE_SWITCHES: Readonly<Record<PaidFeature, (() => boolean) | null>> =
   };
 
 /**
- * True when the feature's server switch is on, or the feature has no switch.
- * An unknown feature, or a switch that cannot be read, gives false.
+ * True when the feature's server switch is on, or the feature has no switch. It
+ * is the same for every workspace; the plan decides per workspace. An unknown
+ * feature, or a switch that cannot be read, gives false.
  */
 export const isPaidFeatureEnabled = (feature: string): boolean => {
   if (!isPaidFeature(feature)) return false;
@@ -67,7 +71,7 @@ export const isPaidFeatureEnabled = (feature: string): boolean => {
 };
 
 export type FeatureAccessCheckDeps = {
-  hasWorkspaceFeature?: typeof hasWorkspaceFeature;
+  hasWorkspaceFeature?: typeof readWorkspaceFeature;
   isPaidFeatureInstalled?: typeof isPaidFeatureInstalled;
   isPaidFeatureEnabled?: typeof isPaidFeatureEnabled;
 };
@@ -85,12 +89,13 @@ export async function getFeatureAccess(
 ): Promise<FeatureAccess> {
   if (!isPaidFeature(feature)) return { ...NO_FEATURE_ACCESS };
 
-  const checkEligible = deps.hasWorkspaceFeature ?? hasWorkspaceFeature;
+  const checkEligible = deps.hasWorkspaceFeature ?? readWorkspaceFeature;
   const checkInstalled = deps.isPaidFeatureInstalled ?? isPaidFeatureInstalled;
   const checkEnabled = deps.isPaidFeatureEnabled ?? isPaidFeatureEnabled;
 
   let installed = false;
   let enabled = false;
+  let unreadable = false;
   try {
     installed = checkInstalled(feature) === true;
     enabled = checkEnabled(feature) === true;
@@ -98,14 +103,18 @@ export async function getFeatureAccess(
     console.error("[feature] feature installation or switch check failed", err);
     installed = false;
     enabled = false;
+    unreadable = true;
   }
 
   let eligible = false;
   try {
-    eligible = (await checkEligible(workspaceId, feature)) === true;
+    const answer = await checkEligible(workspaceId, feature);
+    eligible = answer === true;
+    if (answer === null) unreadable = true;
   } catch (err) {
     console.error("[feature] feature eligibility check failed", err);
     eligible = false;
+    unreadable = true;
   }
 
   return {
@@ -113,6 +122,7 @@ export async function getFeatureAccess(
     installed,
     enabled,
     allowed: eligible && installed && enabled,
+    ...(unreadable ? { unreadable: true as const } : {}),
   };
 }
 
@@ -121,8 +131,15 @@ export type WorkspaceFeatureAccess = {
   entitled: boolean;
   /** The feature is installed in this build (Core or the add-on serves it). */
   installed: boolean;
-  /** The feature's server switch is on (features without a switch: true). */
+  /**
+   * The feature's server switch is on for this workspace (features without a
+   * switch: true).
+   */
   enabled: boolean;
+  /**
+   * The switch is on for every workspace, so a plan list may name the feature.
+   */
+  openToEveryone: boolean;
   /** The signed-in user owns the workspace. */
   isOwner: boolean;
 };
@@ -200,6 +217,7 @@ export async function handleWorkspaceFeaturesRequest(
               entitled: access.eligible,
               installed: access.installed,
               enabled: access.enabled,
+              openToEveryone: isPaidFeatureEnabled(feature),
               isOwner,
             },
           ];

@@ -4,10 +4,9 @@ import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { clientEnv } from "@/lib/env";
 import { claimEmailDelivery, sendClaimedEmail } from "@/server/emailDeliveries";
-import {
-  buildWorkspaceAccessChangedEmail,
-  buildWorkspaceRemovedEmail,
-} from "@/server/emails/templates";
+import { sendWorkspaceAccessChangedEmail } from "@/server/emails/sendWorkspaceAccessChanged";
+import { buildWorkspaceRemovedEmail } from "@/server/emails/templates";
+import { memberAccessWriter } from "@/server/memberAccessWrites";
 import { getOrCreateNotificationPreferences } from "@/server/notificationPreferences";
 import { recordAccessChanged } from "@/modules/documents/server/documentLifecycle";
 
@@ -54,7 +53,12 @@ const dedupeIds = (ids: string[]): string[] =>
 
 const ensureOwnerMembership = async (
   workspaceId: string,
-): Promise<{ userId: string; ownerUserId: string; workspaceName: string }> => {
+): Promise<{
+  writer: ReturnType<typeof memberAccessWriter>;
+  userId: string;
+  ownerUserId: string;
+  workspaceName: string;
+}> => {
   const userClient = await createSupabaseServerClient();
   const {
     data: { user },
@@ -81,6 +85,11 @@ const ensureOwnerMembership = async (
   }
 
   return {
+    // For room access: the owner's own session, so that row-level security
+    // checks each change and the audit log names the owner. The membership row
+    // itself stays with the service role: an owner cannot read a member's row,
+    // and without that an update or delete finds nothing.
+    writer: memberAccessWriter(userClient),
     userId: user.id,
     ownerUserId: workspace.created_by,
     workspaceName: workspace.name ?? "Workspace",
@@ -413,6 +422,7 @@ export async function PATCH(req: NextRequest) {
       dataRooms: overrideDataRooms,
     } = parsed.data;
     const {
+      writer,
       userId: actorUserId,
       ownerUserId,
       workspaceName,
@@ -504,7 +514,7 @@ export async function PATCH(req: NextRequest) {
       }));
 
       if (rows.length > 0) {
-        const { error: upsertError } = await admin
+        const { error: upsertError } = await writer
           .from("data_room_members")
           .upsert(rows, { onConflict: "data_room_id,user_id" });
         if (upsertError) {
@@ -535,7 +545,7 @@ export async function PATCH(req: NextRequest) {
         .filter((roomId) => !desiredRoomIds.has(roomId));
 
       if (staleRoomIds.length > 0) {
-        const { error: clearError } = await admin
+        const { error: clearError } = await writer
           .from("data_room_members")
           .delete()
           .eq("workspace_id", workspaceId)
@@ -551,7 +561,7 @@ export async function PATCH(req: NextRequest) {
     } else if ((resolvedDataRoomsAccessAll ?? "none") === "editor") {
       // Safety: if member now has editor access to all rooms, explicit rows
       // are redundant unless the caller explicitly provided an override.
-      const { error: clearError } = await admin
+      const { error: clearError } = await writer
         .from("data_room_members")
         .delete()
         .eq("workspace_id", workspaceId)
@@ -575,44 +585,13 @@ export async function PATCH(req: NextRequest) {
       { runAfterResponse: after },
     );
 
-    const {
-      data: { user: targetAuthUser },
-      error: targetAuthUserError,
-    } = await admin.auth.admin.getUserById(targetUserId);
-    if (!targetAuthUserError && targetAuthUser?.email) {
-      try {
-        const prefs = await getOrCreateNotificationPreferences(targetUserId);
-        if (prefs.securityWorkspaceEmailsEnabled) {
-          const claim = await claimEmailDelivery({
-            template: "workspace-access-changed",
-            toEmail: targetAuthUser.email,
-            userId: targetUserId,
-            workspaceId,
-          });
-          if (claim.claimed) {
-            const email = buildWorkspaceAccessChangedEmail({
-              workspaceName,
-              documentsAccess: resolvedDocumentsAccess,
-              dataRoomsAccessAll: resolvedDataRoomsAccessAll,
-              settingsUrl: `${clientEnv.NEXT_PUBLIC_APP_URL}/settings?tab=notifications`,
-            });
-            await sendClaimedEmail({
-              id: claim.id,
-              claimToken: claim.token,
-              toEmail: targetAuthUser.email,
-              subject: email.subject,
-              html: email.html,
-              text: email.text,
-            });
-          }
-        }
-      } catch (error) {
-        console.error(
-          "[settings.workspace-members][PATCH] failed to send access-change email",
-          { workspaceId, targetUserId, error },
-        );
-      }
-    }
+    await sendWorkspaceAccessChangedEmail({
+      workspaceId,
+      workspaceName,
+      userId: targetUserId,
+      documentsAccess: resolvedDocumentsAccess,
+      dataRoomsAccessAll: resolvedDataRoomsAccessAll,
+    });
 
     return NextResponse.json({ member: updated });
   } catch (err) {
@@ -632,6 +611,7 @@ export async function DELETE(req: NextRequest) {
 
     const { workspaceId, userId: targetUserId } = parsed.data;
     const {
+      writer,
       userId: actorUserId,
       ownerUserId,
       workspaceName,
@@ -681,7 +661,7 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const { error: clearRoomsError } = await admin
+    const { error: clearRoomsError } = await writer
       .from("data_room_members")
       .delete()
       .eq("workspace_id", workspaceId)

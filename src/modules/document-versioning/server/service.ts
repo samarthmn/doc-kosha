@@ -259,6 +259,13 @@ export const replaceWithVersioning = async (params: {
    */
   expectedStoragePath?: string;
   /**
+   * With `expectedStoragePath` and `nameFromCurrent`: the person who saves.
+   * The update that replaces the file also checks, in its transaction, that
+   * they may edit the document; otherwise it throws `edit_right_lost` and
+   * saves nothing.
+   */
+  editorUserId?: string;
+  /**
    * Set when the new file is made from the current one (a redaction): the
    * document stays where it is, and its name is this function of the name it
    * has when the file is saved. `uploaded.title` and `folderId` are not used.
@@ -380,6 +387,7 @@ export const replaceWithVersioning = async (params: {
         sizeBytes: params.uploaded.sizeBytes,
         numPages: params.uploaded.numPages,
         expectedStoragePath,
+        editorUserId: params.editorUserId,
       }),
     );
 
@@ -425,6 +433,7 @@ export const replaceWithVersioning = async (params: {
         sizeBytes: params.uploaded.sizeBytes,
         numPages: params.uploaded.numPages,
         expectedStoragePath,
+        editorUserId: params.editorUserId,
       }),
     );
 

@@ -11,8 +11,10 @@ import {
   cancelClaimedJobRow,
   claimJobCleanupRow,
   claimJobRow,
+  claimWorkspaceCleanupRow,
   failJobRow,
   finishJobCleanupRow,
+  getJobRow,
   retryJobRow,
   settleJobStepRow,
   type ClaimedJobRow,
@@ -31,6 +33,7 @@ import { safeReasonFor } from "@/server/jobs/safeReasons";
 import type {
   ClaimedJobInfo,
   JobHandler,
+  JobJson,
   JobStepResult,
   ProcessDueJobsResult,
 } from "@/server/jobs/types";
@@ -198,6 +201,17 @@ const runStep = async (
 };
 
 type Tally = Omit<ProcessDueJobsResult, "disabled">;
+
+const emptyTally = (): Tally => ({
+  claimed: 0,
+  succeeded: 0,
+  continued: 0,
+  retried: 0,
+  dead: 0,
+  cancelled: 0,
+  cleanedUp: 0,
+  stale: 0,
+});
 
 const runClaimedJob = async (
   row: ClaimedJobRow,
@@ -436,16 +450,7 @@ export const processDueJobs = async (options: {
   budgetMs: number;
   jobId?: string;
 }): Promise<ProcessDueJobsResult> => {
-  const tally: Tally = {
-    claimed: 0,
-    succeeded: 0,
-    continued: 0,
-    retried: 0,
-    dead: 0,
-    cancelled: 0,
-    cleanedUp: 0,
-    stale: 0,
-  };
+  const tally = emptyTally();
   if (!backgroundJobsEnabled()) return { disabled: true, ...tally };
 
   const startedAt = Date.now();
@@ -508,4 +513,56 @@ export const processDueJobs = async (options: {
   }
 
   return { disabled: false, ...tally };
+};
+
+export type WorkspaceCleanupResult = Tally & {
+  /** What the named job saved last; null without `jobId`. */
+  progress: JobJson | null;
+};
+
+/**
+ * Runs the clean-ups of deleted workspaces that are due, or only `jobId`,
+ * until `budgetMs` has passed. A deletion must finish on every installation,
+ * so this works while `BACKGROUND_JOBS=off` too: the app calls it right after
+ * a deletion, and the lifecycle call every minute. Never throws.
+ */
+export const processWorkspaceCleanupJobs = async (options: {
+  budgetMs: number;
+  jobId?: string;
+}): Promise<WorkspaceCleanupResult> => {
+  const tally = emptyTally();
+  let progress: JobJson | null = null;
+  const startedAt = Date.now();
+  const budgetMs = Math.min(
+    JOB_PROCESS_MAX_BUDGET_MS,
+    Math.max(0, options.budgetMs),
+  );
+  const hardDeadlineAt = startedAt + JOB_PROCESS_HARD_LIMIT_MS;
+  const leaseMs = claimLeaseMs();
+
+  try {
+    while (
+      Date.now() - startedAt < budgetMs &&
+      tally.claimed < MAX_CLAIMS_PER_TICK
+    ) {
+      const row = await claimWorkspaceCleanupRow({
+        leaseMs,
+        jobId: options.jobId,
+      });
+      if (!row) break;
+      tally.claimed += 1;
+      await runClaimedJob(row, leaseMs, hardDeadlineAt, tally);
+      if (options.jobId) {
+        progress = (await getJobRow(options.jobId))?.progress ?? progress;
+      }
+    }
+  } catch (error) {
+    // The job stays; a lease that was taken runs out and it is claimed again.
+    console.error("[jobs] workspace clean-up failed", {
+      jobId: options.jobId ?? null,
+      error,
+    });
+  }
+
+  return { ...tally, progress };
 };

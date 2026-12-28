@@ -1,0 +1,65 @@
+---
+title: "DocKosha MCP server"
+description: "Connect ChatGPT, Claude, Codex or another assistant to your DocKosha data rooms over MCP: what it can do, what it cannot do, and what you need."
+---
+
+MCP, the Model Context Protocol, is an open standard that lets an AI assistant use other services. DocKosha has an MCP server. You give your assistant one address and sign in, and it can then work with your data rooms and documents in your name.
+
+<Cards>
+  <Card
+    title="Set up your assistant"
+    href="/docs/mcp/set-up"
+    description="ChatGPT, Claude, Claude Code, Codex and other clients."
+  />
+  <Card
+    title="Choose data rooms and rights"
+    href="/docs/mcp/rooms-and-rights"
+    description="Decide what it can reach and what it may do."
+  />
+  <Card
+    title="Tools"
+    href="/docs/mcp/tools"
+    description="Every tool, the right it needs, and whether it uses credits."
+  />
+  <Card
+    title="Example prompts"
+    href="/docs/mcp/example-prompts"
+    description="Requests to copy and change."
+  />
+</Cards>
+
+## What an assistant can do
+
+- **Look around.** List data rooms, folders, documents, versions and sharing links, and read analytics.
+- **Work with the text of your files** through [DocKosha AI](/docs/ai): ask, search, summarize, and suggest names, folders or redactions.
+- **Change things, if you allow it.** Create and rename data rooms, create folders, and rename or move folders and documents.
+
+## What it cannot do
+
+An assistant cannot delete anything, upload or download files, or create or change sharing links. It cannot see who visited a document or who may open a link, and it cannot manage members, API keys or connections. There are no tools for this, whatever rights you give.
+
+## What you need
+
+- An active, paid Essential, Plus or Max subscription. Free and trials do not include connected assistants.
+- An account in the workspace. Every member can connect an assistant, and it can never do more than that member can.
+- For the AI tools, [DocKosha AI turned on](/docs/guides/dockosha-ai) by the workspace owner. The other tools work without it.
+
+Connected assistants are a paid add-on. A build of the public source on its own does not have them.
+
+## How it works after you connect
+
+- **It works at once**, inside the data rooms and rights you chose. DocKosha does not ask you again, also not before a change.
+- **It uses the workspace's AI credits** for AI work. A connection has no limit of its own.
+- **It ends after 30 days.** You can renew it, or disconnect it at any time.
+
+Read [Security](/docs/mcp/security) before you give an assistant the right to change things.
+
+## MCP or the REST API?
+
+|              | MCP                                 | [REST API](/docs/guides/api-keys)    |
+| ------------ | ----------------------------------- | ------------------------------------ |
+| Made for     | An assistant that a person talks to | Your own apps and scripts            |
+| Who connects | Any member, for themselves          | The workspace owner, with an API key |
+| Sign-in      | In the browser, no key to copy      | An API key on every request          |
+| DocKosha AI  | Yes, with AI credits                | No                                   |
+| Ends         | After 30 days, unless you renew it  | When the key is revoked              |

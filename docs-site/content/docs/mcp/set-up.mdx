@@ -1,0 +1,95 @@
+---
+title: "Set up your assistant"
+description: "Find the DocKosha MCP address in the settings and add it to ChatGPT, Claude, Claude Code, Codex or another MCP client, then sign in and agree."
+---
+
+The setup is the same everywhere: copy one address, add it to your assistant, sign in to DocKosha, and choose what the assistant may do. Connecting costs nothing.
+
+## Find the server address
+
+1. Open **Settings → Connected assistants**.
+2. Copy the value under **Address to enter in your assistant**.
+
+Use exactly this address. Below, `YOUR_MCP_ADDRESS` stands for it. The settings also show the commands for Claude Code and Codex with the address already filled in.
+
+The names of menus in other companies' products can change. In a company account, an admin may have to add DocKosha first.
+
+## ChatGPT
+
+1. In ChatGPT on the web, open **Plugins**, select the plus button and then **Add custom MCP server**.
+2. Name it DocKosha, paste the address and choose **OAuth** for the sign-in.
+3. Create it, install it and connect it.
+4. [Agree in DocKosha](#agree-in-dockosha).
+5. In a new chat, type `@` and choose DocKosha.
+
+## Claude
+
+This works for Claude on the web, on the desktop and on the phone.
+
+1. Open **Connectors**, select **Add** and then **Add custom connector**. On a Team or Enterprise plan, an owner adds it once in the organization settings.
+2. Paste the address. Keep the sign-in options that Claude detects, and select **Add**.
+3. Select **Connect**.
+4. [Agree in DocKosha](#agree-in-dockosha).
+
+## Claude Code
+
+1. Run this in a terminal:
+
+   ```bash
+   claude mcp add --scope user --transport http dockosha YOUR_MCP_ADDRESS
+   ```
+
+2. Start `claude`, enter `/mcp`, choose **dockosha** and then **Authenticate**.
+3. [Agree in DocKosha](#agree-in-dockosha).
+
+## Codex
+
+1. Run these in a terminal:
+
+   ```bash
+   codex mcp add dockosha --url YOUR_MCP_ADDRESS
+   codex mcp login dockosha
+   ```
+
+2. [Agree in DocKosha](#agree-in-dockosha).
+
+The Codex app and its editor extension use the same connection.
+
+## Other clients
+
+Another MCP client can connect if it supports these:
+
+| Setting       | Value                                                                          |
+| ------------- | ------------------------------------------------------------------------------ |
+| Transport     | Streamable HTTP, also called HTTP. Not a local command (stdio)                 |
+| Address       | The address from your settings                                                 |
+| Sign-in       | OAuth in the browser, with PKCE. The client finds the details from the address |
+| Client secret | None. Leave the field empty                                                    |
+| Client ID     | None to enter. The client registers itself, or names its own metadata document |
+| API key       | None. A DocKosha API key does not work here                                    |
+
+The client's return address has to use `https`, or `http` on `localhost` or `127.0.0.1`.
+
+## Agree in DocKosha
+
+Your browser opens the DocKosha page **Connect an assistant**.
+
+1. Sign in if it asks you to, and check that it is the right account.
+2. Check the address your answer goes to. An assistant can choose any name for itself, so the address counts. Go on only if you started this yourself.
+3. Choose the workspace, then [the data rooms and rights](/docs/mcp/rooms-and-rights).
+4. Select **Agree**, or **Refuse** to stop.
+
+Finish within 30 minutes and in the same browser. After that, start again from your assistant.
+
+## Check that it works
+
+Ask your assistant:
+
+> Which DocKosha data rooms can you reach, and what may you do there?
+
+The connection is also listed in **Settings → Connected assistants**. If something does not work, see [Troubleshooting](/docs/mcp/troubleshooting).
+
+## Related
+
+- [Connect an assistant](/docs/guides/connect-an-assistant), the short guide
+- [Tools](/docs/mcp/tools)

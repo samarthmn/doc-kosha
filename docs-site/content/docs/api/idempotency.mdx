@@ -1,0 +1,49 @@
+---
+title: "Idempotency"
+description: "Repeat a DocKosha API request safely with the Idempotency-Key header, so a lost connection never creates the same thing twice."
+---
+
+Sometimes a connection breaks before you get the answer. Then you do not know whether the change was made. With an `Idempotency-Key`, you can simply send the request again. The change is made only once.
+
+## How to use it
+
+Send the header `Idempotency-Key` with a new, random value for each change. A UUID works well. Every `POST` and `PATCH` accepts it. `GET` requests do not need it.
+
+```bash
+KEY=$(uuidgen)
+
+curl -X POST "$DOCKOSHA_URL/api/v1/folders" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $KEY" \
+  -d '{ "name": "Contracts" }'
+```
+
+If you get no answer, send exactly the same request with the same value again.
+
+The value can have 1 to 255 visible ASCII characters, without spaces.
+
+## What you get back
+
+| You send                                                | You get                                                                                                  |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| The same value and the same request                     | The first answer again, with the header `Idempotent-Replayed: true`. Nothing is changed a second time.   |
+| The same value with a different request                 | `409` with `IDEMPOTENCY_KEY_REUSED`. Use a new value for a new request.                                  |
+| The same value while the first request is still running | `409` with `IDEMPOTENCY_REQUEST_IN_PROGRESS`. Wait for the seconds in `Retry-After`, then send it again. |
+
+An answer is kept for 24 hours, for the API key that sent the request. The order of the fields in the body does not matter.
+
+## Errors are kept too
+
+An error such as `400` or `403` is an answer as well, and you get it again with the same value. After you fix the problem, use a **new** value.
+
+These answers are not kept. Use the **same** value to try again:
+
+- `429` and all errors from `500` up
+- `UPLOAD_OBJECT_MISSING`: send the file first, then complete the upload again
+- `UPLOAD_FINISH_IN_PROGRESS`: wait a moment, then complete the upload again
+
+## Related
+
+- [Rate limits](/docs/api/rate-limits)
+- [Errors](/docs/api/errors)

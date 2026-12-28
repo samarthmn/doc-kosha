@@ -1,0 +1,130 @@
+---
+title: "Capabilities"
+description: "Ask the DocKosha API what a key may do: its scopes, its places, the plan of the workspace and the rate limits."
+---
+
+This is the best first call. It shows that a key works, and what you can do with it. The answer holds nothing secret: no key secret, no email address and no payment detail.
+
+## Read what a key may do
+
+```http
+GET /api/v1/capabilities
+```
+
+**Scope:** none, any valid key
+
+It takes no parameters.
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/capabilities" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/capabilities`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const capabilities = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "api_version": "1",
+  "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+  "key": {
+    "id": "2e90b7d4-18fc-4a65-9d3e-c7f16a05b482",
+    "public_id": "Ab3dE6gH9jK2",
+    "scopes": ["rooms:read"],
+    "resource_scope": {
+      "workspace_documents": false,
+      "rooms": "all"
+    }
+  },
+  "plan": {
+    "id": "essential",
+    "status": "active",
+    "paid_active": true
+  },
+  "limits": {
+    "window_seconds": 60,
+    "requests": {
+      "general": 60,
+      "uploads": 20,
+      "content": 30,
+      "analytics": 20,
+      "room_create": 10
+    },
+    "page": {
+      "default_limit": 50,
+      "max_limit": 200
+    },
+    "max_body_bytes": 65536
+  },
+  "features": {
+    "rest_api": {
+      "eligible": true,
+      "installed": true,
+      "enabled": true,
+      "allowed": true
+    },
+    "mcp_access": {
+      "eligible": true,
+      "installed": true,
+      "enabled": true,
+      "allowed": true
+    },
+    "ai_processing": {
+      "eligible": true,
+      "installed": true,
+      "enabled": true,
+      "allowed": true
+    }
+  },
+  "operations": [
+    {
+      "operation_id": "capabilities.get",
+      "method": "GET",
+      "path": "/capabilities"
+    },
+    {
+      "operation_id": "rooms.list",
+      "method": "GET",
+      "path": "/rooms"
+    },
+    {
+      "operation_id": "rooms.get",
+      "method": "GET",
+      "path": "/rooms/{roomId}"
+    },
+    {
+      "operation_id": "rooms.tree.get",
+      "method": "GET",
+      "path": "/rooms/{roomId}/tree"
+    },
+    {
+      "operation_id": "openapi.get",
+      "method": "GET",
+      "path": "/openapi.json"
+    }
+  ]
+}
+```
+
+### What the fields mean
+
+| Field                   | Type           | What it is                                                                                                                                                               |
+| ----------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `key.scopes`            | array          | The [scopes](/docs/api/authentication#scopes) of the key.                                                                                                                |
+| `key.resource_scope`    | object         | Where the key works: `workspace_documents` is true or false, and `rooms` is `"all"` or a list of data room ids.                                                          |
+| `plan`                  | object or null | The plan of the workspace. `null` if it cannot be read at the moment.                                                                                                    |
+| `limits.requests`       | object         | The [rate limits](/docs/api/rate-limits) for this workspace, for each `window_seconds`.                                                                                  |
+| `limits.max_body_bytes` | integer        | The normal size limit of a request body.                                                                                                                                 |
+| `features`              | object         | Whether the workspace can use the REST API, connected assistants (`mcp_access`) and DocKosha AI (`ai_processing`). `allowed` is true only when the other three are true. |
+| `operations`            | array          | The calls that the scopes of this key allow. The rights of the owner who created the key are still checked on each call.                                                 |

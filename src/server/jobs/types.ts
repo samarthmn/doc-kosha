@@ -3,7 +3,11 @@ import type { ServiceCaller } from "@/server/serviceCaller";
 
 /** Core job types. Add-on (extension) job types are plain strings. */
 export type JobType =
-  "document.convert" | "room.zip" | "room.zip.cleanup" | "room.inventory";
+  | "document.convert"
+  | "room.zip"
+  | "room.zip.cleanup"
+  | "room.inventory"
+  | "workspace.cleanup";
 
 /** A core type or an add-on's own type name. */
 export type AnyJobType = JobType | (string & {});

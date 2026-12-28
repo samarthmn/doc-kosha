@@ -33,7 +33,7 @@ const DataRoomDocumentViewerLayout: React.FC<
   const { data: doc, error: docError } = await supabase
     .from("documents")
     .select(
-      "id,title,file_type,size_bytes,num_pages,storage_path,converted_storage_path,conversion_status,conversion_fallback_reason,workspace_id,data_room_id",
+      "id,title,file_type,size_bytes,num_pages,storage_path,converted_storage_path,conversion_status,conversion_fallback_reason,workspace_id,data_room_id,folders(id,name)",
     )
     .eq("id", p.documentId)
     .eq("data_room_id", p.dataRoomId)
@@ -78,6 +78,7 @@ const DataRoomDocumentViewerLayout: React.FC<
         backHref={`/data-rooms/${room.id}/documents`}
         title={viewerDoc.title}
         dataRoomName={room.name}
+        folder={doc.folders}
         hasComments={hasComments}
       >
         {children}

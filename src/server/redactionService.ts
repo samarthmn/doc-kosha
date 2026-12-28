@@ -67,12 +67,21 @@ type RedactionWarningReport = {
   kindCounts: RedactionWarningKindCounts;
 };
 
+/** What an `over_redaction` warning is about. */
+export type OverRedaction = {
+  /** Zero-based. */
+  pageIndex: number;
+  kind: (typeof REDACTION_WARNING_KINDS)[number] | "unknown";
+};
+
 type RedactPdfResponse =
   | {
       ok: true;
       pdfBytes: ArrayBuffer;
       pageCount: number | null;
       warningCodes: RedactionWarningCode[];
+      /** One entry for each `over_redaction` warning. */
+      overRedactions: OverRedaction[];
     }
   | (EngineFailureResult & { status: number });
 
@@ -300,6 +309,7 @@ export const redactPdf = async (
   }
 
   const warningCodes: RedactionWarningCode[] = [];
+  const overRedactions: OverRedaction[] = [];
   const kindCounts: RedactionWarningKindCounts = {};
   let otherCount = 0;
   let reportableCount = 0;
@@ -332,6 +342,9 @@ export const redactPdf = async (
       continue;
     }
     warningCodes.push(parsedCode.data);
+    if (parsedCode.data === "over_redaction") {
+      overRedactions.push({ pageIndex: warning.page, kind });
+    }
   }
 
   const uniqueWarningCodes = [...new Set(warningCodes)];
@@ -359,5 +372,6 @@ export const redactPdf = async (
     pdfBytes: result.pdf,
     pageCount: result.pageCount,
     warningCodes: uniqueWarningCodes,
+    overRedactions,
   };
 };

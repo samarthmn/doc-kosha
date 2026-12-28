@@ -3,7 +3,8 @@ import "server-only";
 import { spawn } from "node:child_process";
 import path from "node:path";
 
-// Draws one page of a PDF as a JPEG in a process of its own (draw-page.mjs).
+// Draws one page of a PDF, or a picture file, as a JPEG in a process of its own
+// (draw-page.mjs).
 //
 // PDF.js can loop for ever or use gigabytes on a hostile file, and it blocks
 // the thread it runs on. A separate process can be stopped, keeps the app
@@ -12,7 +13,7 @@ import path from "node:path";
 //
 // A route that calls this on a host that ships only traced files needs these
 // in `outputFileTracingIncludes` (next.config.ts), because no import leads to
-// them: src/server/pagePicture/draw-page.mjs, pdfjs-dist (package.json,
+// them: src/server/pagePicture/*.mjs, pdfjs-dist (package.json,
 // legacy/build, cmaps, standard_fonts, wasm) and @napi-rs/canvas with its
 // package for the platform (@napi-rs/canvas-*).
 
@@ -32,18 +33,23 @@ const MAX_PROCESSES = 2;
 const MAX_JPEG_BYTES = 3 * 1024 * 1024;
 
 /** Read by draw-page.mjs. */
-type DrawPageLimits = {
+type DrawLimits = {
+  source: "pdf" | "picture";
+  /** Always 0 for a picture. */
   pageIndex: number;
   dotsPerInch: number;
   maxSidePixels: number;
-  /** Most pixels of one picture in the page; the engine's default limit. */
+  /**
+   * Most pixels of a picture file, or of one picture in the page; the engine's
+   * default limit.
+   */
   maxImagePixels: number;
   maxOutputBytes: number;
   timeLimitMs: number;
   maxMemoryBytes: number;
 };
 
-const LIMITS: Omit<DrawPageLimits, "pageIndex"> = {
+const LIMITS: Omit<DrawLimits, "source" | "pageIndex"> = {
   dotsPerInch: 200,
   maxSidePixels: 3_400,
   maxImagePixels: 50_000_000,
@@ -113,12 +119,12 @@ const leavePlace = (): void => {
 
 /** Runs the script once. Answers only after its process has ended. */
 const runScript = (
-  pdf: Uint8Array,
-  pageIndex: number,
+  file: Uint8Array,
+  what: Pick<DrawLimits, "source" | "pageIndex">,
   signal: AbortSignal,
 ): Promise<DrawnPage> =>
   new Promise((resolve) => {
-    const limits: DrawPageLimits = { ...LIMITS, pageIndex };
+    const limits: DrawLimits = { ...LIMITS, ...what };
     const child = spawn(
       process.execPath,
       [...NODE_FLAGS, scriptPath(), JSON.stringify(limits)],
@@ -194,22 +200,17 @@ const runScript = (
 
     // The process may end before it has read everything.
     child.stdin.on("error", () => undefined);
-    child.stdin.end(pdf);
+    child.stdin.end(file);
   });
 
-/**
- * Draws a page (zero-based) on white, with its comments and form fields, at
- * 200 dpi and at most 3,400 pixels on the long side. At most two processes run
- * at once; `signal` ends the wait for a place and the drawing.
- */
-export const drawPage = async (
-  pdf: Uint8Array,
-  pageIndex: number,
+const drawInPlace = async (
+  file: Uint8Array,
+  what: Pick<DrawLimits, "source" | "pageIndex">,
   signal: AbortSignal,
 ): Promise<DrawnPage> => {
   if (!(await takePlace(signal))) return { status: "timed_out" };
   try {
-    return await runScript(pdf, pageIndex, signal);
+    return await runScript(file, what, signal);
   } catch (error) {
     console.error("[pagePicture] the drawing process did not start", {
       code: (error as NodeJS.ErrnoException).code,
@@ -219,3 +220,24 @@ export const drawPage = async (
     leavePlace();
   }
 };
+
+/**
+ * Draws a page (zero-based) on white, with its comments and form fields, at
+ * 200 dpi and at most 3,400 pixels on the long side. At most two processes run
+ * at once; `signal` ends the wait for a place and the drawing.
+ */
+export const drawPage = (
+  pdf: Uint8Array,
+  pageIndex: number,
+  signal: AbortSignal,
+): Promise<DrawnPage> => drawInPlace(pdf, { source: "pdf", pageIndex }, signal);
+
+/**
+ * Draws a PNG, JPEG or WebP file on white, turned as the camera held it and at
+ * most 3,400 pixels on the long side. Shares the two places with `drawPage`.
+ */
+export const drawPicture = (
+  file: Uint8Array,
+  signal: AbortSignal,
+): Promise<DrawnPage> =>
+  drawInPlace(file, { source: "picture", pageIndex: 0 }, signal);

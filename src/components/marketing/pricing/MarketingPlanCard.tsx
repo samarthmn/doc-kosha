@@ -316,6 +316,11 @@ const MarketingPlanCard: React.FC<MarketingPlanCardProps> = ({
                       </div>
                       <span className="min-w-0 leading-snug">
                         {feature.name}
+                        {feature.includedNote ? (
+                          <span className="mt-0.5 block font-medium text-foreground">
+                            {feature.includedNote}
+                          </span>
+                        ) : null}
                         {feature.trialNote ? (
                           <span className="mt-0.5 block text-xs text-muted-foreground">
                             {feature.trialNote}

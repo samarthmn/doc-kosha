@@ -15,7 +15,7 @@ The REST API and API keys are a paid add-on capability. When the add-on is not i
 | Workspace owner on Free or on a trial                                       | The tab says _Upgrade to use the REST API_: "The REST API is included in Essential, Plus and Max with an active paid subscription. Trials do not include it." Trials, including the Essential trial, do not include it. |
 | Anyone else                                                                 | The tab says "Only the workspace owner can create and manage API keys, and read the API activity." There is no way to create a key, and the server refuses a direct request too.                                        |
 
-The server checks the plan on every request a key makes, not only when the key is created. If the subscription stops being active and paid — a downgrade to Free, a lapsed payment, the end of the paid period — existing keys stop working at once. They stay listed and can still be revoked, and they work again when the plan is paid again.
+The server checks the plan on every request a key makes, not only when the key is created. If the subscription stops being active and paid — a downgrade to Free, an overdue payment, a cancelled plan that has ended — existing keys stop working at once. A renewal that is only confirmed late does not stop them: an active plan keeps working for 7 days after the end of its paid period. They stay listed and can still be revoked, and they work again when the plan is paid again.
 
 ## Create a key
 
@@ -56,12 +56,12 @@ A key limited to some data rooms sees only those rooms. Anything outside them, o
 
 - **Members' access to rooms stays in the app.** Which team members can open which data rooms, and at which level, is managed by the workspace owner in DocKosha (see [invites and member levels](/docs/guides/invites-and-member-levels)). The API cannot change it. The access lists the API can read and change are the viewer rules on sharing links, as described in [room, folder, and document access lists](/docs/guides/access-lists).
 - **Nothing is permanently deleted through the API.** No data room, folder, document or link can be deleted with a key. A link can be disabled, which closes it for good. Revoked keys are not deleted either: they stay in the list under **Revoked keys**.
-- **Ordinary API requests use no AI credits.**
+- **API requests use no AI credits, and a key cannot use DocKosha AI.** To let an assistant such as ChatGPT, Claude or Codex work with your documents, [connect it](/docs/guides/connect-an-assistant) instead.
 - Keys cannot be created or revoked through the API itself, only in the app.
 
 ## Rate limits
 
-Requests are counted per workspace, all keys together, per minute:
+Requests are counted per workspace, all keys and [connected assistants](/docs/guides/connect-an-assistant) together, per minute:
 
 | Plan      | Requests per minute |
 | --------- | ------------------- |
@@ -69,7 +69,7 @@ Requests are counted per workspace, all keys together, per minute:
 | Plus      | 120                 |
 | Max       | 300                 |
 
-Uploads, requests for a document's file, analytics reads and creating data rooms also have their own, smaller limits within that. Over a limit, a request is refused with "Too many requests for this workspace. Retry after the time in Retry-After." and the answer says how many seconds to wait. Nothing is changed by a refused request. Your tool should wait that long and try again.
+Uploads, requests for a document's file, analytics reads and creating data rooms also have their own, smaller limits within that. Over a limit, a request is refused with "Too many requests for this workspace. Retry after the time in Retry-After." and the answer says how many seconds to wait. Nothing is changed by a refused request. Your tool should wait that long and try again. The API docs list [all limits](/docs/api/rate-limits).
 
 ## Revoke a key
 
@@ -87,10 +87,14 @@ Below the keys, **API activity** lists every request made with the workspace's k
 
 Send the key on every request as `Authorization: Bearer <key>` to `/api/v1` on your DocKosha address. The full description of the API, with every request, answer and error, is served at `/api/v1/openapi.json`; reading it needs a valid key.
 
+The [API docs](/docs/api) have a [quickstart](/docs/api/quickstart), examples for every call and a list of all [errors](/docs/api/errors).
+
 ## Related
 
+- [API docs](/docs/api)
 - [Plans and limits](/docs/how-it-works/plans-and-limits)
 - [Room, folder, and document access lists](/docs/guides/access-lists)
 - [Create and share links](/docs/guides/create-and-share-links)
 - [Invites and member levels](/docs/guides/invites-and-member-levels)
 - [Audit log](/docs/guides/audit-log)
+- [Connect an assistant](/docs/guides/connect-an-assistant)

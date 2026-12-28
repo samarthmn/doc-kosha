@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { sendWorkspaceInviteAcceptedLifecycleEmail } from "@/modules/lifecycle-email/server";
+import { usesSessionForMemberAccessWrites } from "@/lib/changedPathSwitches";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { assertWorkspaceMemberInviteAllowed } from "@/modules/billing/server/planGuards";
@@ -9,6 +10,50 @@ const InviteIdSchema = z.string().uuid();
 
 const normalizeEmail = (email: string | null | undefined) =>
   (email ?? "").trim().toLowerCase();
+
+const acceptedInviteSchema = z.object({
+  ok: z.literal(true),
+  workspace_id: z.string(),
+  accepted_at: z.string(),
+});
+
+// Newer than the generated database types.
+type InviteClient = {
+  rpc: (
+    fn: "accept_workspace_invite",
+    args: { p_invite_id: string; p_user_id: string },
+  ) => PromiseLike<{ data: unknown; error: unknown }>;
+};
+
+/**
+ * Membership, rooms and the invitation in one database step, in the name of
+ * the person who accepts. The function checks the address and the state of the
+ * invitation again.
+ */
+const acceptInDatabase = async (
+  admin: ReturnType<typeof createSupabaseServiceClient>,
+  args: { inviteId: string; userId: string },
+): Promise<void> => {
+  const { data, error } = await (admin as unknown as InviteClient).rpc(
+    "accept_workspace_invite",
+    { p_invite_id: args.inviteId, p_user_id: args.userId },
+  );
+  if (error) {
+    console.error("[workspace-invite] acceptance failed", error);
+    return;
+  }
+  const accepted = acceptedInviteSchema.safeParse(data);
+  if (!accepted.success) return;
+
+  void sendWorkspaceInviteAcceptedLifecycleEmail({
+    workspaceId: accepted.data.workspace_id,
+    inviteId: args.inviteId,
+    acceptedAt: accepted.data.accepted_at,
+    acceptedByUserId: args.userId,
+  }).catch((error) => {
+    console.error("[workspace-invite] invite accepted email failed", error);
+  });
+};
 
 export const acceptWorkspaceInvite = async (
   rawInviteId: string | null | undefined,
@@ -69,6 +114,12 @@ export const acceptWorkspaceInvite = async (
     return;
   }
 
+  if (usesSessionForMemberAccessWrites()) {
+    await acceptInDatabase(admin, { inviteId, userId: user.id });
+    return;
+  }
+
+  // The previous way (MEMBER_ACCESS_WRITES=service), step by step.
   const invitedBy = invite.invited_by ?? null;
 
   const { error: insertError } = await admin.from("workspace_members").insert({

@@ -69,8 +69,16 @@ export type FakeStripe = {
   reset: () => void;
   /** Completes a checkout session the way Stripe does after payment. */
   completeSession: (sessionId: string, options?: { status?: string }) => Obj;
-  /** Changes a stored subscription (for example its status or period). */
-  setSubscription: (subscriptionId: string, patch: Obj) => Obj;
+  /**
+   * Changes a stored subscription (for example its status). `period` moves the
+   * dates on its item; the invoice of a new period is unpaid until payPeriod.
+   */
+  setSubscription: (
+    subscriptionId: string,
+    patch: Obj & { period?: { start: number; end: number } },
+  ) => Obj;
+  /** Pays the invoice of the subscription's period and returns the invoice. */
+  payPeriod: (subscriptionId: string) => Obj;
   close: () => Promise<void>;
 };
 
@@ -81,6 +89,7 @@ export const startFakeStripe = async (args: {
   const customers = new Map<string, Obj>();
   const subscriptions = new Map<string, Obj>();
   const sessions = new Map<string, Obj>();
+  const invoices: Obj[] = [];
   const calls: { method: string; path: string }[] = [];
   const interceptors: {
     method: string;
@@ -104,7 +113,15 @@ export const startFakeStripe = async (args: {
     };
   };
 
-  const subscriptionItems = (subscriptionId: string, priceId: string) => ({
+  type Period = { start: number; end: number };
+
+  // The API version the app asks for names the period on the item, and no
+  // longer on the subscription.
+  const subscriptionItems = (
+    subscriptionId: string,
+    priceId: string,
+    period: Period,
+  ) => ({
     object: "list",
     data: [
       {
@@ -112,10 +129,57 @@ export const startFakeStripe = async (args: {
         object: "subscription_item",
         price: price(priceId),
         quantity: 1,
+        current_period_start: period.start,
+        current_period_end: period.end,
       },
     ],
     has_more: false,
   });
+
+  const itemOf = (subscription: Obj) =>
+    (subscription.items as ReturnType<typeof subscriptionItems>).data[0];
+  const periodOf = (subscription: Obj): Period => {
+    const item = itemOf(subscription);
+    return { start: item.current_period_start, end: item.current_period_end };
+  };
+  const movePeriod = (subscription: Obj, period: Period) => {
+    const item = itemOf(subscription);
+    item.current_period_start = period.start;
+    item.current_period_end = period.end;
+  };
+
+  /** The paid invoice of the subscription's period, made once. */
+  const payPeriod = (subscription: Obj): Obj => {
+    const period = periodOf(subscription);
+    const paid = invoices.find((invoice) => {
+      const line = (invoice.lines as { data: { period: Period }[] }).data[0];
+      return (
+        invoice._subscription === subscription.id &&
+        line.period.start === period.start &&
+        line.period.end === period.end
+      );
+    });
+    if (paid) return paid;
+    const invoice: Obj = {
+      id: id("in"),
+      object: "invoice",
+      status: "paid",
+      created: period.start,
+      customer: subscription.customer,
+      parent: {
+        type: "subscription_details",
+        subscription_details: { subscription: subscription.id },
+      },
+      lines: {
+        object: "list",
+        data: [{ object: "line_item", amount: 1000, period }],
+        has_more: false,
+      },
+      _subscription: subscription.id,
+    };
+    invoices.push(invoice);
+    return invoice;
+  };
 
   const makeSubscription = (fields: {
     customer: string;
@@ -136,15 +200,17 @@ export const startFakeStripe = async (args: {
       cancel_at_period_end: false,
       canceled_at: null,
       created: start,
-      current_period_start: start,
-      current_period_end: trialing ? Number(fields.trialEnd) : start + 30 * DAY,
       trial_start: trialing ? start : null,
       trial_end: trialing ? Number(fields.trialEnd) : null,
       metadata: fields.metadata,
-      items: subscriptionItems(subscriptionId, fields.priceId),
+      items: subscriptionItems(subscriptionId, fields.priceId, {
+        start,
+        end: trialing ? Number(fields.trialEnd) : start + 30 * DAY,
+      }),
       livemode: false,
     };
     subscriptions.set(subscriptionId, subscription);
+    if (subscription.status === "active") payPeriod(subscription);
     return subscription;
   };
 
@@ -328,16 +394,32 @@ export const startFakeStripe = async (args: {
             subscription.items = subscriptionItems(
               String(subscription.id),
               nextPrice,
+              periodOf(subscription),
             );
           }
           if (body.trial_end === "now") {
             subscription.trial_end = now();
             subscription.status = "active";
-            subscription.current_period_start = now();
-            subscription.current_period_end = now() + 30 * DAY;
+            movePeriod(subscription, { start: now(), end: now() + 30 * DAY });
+            payPeriod(subscription);
           }
         }
         return send(subscription);
+      }
+
+      // Invoices
+      if (method === "GET" && path === "/v1/invoices") {
+        return send(
+          list(
+            invoices.filter(
+              (invoice) =>
+                (!body.subscription ||
+                  invoice._subscription === body.subscription) &&
+                (!body.status || invoice.status === body.status),
+            ),
+            path,
+          ),
+        );
       }
 
       // Checkout
@@ -456,6 +538,7 @@ export const startFakeStripe = async (args: {
     },
     reset: () => {
       for (const store of [customers, subscriptions, sessions]) store.clear();
+      invoices.length = 0;
       calls.length = 0;
       interceptors.length = 0;
     },
@@ -479,8 +562,15 @@ export const startFakeStripe = async (args: {
     setSubscription: (subscriptionId, patch) => {
       const subscription = subscriptions.get(subscriptionId);
       if (!subscription) throw new Error(`no subscription ${subscriptionId}`);
-      Object.assign(subscription, patch);
+      const { period, ...fields } = patch;
+      Object.assign(subscription, fields);
+      if (period) movePeriod(subscription, period);
       return subscription;
+    },
+    payPeriod: (subscriptionId) => {
+      const subscription = subscriptions.get(subscriptionId);
+      if (!subscription) throw new Error(`no subscription ${subscriptionId}`);
+      return payPeriod(subscription);
     },
     close: () =>
       new Promise<void>((resolve) => {

@@ -1,0 +1,99 @@
+---
+title: "Connect an assistant"
+description: "Let ChatGPT, Claude or Codex work with your DocKosha documents: choose the data rooms and rights, know what it changes without asking, and renew or disconnect the connection."
+---
+
+You can connect an assistant such as ChatGPT, Claude or Codex to DocKosha. It then acts in your name, only in the places and with the rights you choose. Once it is connected, it works freely inside them. DocKosha does not ask you again before each change.
+
+This is the short guide. The [MCP section](/docs/mcp) has the [setup for each assistant](/docs/mcp/set-up), a [list of all tools](/docs/mcp/tools), [example prompts](/docs/mcp/example-prompts) and [troubleshooting](/docs/mcp/troubleshooting).
+
+<Callout type="warn" title="Text that was sent cannot be taken back">
+
+What the assistant reads goes to the company that runs it. Text that was already sent to it cannot be taken back, also not by disconnecting. Connect an assistant only to data rooms whose contents may go there.
+
+</Callout>
+
+## Before you start
+
+- The workspace needs an active, paid Essential, Plus or Max subscription. Trials and the Free plan do not include it.
+- Any member can connect an assistant. It can never do more than that member can.
+- An assistant can read the text of your documents only through DocKosha AI, so the workspace owner has to [turn that on](/docs/guides/dockosha-ai) first. Reading lists of rooms, files, links and numbers works without it.
+- Connected assistants are a paid add-on capability. A build of the public source on its own does not have them. If **Settings** has no tab **Connected assistants**, they are not switched on where your DocKosha runs.
+
+## Connect
+
+1. Open **Settings → Connected assistants**.
+2. Copy the address under **Address to enter in your assistant**.
+3. Open the steps for your assistant and follow them: **ChatGPT**, **Claude on the web, on the desktop and on the phone**, **Claude Code** or **Codex**. In a company account, an admin of that account may have to add DocKosha first. The names of menus in those products can change.
+4. Your browser opens the DocKosha page **Connect an assistant**. Sign in if it asks you to.
+5. Check the address your answer goes to. An assistant can choose any name for itself, so the address counts. Go on only if you started this yourself.
+6. Under **What it can reach**, choose **Workspace documents**, some data rooms or all of them. No data room is ticked at first.
+7. Under **What it may do**, choose the rights. Give the rights to change things only to an assistant you trust.
+8. Select **Agree**, or **Refuse** to stop.
+
+Connecting costs nothing.
+
+## What you can allow
+
+| Right                                     | What the assistant may do                                                                                                     |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Read data rooms**                       | See names, settings and folders of the data rooms you chose                                                                   |
+| **Read documents**                        | See names, folders and versions. Not what is written in them                                                                  |
+| **Read sharing links**                    | See links and their settings. Never passwords, and not who may open a link                                                    |
+| **Read analytics**                        | See views, pages and downloads, without names or email addresses                                                              |
+| **Use DocKosha AI**                       | Sync, ask, summarize, search and get suggestions with the credits of the workspace. It then receives text from your documents |
+| **Rename data rooms**                     | Change the names of the data rooms you chose, without asking in DocKosha                                                      |
+| **Create data rooms**                     | Create new ones, without asking in DocKosha. Only for a connection that reaches all data rooms                                |
+| **Create folders, rename and move files** | Do this in the places you chose, without asking in DocKosha                                                                   |
+
+An assistant cannot delete anything, upload or download files, create or change sharing links, change who may open something, see who visited a document, or manage members and API keys.
+
+## Changes happen without asking again
+
+An assistant with a right to change things makes the change at once. DocKosha shows no page to approve it. The assistant program itself may still ask you first, but that depends on the program and its settings.
+
+- **Give these rights only to an assistant you trust.** It can misunderstand you, or follow words it reads in a document. For reading and questions it does not need them.
+- **Choose only the places it needs.** In a data room, [access rules](/docs/guides/access-lists) follow the folder, so a file that is moved can be seen by other people.
+- **Disconnect it at any time.** It can then change nothing more. What it has changed stays. You can rename or move things back by hand.
+
+Redaction suggestions from an assistant land in the normal [review](/docs/guides/ai-redaction). Nothing is removed until a person applies them in DocKosha.
+
+## What it may spend
+
+AI work through an assistant uses the workspace's [AI credits](/docs/guides/ai-credits). A connection has no limit of its own: it can use them until none are left. A request that needs more than the workspace has is refused and costs nothing.
+
+A sync first returns its highest price in credits. The assistant shows it to you before it starts the sync. It may call it a scan.
+
+DocKosha does not ask you before each question, search or summary.
+
+What your assistant asked and was answered stands in your [activity](/docs/guides/ai-credits#see-the-activity), as long as the connection works. Nobody else can read it there.
+
+## Renew or disconnect
+
+**Settings → Connected assistants** lists your connections with what they reach, what they may do, the AI credits used, when they were last used and when they end.
+
+- **Renew** — a connection ends after 30 days. Renewing gives it 30 days from now. You can still renew it up to 30 days after it ended. Until then, the assistant is told that the connection has ended.
+- **Disconnect** — the assistant can read and do nothing more at once, and a result it still waits for is not given to it. To use it again, connect it anew.
+
+The workspace owner also sees the connections of other members and can disconnect them. Only the member can renew one.
+
+A connection also stops when the member leaves the workspace or loses access. If the member loses one data room, the connection loses it too.
+
+## Limits
+
+- A member can have up to 20 connections in a workspace.
+- Requests by an assistant count in the same [limit per minute](/docs/guides/api-keys#rate-limits) as API keys.
+- A connection ends its work while the plan is not active and paid, or a payment is overdue. It works again afterwards, if it has not ended.
+- When DocKosha AI is turned off, only the AI tools stop. The others go on.
+- An assistant can misread or misquote what it gets. Its statements about your documents come with the document, the page and the exact words, so check them there.
+
+The workspace owner finds connections and the changes made by assistants in the [audit log](/docs/guides/audit-log), with the name of the assistant and the member.
+
+## Related
+
+- [DocKosha MCP server](/docs/mcp)
+- [Security of connected assistants](/docs/mcp/security)
+- [Turn on DocKosha AI](/docs/guides/dockosha-ai)
+- [AI credits](/docs/guides/ai-credits)
+- [API keys](/docs/guides/api-keys)
+- [Invites and member levels](/docs/guides/invites-and-member-levels)

@@ -1,5 +1,6 @@
 import { roomInventoryJobHandler } from "@/modules/data-rooms/server/roomInventory";
 import { derivedContentCleanupJobHandler } from "@/modules/documents/server/derivedContent";
+import { workspaceCleanupJobHandler } from "@/modules/settings/server/workspaceCleanup";
 import { documentConvertJobHandler } from "@/server/jobs/documentConvert";
 import { registerJobHandler } from "@/server/jobs/registry";
 import {
@@ -18,4 +19,5 @@ export const registerCoreJobHandlers = (): void => {
   registerJobHandler(roomZipCleanupJobHandler);
   registerJobHandler(roomInventoryJobHandler);
   registerJobHandler(derivedContentCleanupJobHandler);
+  registerJobHandler(workspaceCleanupJobHandler);
 };

@@ -849,6 +849,7 @@ const finishClaimedUpload = async (params: {
         ? {
             expectedStoragePath: request.expectedStoragePath,
             nameFromCurrent: ensurePdfFileName,
+            editorUserId: userId,
           }
         : {}),
     });
@@ -1274,6 +1275,7 @@ const recordReplacement = async (params: {
   /** See `replaceWithVersioning`. */
   expectedStoragePath?: string;
   nameFromCurrent?: (currentTitle: string) => string;
+  editorUserId?: string;
 }): Promise<ReplacementResult> => {
   try {
     const result = await replaceWithVersioning({
@@ -1281,6 +1283,7 @@ const recordReplacement = async (params: {
       documentId: params.documentId,
       expectedStoragePath: params.expectedStoragePath,
       nameFromCurrent: params.nameFromCurrent,
+      editorUserId: params.editorUserId,
       uploaded: {
         storagePath: params.storagePath,
         convertedStoragePath: null,
@@ -1338,6 +1341,17 @@ const recordReplacement = async (params: {
           409,
           "DOCUMENT_DELETION_IN_PROGRESS",
           "This document is currently being deleted.",
+        ),
+      };
+    }
+    if (isDocumentVersioningError(error) && error.code === "edit_right_lost") {
+      return {
+        ok: false,
+        kind: "refused",
+        response: failure(
+          403,
+          "FORBIDDEN",
+          "You can no longer edit this document, so nothing was saved.",
         ),
       };
     }

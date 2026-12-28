@@ -1,0 +1,72 @@
+---
+title: "API overview"
+description: "Use the DocKosha REST API to work with your data rooms, documents, sharing links and analytics from your own apps and scripts."
+---
+
+With the DocKosha REST API, your own apps and scripts can do much of what you do in the app: upload files, build data rooms, create sharing links and read analytics. You send HTTPS requests and get JSON back.
+
+<Cards>
+  <Card title="Quickstart" href="/docs/api/quickstart">
+    Create a key and make your first request.
+  </Card>
+  <Card title="Authentication" href="/docs/api/authentication">
+    API keys, scopes, and the places a key can reach.
+  </Card>
+  <Card title="API reference" href="/docs/api/reference">
+    Every call with its fields and examples.
+  </Card>
+  <Card title="Errors" href="/docs/api/errors">
+    What each error code means and what to do.
+  </Card>
+</Cards>
+
+## Base address
+
+All requests go to this address:
+
+```text
+https://<your DocKosha address>/api/v1
+```
+
+Use the address where you sign in to DocKosha, not a custom domain that you use for sharing links.
+
+## Who can use it
+
+The REST API is included in Essential, Plus and Max with an active, paid subscription. Free and trials do not include it. The workspace owner creates the [API keys](/docs/guides/api-keys).
+
+It is a paid add-on. If you host the open-source version of DocKosha yourself, it is not included, and every request gets `404`.
+
+## What you can do
+
+| Resource                                         | What the API can do                                  |
+| ------------------------------------------------ | ---------------------------------------------------- |
+| [Capabilities](/docs/api/reference/capabilities) | Show what a key may do                               |
+| [Data rooms](/docs/api/reference/data-rooms)     | List, read, create, rename                           |
+| [Folders](/docs/api/reference/folders)           | Create, rename, move                                 |
+| [Documents](/docs/api/reference/documents)       | List, read, rename, move, see versions, get the file |
+| [Uploads](/docs/api/reference/uploads)           | Add files                                            |
+| [Sharing links](/docs/api/reference/links)       | List, read, create, change, disable                  |
+| [Link access](/docs/api/reference/link-access)   | Read and change who may open a link                  |
+| [Analytics](/docs/api/reference/analytics)       | Read views, visitors, time per page and downloads    |
+
+## What it does not do
+
+- **It deletes nothing.** You can disable a sharing link, but data rooms, folders, documents and links are deleted only in the app.
+- **It does not manage people.** Members and their access to data rooms are managed in the app.
+- **It does not create API keys.** The workspace owner does that in the app.
+- **It does not run DocKosha AI.** Requests with an API key use no AI credits. To let ChatGPT, Claude or Codex work with your documents, [connect an assistant](/docs/guides/connect-an-assistant).
+
+## Requests and answers
+
+- Send a request body as JSON, with the header `Content-Type: application/json`. A field or parameter that the API does not know is an error.
+- Ids are UUIDs. Times are in ISO 8601 and UTC, such as `2026-12-01T09:30:00.000Z`.
+- Every answer has the header `X-Request-Id`. Note it when something goes wrong. The workspace owner can [look up the request](/docs/guides/api-keys#api-activity) with it.
+- Data rooms, folders and documents come inside one field, such as `{ "room": { ... } }`. Links, access rules, analytics and capabilities come as they are.
+- Lists come [in pages](/docs/api/pagination).
+
+This is version 1 of the API. The version is in the address, and every answer has the header `X-DocKosha-Api-Version: 1`.
+
+## Related
+
+- [Create and manage API keys](/docs/guides/api-keys)
+- [Plans and limits](/docs/how-it-works/plans-and-limits)

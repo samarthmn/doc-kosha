@@ -1,0 +1,75 @@
+---
+title: "How DocKosha AI works"
+description: "From a file to an answer: what a sync does, how pages are read, how sources prove a sentence, and where the limits of accuracy are."
+---
+
+DocKosha AI reads your files once, answers from what it has read, and shows you the page behind each statement.
+
+## From a file to an answer
+
+1. **You upload a file.** Nothing goes to the AI provider yet.
+2. **You sync it.** DocKosha AI reads each page and stores the text so that it can be searched.
+3. **You ask.** It uses the pages that fit your question, or all of them when the place is small.
+4. **It checks its sources.** The words behind a statement are looked up in the file. A sentence without such words is marked **not proven**.
+5. **You get the answer** with small numbers. Each number opens the page.
+
+Your rights are checked before the work and again each time a result is shown. If you lose access to a file, you no longer see answers that rest on it.
+
+## Sync
+
+A sync is the reading of new and changed files. Files that did not change are not read or paid for again, also after you rename or move them.
+
+- **One file** starts at once. If you ask about a single document that was not read yet, it is read first.
+- **Several files** first show their highest price. The sync starts when you confirm it.
+- **Nothing is synced by itself.** After an upload or a new version, a line above the chat tells you what is new.
+
+These features read a file without a sync: [Organize files and folders](/docs/guides/ai-organize-files) and [Suggest redactions](/docs/guides/ai-redaction). [Plan a data room](/docs/guides/ai-room-builder) and [Explain visits](/docs/guides/ai-insights) do not use the text of your files at all.
+
+The steps are in [Sync your files](/docs/guides/ai-scan-and-ask#sync-your-files).
+
+## How pages are read
+
+| Page                                                        | How it is read                                                                      |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| A page with text, also from an Office, CSV or Markdown file | Its text is used                                                                    |
+| A scanned page or a picture (PNG, JPG, WebP)                | A picture of the page is sent and its text is recognized. This costs more than text |
+| Video and audio                                             | Not read                                                                            |
+| Comments and form fields in a PDF                           | Not read. The page is marked                                                        |
+
+The tab **Files** lists every file with its state, and every page that could not be read with the reason. The full list is in [What it cannot read](/docs/guides/ai-scan-and-ask#what-it-cannot-read).
+
+## Sources
+
+- The numbers in an answer lead to **Sources**: the file, the page and the exact words.
+- **The files differ** tells you when two documents say different things.
+- **Nothing found** means that the files that were read do not answer the question.
+- Files that were left out are listed below the answer.
+
+In a chat, DocKosha AI uses earlier questions and answers only to understand a follow-up. They are never a source.
+
+Text inside a document is treated as content, never as an order.
+
+## Limits of accuracy
+
+<Callout type="warn" title="Open the source before you rely on an answer">
+
+DocKosha AI can be wrong or incomplete. A source shows that the words stand in the file. It does not show that the conclusion is right.
+
+</Callout>
+
+- **Recognized text can hold mistakes**, above all with handwriting, stamps and poor copies.
+- **Pages that were not read are not in the answer.** Check the list below it.
+- **In a very large place, a question does not use every page.** Ask about a folder or a single document for a more complete answer.
+- **Redaction suggestions can miss details**, and scanned pages get none. Read the document yourself before you share it.
+- **Guesses about visits are ideas**, and they are marked as guesses.
+- An answer is no legal, tax or financial advice.
+
+## When a file changes
+
+When a file is replaced or redacted, the answers that rest on it are removed. Your question stays, so you can ask again after a new sync. When a file is deleted, its stored text and the answers from it go too.
+
+## Related
+
+- [Ask, search and summarize](/docs/guides/ai-scan-and-ask)
+- [Privacy and data](/docs/ai/privacy)
+- [Credits and plans](/docs/ai/credits-and-plans)

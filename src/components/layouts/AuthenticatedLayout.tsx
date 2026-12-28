@@ -34,6 +34,8 @@ import {
   subscriptionGuardCoversWorkspace,
   type SubscriptionGuardResult,
 } from "@/components/layouts/authenticatedLayoutView";
+import { useIsPageNarrow, usePanelEdges } from "@/extensions/panel";
+import { ExtensionPanelHost } from "@/extensions/panel/PanelHost";
 import { SidebarLayoutTransitionProvider } from "@/components/layouts/SidebarLayoutTransitionContext";
 
 interface AuthenticatedLayoutProps {
@@ -70,6 +72,9 @@ const AuthenticatedLayout: React.FC<AuthenticatedLayoutProps> = ({
     closeReviewModal,
   } = useReviewModal();
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
+  // Both false without an add-on's panel.
+  const { isCovering: isPanelCovering } = usePanelEdges();
+  const isPageNarrow = useIsPageNarrow();
   /**
    * A subscription verdict covers one workspace. Navigation and focus still
    * revalidate it, but a previously approved workspace keeps the authenticated
@@ -379,13 +384,17 @@ const AuthenticatedLayout: React.FC<AuthenticatedLayoutProps> = ({
       <div className="dk-authenticated-shell min-h-screen bg-background lg:flex">
         <a
           href="#main-content"
+          inert={isPanelCovering}
           className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[60] focus:rounded-sm focus:border focus:border-primary focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:shadow-[var(--dk-shadow-card)]"
         >
           Skip to content
         </a>
         <PostHogAuthenticated />
         <SidebarNav currentPath={pathname ?? undefined} />
-        <div className="dk-authenticated-frame min-h-screen min-w-0 flex-1">
+        <div
+          className="dk-authenticated-frame min-h-screen min-w-0 flex-1"
+          inert={isPanelCovering}
+        >
           <MobileHeader />
           <main
             ref={mainRef}
@@ -393,6 +402,7 @@ const AuthenticatedLayout: React.FC<AuthenticatedLayoutProps> = ({
             tabIndex={-1}
             className="dk-authenticated-main min-h-screen min-w-0 flex-1 lg:pt-0 lg:pb-0"
             role="main"
+            data-page-narrow={isPageNarrow ? "" : undefined}
             onScroll={(event) => {
               scrollPositionsRef.current.set(
                 currentScrollKey,
@@ -450,6 +460,7 @@ const AuthenticatedLayout: React.FC<AuthenticatedLayoutProps> = ({
           </main>
           <BottomTabBar />
         </div>
+        <ExtensionPanelHost />
         <ReviewDialog
           open={isReviewModalOpen}
           pathname={pathname}

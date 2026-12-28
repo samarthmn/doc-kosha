@@ -19,8 +19,10 @@ import { compileExtensionPath } from "./paths";
  *
  * The points version 2 added (routes under `v1`, the new slots and hooks,
  * the lists of slot entries, `onCancelled` and `canAccess` on job handlers,
- * and `billingEventHandlers`) are checked entry by entry: a malformed entry
- * is dropped and named in `warnings`, and the rest of the add-on loads.
+ * and `billingEventHandlers`), version 3 added (two slots, a hook,
+ * `wellKnown` and `auditActions`) and version 4 added (three slots and the
+ * panel) are checked entry by entry: a malformed
+ * entry is dropped and named in `warnings`, and the rest of the add-on loads.
  * Dropping an entry only ever removes something; it never grants anything.
  */
 
@@ -44,9 +46,9 @@ const VIEWER_LANGUAGES: Record<ExtensionViewerLanguage, true> = {
   es: true,
   de: true,
 };
-// `1` marks a version-1 point (malformed: the manifest is refused) and `2`
-// a version-2 point (malformed: the entry is dropped).
-const EXTENSION_HOOK_POINTS: Record<ExtensionHookPoint, 1 | 2> = {
+// The version that added the point. `1`: a malformed one refuses the manifest.
+// Later versions: a malformed entry is dropped.
+const EXTENSION_HOOK_POINTS: Record<ExtensionHookPoint, 1 | 2 | 3> = {
   "dataRoom.created": 1,
   "document.uploadFinished": 1,
   "job.dead": 1,
@@ -57,12 +59,18 @@ const EXTENSION_HOOK_POINTS: Record<ExtensionHookPoint, 1 | 2> = {
   "link.disabled": 2,
   "job.cancelled": 2,
   "subscription.changed": 2,
+  "workspace.deleted": 3,
 };
-const EXTENSION_SLOT_IDS: Record<ExtensionSlotId, 1 | 2> = {
+const EXTENSION_SLOT_IDS: Record<ExtensionSlotId, 1 | 2 | 3 | 4> = {
   "audit-log.actions": 1,
   "settings.tabs": 2,
   "data-room.actions": 2,
   "document.actions": 2,
+  "data-rooms.actions": 3,
+  "documents.list-actions": 3,
+  "data-rooms.row-actions": 4,
+  "documents.row-actions": 4,
+  "document.redaction-actions": 4,
 };
 const EXTENSION_ROUTE_PREFIXES: Record<ExtensionRoutePrefix, true> = {
   x: true,
@@ -85,6 +93,10 @@ const ENTRY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 // A payment provider event type, for example `checkout.session.completed`.
 const BILLING_EVENT_TYPE = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,5}$/u;
 const SLOT_LABEL_MAX_LENGTH = 80;
+const MAX_TAB_ALIASES = 20;
+// An audit entry's event and resource type (as `audit.record` accepts them).
+const AUDIT_NAME = /^[a-z][a-z0-9_]{0,99}$/u;
+const AUDIT_LABEL_MAX_LENGTH = 80;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -100,7 +112,7 @@ const hasKey = <T extends string>(
   key: string,
 ): key is T => Object.prototype.hasOwnProperty.call(record, key);
 
-/** A version-2 point after its malformed entries were dropped. */
+/** A later version's point after its malformed entries were dropped. */
 type Sanitized<T> = { value: T; warnings: string[] };
 
 const checkBase = (value: Record<string, unknown>): string | null => {
@@ -257,7 +269,7 @@ const checkServerHooks = (hooks: unknown): string | null => {
   return null;
 };
 
-/** Malformed version-2 hooks are dropped. */
+/** Malformed hooks of later versions are dropped. */
 const sanitizeServerHooks = (hooks: unknown): Sanitized<unknown> => {
   if (!isRecord(hooks)) return { value: hooks, warnings: [] };
   const warnings: string[] = [];
@@ -318,6 +330,65 @@ const sanitizeBillingEventHandlers = (
   return { value: kept, warnings };
 };
 
+/** Malformed `/.well-known/` handlers are dropped. */
+const sanitizeWellKnown = (handlers: unknown): Sanitized<unknown> => {
+  if (handlers === undefined) return { value: undefined, warnings: [] };
+  if (!isRecord(handlers)) {
+    return { value: undefined, warnings: ["wellKnown must be an object"] };
+  }
+  const warnings: string[] = [];
+  const kept: Record<string, unknown> = {};
+  for (const [path, handler] of Object.entries(handlers)) {
+    const compiled = compileExtensionPath(path);
+    if (!compiled || compiled.some((segment) => segment.kind !== "literal")) {
+      warnings.push(`wellKnown.${path} is not a literal path`);
+      continue;
+    }
+    if (!isFunction(handler)) {
+      warnings.push(`wellKnown.${path} must be a function`);
+      continue;
+    }
+    kept[path] = handler;
+  }
+  return { value: kept, warnings };
+};
+
+const isAuditLabel = (value: unknown): boolean =>
+  typeof value === "string" &&
+  value.trim() !== "" &&
+  value.length <= AUDIT_LABEL_MAX_LENGTH;
+
+/** Malformed audit names, and a second name for an event type, are dropped. */
+const sanitizeAuditActions = (actions: unknown): Sanitized<unknown> => {
+  if (actions === undefined) return { value: undefined, warnings: [] };
+  if (!Array.isArray(actions)) {
+    return { value: undefined, warnings: ["auditActions must be a list"] };
+  }
+  const warnings: string[] = [];
+  const eventTypes = new Set<string>();
+  const kept = actions.filter((action, index) => {
+    const problem = ((): string | null => {
+      if (!isRecord(action)) return "must be an object";
+      const { eventType, resourceType } = action;
+      if (typeof eventType !== "string" || !AUDIT_NAME.test(eventType)) {
+        return "eventType is not valid";
+      }
+      if (typeof resourceType !== "string" || !AUDIT_NAME.test(resourceType)) {
+        return "resourceType is not valid";
+      }
+      if (!isAuditLabel(action.label) || !isAuditLabel(action.resourceLabel)) {
+        return `labels must be 1 to ${AUDIT_LABEL_MAX_LENGTH} characters`;
+      }
+      if (eventTypes.has(eventType)) return "eventType is repeated";
+      eventTypes.add(eventType);
+      return null;
+    })();
+    if (problem) warnings.push(`auditActions[${index}] ${problem}`);
+    return problem === null;
+  });
+  return { value: kept, warnings };
+};
+
 const checkClientScreens = (screens: unknown): string | null => {
   if (screens === undefined) return null;
   if (!Array.isArray(screens)) return "screens must be a list";
@@ -332,6 +403,14 @@ const checkClientScreens = (screens: unknown): string | null => {
   }
   return null;
 };
+
+const isOptionalFeatureKey = (value: unknown): boolean =>
+  value === undefined || (typeof value === "string" && value !== "");
+
+const isLabel = (value: unknown): boolean =>
+  typeof value === "string" &&
+  value.trim() !== "" &&
+  value.length <= SLOT_LABEL_MAX_LENGTH;
 
 const slotEntryProblem = (
   id: ExtensionSlotId,
@@ -352,20 +431,26 @@ const slotEntryProblem = (
   ) {
     return "id is not valid";
   }
-  if (
-    entry.label !== undefined &&
-    (typeof entry.label !== "string" ||
-      entry.label.trim() === "" ||
-      entry.label.length > SLOT_LABEL_MAX_LENGTH)
-  ) {
+  if (entry.label !== undefined && !isLabel(entry.label)) {
     return `label must be 1 to ${SLOT_LABEL_MAX_LENGTH} characters`;
   }
+  for (const member of ["hiddenUntilEnabled", "hiddenUntilAllowed"] as const) {
+    if (!isOptionalFeatureKey(entry[member])) {
+      return `${member} must be a feature key`;
+    }
+  }
+  if (entry.icon !== undefined && !isComponent(entry.icon)) {
+    return "icon must be a component";
+  }
   if (
-    entry.hiddenUntilEnabled !== undefined &&
-    (typeof entry.hiddenUntilEnabled !== "string" ||
-      entry.hiddenUntilEnabled === "")
+    entry.aliases !== undefined &&
+    (!Array.isArray(entry.aliases) ||
+      entry.aliases.length > MAX_TAB_ALIASES ||
+      entry.aliases.some(
+        (alias) => typeof alias !== "string" || !ENTRY_ID.test(alias),
+      ))
   ) {
-    return "hiddenUntilEnabled must be a feature key";
+    return "aliases must be a list of ids";
   }
   if (LABELLED_SLOTS.has(id) && (entry.id === undefined || !entry.label)) {
     return "needs an id and a label";
@@ -394,7 +479,7 @@ const checkSlots = (slots: unknown): string | null => {
 };
 
 /**
- * Version-2 slots and lists: malformed entries, and entries whose id
+ * Later slots and lists: malformed entries, and entries whose id
  * repeats an earlier one, are dropped.
  */
 const sanitizeSlots = (slots: unknown): Sanitized<unknown> => {
@@ -429,6 +514,31 @@ const sanitizeSlots = (slots: unknown): Sanitized<unknown> => {
     if (entries.length > 0) kept[id] = entries;
   }
   return { value: kept, warnings };
+};
+
+/** A malformed panel is dropped. */
+const sanitizePanel = (panel: unknown): Sanitized<unknown> => {
+  if (panel === undefined) return { value: undefined, warnings: [] };
+  const problem = ((): string | null => {
+    if (!isRecord(panel) || !isComponent(panel.component)) {
+      return "component must be a component";
+    }
+    if (typeof panel.id !== "string" || !ENTRY_ID.test(panel.id)) {
+      return "id is not valid";
+    }
+    if (!isLabel(panel.label)) {
+      return `label must be 1 to ${SLOT_LABEL_MAX_LENGTH} characters`;
+    }
+    if (panel.icon !== undefined && !isComponent(panel.icon)) {
+      return "icon must be a component";
+    }
+    return isOptionalFeatureKey(panel.hiddenUntilEnabled)
+      ? null
+      : "hiddenUntilEnabled must be a feature key";
+  })();
+  return problem
+    ? { value: undefined, warnings: [`panel.${problem}`] }
+    : { value: panel, warnings: [] };
 };
 
 /** A copy of the manifest with these fields replaced; undefined ones left out. */
@@ -472,11 +582,15 @@ export const validateServerManifest = (
   const billingEventHandlers = sanitizeBillingEventHandlers(
     value.billingEventHandlers,
   );
+  const wellKnown = sanitizeWellKnown(value.wellKnown);
+  const auditActions = sanitizeAuditActions(value.auditActions);
   const manifest = withFields(value, {
     routes: routes.value,
     serverHooks: serverHooks.value,
     jobHandlers: jobHandlers.value,
     billingEventHandlers: billingEventHandlers.value,
+    wellKnown: wellKnown.value,
+    auditActions: auditActions.value,
   }) as ServerExtensionManifest;
   return {
     ok: true,
@@ -486,6 +600,8 @@ export const validateServerManifest = (
       ...serverHooks.warnings,
       ...jobHandlers.warnings,
       ...billingEventHandlers.warnings,
+      ...wellKnown.warnings,
+      ...auditActions.warnings,
     ],
   };
 };
@@ -502,10 +618,18 @@ export const validateClientManifest = (
   ]);
   if (problem) return { ok: false, reason: problem };
   const slots = sanitizeSlots(value.slots);
+  const panel = sanitizePanel(value.panel);
+  const auditActions = sanitizeAuditActions(value.auditActions);
   const manifest = withFields(value, {
     slots: slots.value,
+    panel: panel.value,
+    auditActions: auditActions.value,
   }) as ClientExtensionManifest;
-  return { ok: true, manifest, warnings: slots.warnings };
+  return {
+    ok: true,
+    manifest,
+    warnings: [...slots.warnings, ...panel.warnings, ...auditActions.warnings],
+  };
 };
 
 /** Reads `manifest` from an entry module, whatever the module's type. */

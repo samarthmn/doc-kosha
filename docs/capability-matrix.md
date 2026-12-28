@@ -29,8 +29,8 @@ work with or without an add-on:
 - Data room and folder ZIP downloads, including one background ZIP for a large
   room
 - Redaction workflows
-- The owner-only audit log for a document or a data room: viewing, paging, and
-  filters by time, action, and actor
+- The owner-only audit log for the workspace, a document or a data room: viewing,
+  paging, and filters by time, action, and actor
 - Viewer analytics, including page views, time, downloads, country aggregates,
   and exports where the product exposes them
 - Document version history and owner-configured retention from 1 to 20 prior
@@ -47,15 +47,18 @@ Paid capabilities are not part of this repository. The app reaches an add-on
 only through its public extension points (see
 [Architecture](./architecture.md#optional-add-on)).
 
-| Capability       | What it does                                                                  | Who can use it       | Plans                                                       |
-| ---------------- | ----------------------------------------------------------------------------- | -------------------- | ----------------------------------------------------------- |
-| Audit log export | Downloads the audit entries that match the current filters, across every page | Workspace owner only | Essential, Plus and Max, including the Essential free trial |
+| Capability           | What it does                                                                                                                                                                        | Who can use it                                     | Plans                                                                    |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
+| Audit log export     | Downloads the audit entries that match the current filters, across every page                                                                                                       | Workspace owner only                               | Essential, Plus and Max, including the Essential free trial              |
+| REST API             | Lets your own tools read and manage the workspace with an API key                                                                                                                   | Workspace owner creates the keys                   | Essential, Plus and Max with an active, paid subscription; not in trials |
+| DocKosha AI          | Reads documents, answers questions, searches, summarizes, plans data rooms, organizes files and folders, explains visits and suggests redactions, beside the files. Uses AI credits | Members, once the workspace owner has turned it on | Essential, Plus and Max with an active, paid subscription; not in trials |
+| Connected assistants | Lets an assistant such as ChatGPT, Claude or Codex work with chosen data rooms. A person chooses the data rooms and rights, and changes then happen without asking again            | Any member                                         | Essential, Plus and Max with an active, paid subscription; not in trials |
 
 Viewing, paging, and filtering the audit log stay in the core on every plan,
-Free included. Only the export is paid.
+Free included. Of the audit log, only the export is paid.
 
-A build without the add-on shows no export control, and its pricing and plan
-pages list no paid capability. Self-hosted installations get the open-source
+A build without the add-on shows none of these, and its pricing and plan pages
+list no paid capability. Self-hosted installations get the open-source
 core.
 
 ## Document-processing capability

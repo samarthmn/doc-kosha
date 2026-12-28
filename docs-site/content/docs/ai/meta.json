@@ -1,0 +1,19 @@
+{
+  "title": "DocKosha AI",
+  "pages": [
+    "index",
+    "how-it-works",
+    "features",
+    "credits-and-plans",
+    "privacy",
+    "faq",
+    "---AI guides---",
+    "[Turn on DocKosha AI](/docs/guides/dockosha-ai)",
+    "[Ask, search and summarize](/docs/guides/ai-scan-and-ask)",
+    "[Plan a data room](/docs/guides/ai-room-builder)",
+    "[Organize files and folders](/docs/guides/ai-organize-files)",
+    "[Explain visits](/docs/guides/ai-insights)",
+    "[Suggest redactions](/docs/guides/ai-redaction)",
+    "[AI credits](/docs/guides/ai-credits)"
+  ]
+}

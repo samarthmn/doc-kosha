@@ -1,22 +1,16 @@
-import {
-  DeleteObjectsCommand,
-  ListObjectsV2Command,
-  type ListObjectsV2CommandOutput,
-} from "@aws-sdk/client-s3";
 import Stripe from "stripe";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { serverEnv } from "@/lib/env";
 import { getStripeConfig } from "@/modules/billing/server/stripeClient";
 import { findStripeCustomerByEmail } from "@/modules/billing/server/subscriptionSync";
 import { DOCKOSHA_METADATA_KEYS } from "@/modules/billing/server/trialEligibility";
-import { getR2Client, getR2Bucket } from "@/server/storage/r2Client";
-import {
-  STORAGE_BUCKET_NAME,
-  CONVERTED_STORAGE_BUCKET_NAME,
-  DATA_ROOM_STORAGE_BUCKET_NAME,
-  DATA_ROOM_CONVERTED_BUCKET_NAME,
-  BRANDING_ASSETS_BUCKET_NAME,
-} from "@/lib/constants";
+import { runWorkspaceCleanupNow } from "@/modules/settings/server/workspaceCleanup";
+
+/**
+ * How long a request goes on removing files. The clean-up job does the rest.
+ * One step may run 20 s past it.
+ */
+const CLEANUP_BUDGET_MS = 40_000;
 
 type StripeErrorLike = {
   code?: string;
@@ -61,108 +55,6 @@ const cancelSubscriptionWithStrategy = async (
   );
 };
 
-/**
- * Logical bucket names → R2 key prefixes (mirrors BUCKET_TO_PREFIX in r2Keys.ts).
- * All workspace files live under a single R2 bucket; logical separation is by prefix.
- */
-const LOGICAL_BUCKET_PREFIXES: Record<string, string> = {
-  [STORAGE_BUCKET_NAME]: "documents",
-  [CONVERTED_STORAGE_BUCKET_NAME]: "converted-documents",
-  [BRANDING_ASSETS_BUCKET_NAME]: "branding",
-  [DATA_ROOM_STORAGE_BUCKET_NAME]: "data-room",
-  [DATA_ROOM_CONVERTED_BUCKET_NAME]: "converted-data-room",
-};
-
-/**
- * Delete all R2 objects under every logical bucket prefix for the given workspace.
- * Uses ListObjectsV2 + DeleteObjects (max 1000 per call) against the native R2/MinIO bucket.
- */
-const purgeR2WorkspaceObjects = async (
-  workspaceId: string,
-): Promise<{ deleted: number; errors: string[] }> => {
-  const client = getR2Client();
-  const bucket = getR2Bucket();
-  const errors: string[] = [];
-  let deleted = 0;
-
-  for (const [logicalName, r2Prefix] of Object.entries(
-    LOGICAL_BUCKET_PREFIXES,
-  )) {
-    const prefix = `${r2Prefix}/workspaces/${workspaceId}/`;
-    let continuationToken: string | undefined;
-
-    while (true) {
-      // List errors break pagination — we can't advance without the response.
-      let listResp: ListObjectsV2CommandOutput;
-      try {
-        listResp = await client.send(
-          new ListObjectsV2Command({
-            Bucket: bucket,
-            Prefix: prefix,
-            MaxKeys: 1000,
-            ContinuationToken: continuationToken,
-          }),
-        );
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        errors.push(`${logicalName} list: ${message}`);
-        break;
-      }
-
-      const keys = (listResp.Contents ?? [])
-        .map((obj) => obj.Key)
-        .filter((k): k is string => typeof k === "string" && k.length > 0);
-
-      if (keys.length > 0) {
-        // Delete errors are recorded but do NOT break pagination — we continue
-        // to attempt subsequent pages so we clean up as many objects as possible.
-        try {
-          const delResp = await client.send(
-            new DeleteObjectsCommand({
-              Bucket: bucket,
-              Delete: {
-                Objects: keys.map((Key) => ({ Key })),
-                Quiet: true,
-              },
-            }),
-          );
-
-          const failedKeys = (delResp.Errors ?? []).map(
-            (e) => e.Key ?? "<unknown>",
-          );
-          if (failedKeys.length > 0) {
-            errors.push(
-              `${logicalName}: failed to delete ${failedKeys.join(", ")}`,
-            );
-            deleted += keys.length - failedKeys.length;
-          } else {
-            deleted += keys.length;
-          }
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          errors.push(`${logicalName} delete: ${message}`);
-        }
-      }
-
-      if (!listResp.IsTruncated) break;
-      if (!listResp.NextContinuationToken) {
-        const message =
-          "ListObjectsV2 response is truncated but missing NextContinuationToken; aborting pagination to avoid infinite loop.";
-        console.warn("[workspace-delete] R2 pagination guard tripped", {
-          workspaceId,
-          logicalName,
-          prefix,
-        });
-        errors.push(`${logicalName} list: ${message}`);
-        break;
-      }
-      continuationToken = listResp.NextContinuationToken;
-    }
-  }
-
-  return { deleted, errors };
-};
-
 export class WorkspaceDeletionError extends Error {
   status: number;
 
@@ -175,6 +67,8 @@ export class WorkspaceDeletionError extends Error {
 
 type DeleteWorkspaceByIdParams = {
   workspaceId: string;
+  /** The signed-in owner. The database refuses anybody else. */
+  userId: string;
   userEmail: string | null;
   admin?: ReturnType<typeof createSupabaseServiceClient>;
   /**
@@ -187,13 +81,27 @@ type DeleteWorkspaceByIdParams = {
 
 type DeleteWorkspaceByIdResult = {
   workspaceId: string;
+  /** Files removed before the answer. A large workspace may have more left. */
   objectsDeleted: number;
 };
 
+// Newer than the generated database types.
+type DeletionClient = {
+  rpc: (
+    fn: "delete_workspace_with_cleanup",
+    args: { p_workspace_id: string; p_user_id: string },
+  ) => PromiseLike<{ data: unknown; error: unknown }>;
+};
+
+/**
+ * Ends the plan, deletes the rows, then removes the files. The rows and the
+ * clean-up job for the files are one database step: when it fails, every file
+ * is still there and the owner can try again.
+ */
 export const deleteWorkspaceById = async (
   params: DeleteWorkspaceByIdParams,
 ): Promise<DeleteWorkspaceByIdResult> => {
-  const { workspaceId, userEmail, isAccountDeletion = false } = params;
+  const { workspaceId, userId, userEmail, isAccountDeletion = false } = params;
   const admin = params.admin ?? createSupabaseServiceClient();
 
   const { data: subscription } = await admin
@@ -382,44 +290,51 @@ export const deleteWorkspaceById = async (
     }
   }
 
-  const { deleted: totalDeleted, errors: storageErrors } =
-    await purgeR2WorkspaceObjects(workspaceId);
-
-  console.info(
-    `[workspace-delete] Purged ${totalDeleted} R2 objects for workspace ${workspaceId}`,
-  );
-
-  if (storageErrors.length > 0) {
-    console.error("[workspace-delete] R2 storage cleanup errors", {
-      workspaceId,
-      errors: storageErrors,
-    });
-    throw new WorkspaceDeletionError(
-      "Failed to delete workspace files. Please try again.",
-    );
-  }
-
-  const { error: cascadeDeleteError } = await admin.rpc(
-    "delete_workspace_cascade",
-    { p_workspace_id: workspaceId },
-  );
-  if (cascadeDeleteError) {
+  const { data: cleanupJobId, error: deleteError } = await (
+    admin as unknown as DeletionClient
+  ).rpc("delete_workspace_with_cleanup", {
+    p_workspace_id: workspaceId,
+    p_user_id: userId,
+  });
+  if (deleteError) {
     console.error(
-      "[workspace-delete] Failed to delete workspace via cascade RPC",
+      "[workspace-delete] Failed to delete workspace rows",
       { workspaceId },
-      cascadeDeleteError,
+      deleteError,
     );
     throw new WorkspaceDeletionError(
       "Failed to delete workspace. Please try again.",
     );
   }
 
+  // The workspace is gone. A clean-up that fails now is repeated by its job,
+  // so it never turns a finished deletion into an error.
+  let objectsDeleted = 0;
+  if (typeof cleanupJobId === "string") {
+    try {
+      const cleanup = await runWorkspaceCleanupNow(
+        cleanupJobId,
+        CLEANUP_BUDGET_MS,
+      );
+      objectsDeleted = cleanup.objectsDeleted;
+      if (!cleanup.finished) {
+        console.warn("[workspace-delete] Files are removed later", {
+          workspaceId,
+          cleanupJobId,
+        });
+      }
+    } catch (error) {
+      console.error("[workspace-delete] Clean-up did not start", {
+        workspaceId,
+        cleanupJobId,
+        error,
+      });
+    }
+  }
+
   console.info(
     "[workspace-delete] Successfully deleted workspace",
     workspaceId,
   );
-  return {
-    workspaceId,
-    objectsDeleted: totalDeleted,
-  };
+  return { workspaceId, objectsDeleted };
 };

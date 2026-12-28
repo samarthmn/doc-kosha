@@ -1,0 +1,57 @@
+---
+title: "Pagination"
+description: "Read long lists from the DocKosha API page by page with limit and cursor."
+---
+
+Lists come in pages. A page looks like this:
+
+```json
+{
+  "data": [],
+  "next_cursor": "EXAMPLE_CURSOR"
+}
+```
+
+`data` holds the items. `next_cursor` points to the next page. It is `null` on the last page.
+
+## Parameters
+
+| Query parameter | Type     | What it does                                                                                        |
+| --------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| `limit`         | 1 to 200 | How many items you want on a page. 50 if you leave it out. A number outside this range is an error. |
+| `cursor`        | string   | The `next_cursor` of the page before, unchanged.                                                    |
+
+## Read the next page
+
+```bash
+curl "$DOCKOSHA_URL/api/v1/rooms?limit=100&cursor=$NEXT_CURSOR" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+## Read all pages
+
+```js
+const rooms = [];
+let cursor = null;
+do {
+  const query = new URLSearchParams({ limit: "200" });
+  if (cursor) query.set("cursor", cursor);
+  const response = await fetch(
+    `${process.env.DOCKOSHA_URL}/api/v1/rooms?${query}`,
+    { headers: { Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}` } },
+  );
+  const page = await response.json();
+  if (!response.ok) throw new Error(page.error.code);
+  rooms.push(...page.data);
+  cursor = page.next_cursor;
+} while (cursor);
+```
+
+## Good to know
+
+- **Stop only when `next_cursor` is `null`.** A page can be shorter than `limit`, even when more pages follow. This happens in the list of links when a key reaches only some places.
+- **Keep the same filters.** A cursor works only for the list and the filters it came from. Otherwise you get `400` with `INVALID_CURSOR`. Then start again without a cursor.
+- **New items do not disturb you.** If something is added while you read, you still get no item twice and miss none that was there before.
+- **Do not read or build cursors yourself.** What is inside them can change.
+
+Lists are in the order in which items were created. Versions of a document and visitors come newest first.

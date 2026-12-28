@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { motion } from "motion/react";
 import { fadeIn } from "@/lib/motion";
@@ -19,7 +20,10 @@ import { InlineError } from "@/components/ui/inline-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
 import { mapWorkspaceSubscriptionRow } from "@/modules/billing/subscriptionMapper";
-import { resolveSubscriptionReturnPath } from "@/modules/billing/subscriptionAccess";
+import {
+  DANGER_ZONE_PATH,
+  resolveSubscriptionReturnPath,
+} from "@/modules/billing/subscriptionAccess";
 import { useWorkspaceRole } from "@/hooks/useWorkspaceRole";
 import { loadDocumentVersioningSettings } from "@/modules/document-versioning/client";
 import { showError, showSuccess } from "@/lib/toast";
@@ -78,6 +82,21 @@ const RetentionSettingsSkeleton: React.FC = () => (
   </SettingsSection>
 );
 
+/** Without a plan every other page leads here, so the way out starts here too. */
+const DeletionLink: React.FC<{ isOwner: boolean }> = ({ isOwner }) => (
+  <p className="text-sm text-muted-foreground">
+    You don’t need a plan to leave.{" "}
+    <Link
+      href={DANGER_ZONE_PATH}
+      className="text-foreground underline underline-offset-4"
+    >
+      {isOwner
+        ? "Delete this workspace or your account"
+        : "Delete your account"}
+    </Link>
+  </p>
+);
+
 const SubscriptionUsage: React.FC = () => {
   const currentWorkspaceId = useGlobalStore((s) => s.currentWorkspaceId);
   const workspaces = useGlobalStore((s) => s.workspaces);
@@ -92,6 +111,7 @@ const SubscriptionUsage: React.FC = () => {
     useState<WorkspaceSubscriptionLike | null>(
       currentWorkspaceSubscription ?? null,
     );
+  const [isSubscriptionLoaded, setIsSubscriptionLoaded] = useState(false);
   const [usage, setUsage] = useState<UsageResponse>(DEFAULT_USAGE);
   const [isLoadingUsage, setIsLoadingUsage] = useState(true);
   const [usageError, setUsageError] = useState(false);
@@ -139,6 +159,8 @@ const SubscriptionUsage: React.FC = () => {
     Boolean(subscription?.providerSubscriptionId) &&
     subscription?.provider === "stripe";
   const isEntitled = hasEntitlementNow(subscription);
+  const showsDeletionLink =
+    isSubscriptionLoaded && !isEntitled && !isWorkspaceRoleLoading;
 
   const renewalLabel = useMemo(() => {
     if (!subscription) return "No renewal scheduled";
@@ -154,9 +176,16 @@ const SubscriptionUsage: React.FC = () => {
       return `Trial ends ${formattedDate}`;
     }
     if (subscription.currentPeriodEndsAt) {
-      return `Renews ${new Date(
-        subscription.currentPeriodEndsAt,
-      ).toLocaleDateString()}`;
+      const periodEndsAt = new Date(subscription.currentPeriodEndsAt);
+      const periodEnd = periodEndsAt.toLocaleDateString();
+      if (subscription.status === "canceled") {
+        return periodEndsAt.getTime() <= Date.now()
+          ? `Access ended ${periodEnd}`
+          : "No renewal scheduled";
+      }
+      return subscription.cancelAtPeriodEnd
+        ? `Access ends ${periodEnd}`
+        : `Renews ${periodEnd}`;
     }
     return "Renews automatically each billing cycle";
   }, [subscription]);
@@ -189,7 +218,9 @@ const SubscriptionUsage: React.FC = () => {
           .select("*")
           .eq("workspace_id", activeWorkspaceId)
           .maybeSingle();
-        if (error || !data) return;
+        if (error) return;
+        setIsSubscriptionLoaded(true);
+        if (!data) return;
         const mapped = mapWorkspaceSubscriptionRow(data);
         setHydratedSubscription(mapped);
       } catch (err) {
@@ -664,6 +695,8 @@ const SubscriptionUsage: React.FC = () => {
           </div>
         </div>
 
+        {showsDeletionLink ? <DeletionLink isOwner={canManageBilling} /> : null}
+
         {canManageBilling ? (
           <div className="dk-nocturne-surface overflow-hidden rounded-lg bg-card/45">
             <div className="flex items-start gap-3 border-b border-border/60 px-4 py-4 sm:px-5">
@@ -732,6 +765,11 @@ const SubscriptionUsage: React.FC = () => {
                   Workspace context missing. Refresh and try again.
                 </p>
               )}
+              {showsDeletionLink ? (
+                <div className="mt-6 border-t border-border/60 pt-4">
+                  <DeletionLink isOwner={canManageBilling} />
+                </div>
+              ) : null}
             </div>
           </DialogContent>
         </Dialog>

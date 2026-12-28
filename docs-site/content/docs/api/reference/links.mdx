@@ -1,0 +1,453 @@
+---
+title: "Sharing links"
+description: "List, create, change and disable sharing links with the DocKosha API."
+---
+
+A sharing link opens one document or one data room. You can protect it with a password, email verification, an NDA and more. A link cannot be deleted through the API, but it can be [disabled](#disable-a-link) for good.
+
+The people who may open a link are on a separate page: [link access](/docs/api/reference/link-access).
+
+## The link object
+
+The object holds the [settings below](#link-settings) and these fields. The password itself is never part of an answer.
+
+| Field                         | Type              | What it is                                                                                                   |
+| ----------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| `id`                          | uuid              | The id of the link.                                                                                          |
+| `workspace_id`                | uuid              | The workspace it belongs to.                                                                                 |
+| `name`                        | string            | Its name.                                                                                                    |
+| `target`                      | object            | What it opens. Either `kind: "document"` with a `document_id`, or `kind: "data_room"` with a `data_room_id`. |
+| `short_code`                  | string            | The ending of its address when it has no `custom_slug`.                                                      |
+| `access`                      | string            | `public` or `protected`.                                                                                     |
+| `has_password`                | boolean           | Whether a password is set.                                                                                   |
+| `dynamic_watermark.variables` | boolean           | Part of the watermark settings. You can read it, but not set it.                                             |
+| `disabled`                    | boolean           | If true, the link never opens again.                                                                         |
+| `disabled_at`                 | timestamp or null | When it was disabled.                                                                                        |
+| `created_by`                  | uuid              | The member who created it.                                                                                   |
+| `created_at`                  | timestamp         | When it was created.                                                                                         |
+
+The full address of a link is not in the answer. You can copy it in the app. It ends with `custom_slug`, or with `short_code` if there is none.
+
+## Link settings
+
+You can set these when you create or change a link. All of them are optional. A new link has them all off or empty, except `screenshot_protection`.
+
+| Field                         | Type              | What it is                                                                                                                                                                                             |
+| ----------------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `password`                    | string or null    | A password, up to 256 characters. On a link that already has one, a new password or `null` (removes it) needs `links:gates`.                                                                           |
+| `email_verification`          | boolean           | Viewers confirm their email with a code. Needs `links:gates` to turn off.                                                                                                                              |
+| `nda_gate`                    | boolean           | Viewers accept an NDA first. Needs `nda_template_id`. Needs `links:gates` to turn off.                                                                                                                 |
+| `nda_template_id`             | uuid or null      | The NDA template. You choose it when you create the link and cannot change it later.                                                                                                                   |
+| `expires_at`                  | timestamp or null | When the link closes. `null` means never. A later time or `null` needs `links:gates`.                                                                                                                  |
+| `open_once`                   | boolean           | The link opens in one browser only. Needs `links:gates` to turn off.                                                                                                                                   |
+| `can_download`                | boolean           | Viewers may download. Needs `links:gates` to turn on for a link that exists.                                                                                                                           |
+| `apply_watermark`             | boolean           | Puts a watermark into the file that viewers get. Needs `links:gates` to turn off.                                                                                                                      |
+| `watermark_id`                | uuid or null      | The watermark of the workspace to use. Works only with `apply_watermark: true`.                                                                                                                        |
+| `dynamic_watermark`           | object            | Extra lines in the watermark: `email`, `ip` and `datetime`, each true or false. Works only with `apply_watermark: true`. `email` also turns `email_verification` on. Removing one needs `links:gates`. |
+| `screenshot_protection`       | boolean           | Makes screenshots harder. It is a deterrent and cannot block them. On for a new link. Needs `links:gates` to turn off.                                                                                 |
+| `collect_email_for_analytics` | boolean           | Uses the email of viewers in analytics. Also turns `email_verification` on.                                                                                                                            |
+| `email_notify`                | boolean           | Sends an email when the link is viewed.                                                                                                                                                                |
+| `custom_slug`                 | string or null    | Your own ending for the address of the link, up to 64 characters. `null` removes it.                                                                                                                   |
+| `language`                    | string or null    | The language viewers see: `en`, `fr`, `es` or `de`. `null` follows their browser.                                                                                                                      |
+
+### Changes that make a link easier to open
+
+The scope `links:write` lets a key create links and make them stricter. If a change makes a link easier to open, the key needs `links:gates` as well. Without it, the answer is `403` with `WEAKENING_NOT_ALLOWED`, and nothing changes.
+
+## List links
+
+```http
+GET /api/v1/links
+```
+
+**Scope:** `links:read`
+
+Lists the links that the key can reach, disabled ones too.
+
+| Query parameter | Type     | What it does                                                                  |
+| --------------- | -------- | ----------------------------------------------------------------------------- |
+| `document_id`   | uuid     | Only the links of this document.                                              |
+| `data_room_id`  | uuid     | Only the links of this data room.                                             |
+| `limit`         | 1 to 200 | Items on a page. 50 if you leave it out.                                      |
+| `cursor`        | string   | The `next_cursor` of the page before. See [pagination](/docs/api/pagination). |
+
+Send `document_id` or `data_room_id`, not both. If the key reaches only some places, a page can be shorter than `limit`, or empty, even when there are more. Go on until `next_cursor` is `null`.
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/links?data_room_id=3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/links?data_room_id=3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { data, next_cursor } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "data": [
+    {
+      "id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+      "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+      "name": "Investors",
+      "target": {
+        "kind": "data_room",
+        "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943"
+      },
+      "short_code": "k7m2xq9d",
+      "custom_slug": null,
+      "access": "protected",
+      "has_password": true,
+      "email_verification": true,
+      "nda_gate": false,
+      "nda_template_id": null,
+      "expires_at": "2027-03-31T22:00:00.000Z",
+      "open_once": false,
+      "can_download": false,
+      "apply_watermark": false,
+      "watermark_id": null,
+      "dynamic_watermark": {
+        "email": false,
+        "ip": false,
+        "datetime": false,
+        "variables": false
+      },
+      "screenshot_protection": true,
+      "collect_email_for_analytics": true,
+      "email_notify": false,
+      "language": null,
+      "disabled": false,
+      "disabled_at": null,
+      "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+      "created_at": "2026-12-03T08:15:00.000Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+**Errors of this call:** 404 `NOT_FOUND`. See [errors](/docs/api/errors).
+
+## Create a link
+
+```http
+POST /api/v1/links
+```
+
+**Scope:** `links:write`
+
+Creates a link to a document or a data room. A link to a single folder is not possible.
+
+| Body field | Type   | Required | What it is                                                                                          |
+| ---------- | ------ | -------- | --------------------------------------------------------------------------------------------------- |
+| `target`   | object | Yes      | `{ "kind": "document", "document_id": "..." }` or `{ "kind": "data_room", "data_room_id": "..." }`. |
+| `name`     | string | Yes      | The name, up to 120 characters.                                                                     |
+
+You can add any of the [link settings](#link-settings).
+
+```bash tab="cURL"
+curl -X POST "$DOCKOSHA_URL/api/v1/links" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '{
+    "target": {
+      "kind": "data_room",
+      "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943"
+    },
+    "name": "Investors",
+    "password": "choose-a-strong-password",
+    "email_verification": true,
+    "collect_email_for_analytics": true,
+    "expires_at": "2027-03-31T22:00:00Z"
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(`${process.env.DOCKOSHA_URL}/api/v1/links`, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    "Content-Type": "application/json",
+    "Idempotency-Key": crypto.randomUUID(),
+  },
+  body: JSON.stringify({
+    target: {
+      kind: "data_room",
+      data_room_id: "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    },
+    name: "Investors",
+    password: "choose-a-strong-password",
+    email_verification: true,
+    collect_email_for_analytics: true,
+    expires_at: "2027-03-31T22:00:00Z",
+  }),
+});
+const link = await response.json();
+```
+
+The answer, with status `201`:
+
+```json
+{
+  "id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+  "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+  "name": "Investors",
+  "target": {
+    "kind": "data_room",
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943"
+  },
+  "short_code": "k7m2xq9d",
+  "custom_slug": null,
+  "access": "protected",
+  "has_password": true,
+  "email_verification": true,
+  "nda_gate": false,
+  "nda_template_id": null,
+  "expires_at": "2027-03-31T22:00:00.000Z",
+  "open_once": false,
+  "can_download": false,
+  "apply_watermark": false,
+  "watermark_id": null,
+  "dynamic_watermark": {
+    "email": false,
+    "ip": false,
+    "datetime": false,
+    "variables": false
+  },
+  "screenshot_protection": true,
+  "collect_email_for_analytics": true,
+  "email_notify": false,
+  "language": null,
+  "disabled": false,
+  "disabled_at": null,
+  "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+  "created_at": "2026-12-03T08:15:00.000Z"
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`, `NDA_TEMPLATE_REQUIRED`, `NDA_TEMPLATE_NOT_FOUND`, `NDA_TEMPLATE_ARCHIVED`, `NDA_TEMPLATE_PINNED`, `WATERMARK_NOT_FOUND`; 403 `FORBIDDEN`; 404 `NOT_FOUND`; 409 `CUSTOM_SLUG_TAKEN`, `DOCUMENT_DELETING`, `CONFLICT`. See [errors](/docs/api/errors).
+
+## Read a link
+
+```http
+GET /api/v1/links/{linkId}
+```
+
+**Scope:** `links:read`
+
+Reads one link and its settings.
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/links/$LINK_ID" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/links/${linkId}`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const link = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+  "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+  "name": "Investors",
+  "target": {
+    "kind": "data_room",
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943"
+  },
+  "short_code": "k7m2xq9d",
+  "custom_slug": null,
+  "access": "protected",
+  "has_password": true,
+  "email_verification": true,
+  "nda_gate": false,
+  "nda_template_id": null,
+  "expires_at": "2027-03-31T22:00:00.000Z",
+  "open_once": false,
+  "can_download": false,
+  "apply_watermark": false,
+  "watermark_id": null,
+  "dynamic_watermark": {
+    "email": false,
+    "ip": false,
+    "datetime": false,
+    "variables": false
+  },
+  "screenshot_protection": true,
+  "collect_email_for_analytics": true,
+  "email_notify": false,
+  "language": null,
+  "disabled": false,
+  "disabled_at": null,
+  "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+  "created_at": "2026-12-03T08:15:00.000Z"
+}
+```
+
+## Change a link
+
+```http
+PATCH /api/v1/links/{linkId}
+```
+
+**Scope:** `links:write`
+
+Send a new `name`, any of the [link settings](#link-settings), or both. What you leave out stays the same. You cannot change what the link opens, and you cannot change a disabled link.
+
+```bash tab="cURL"
+curl -X PATCH "$DOCKOSHA_URL/api/v1/links/$LINK_ID" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "expires_at": "2027-01-31T22:00:00Z"
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/links/${linkId}`,
+  {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      expires_at: "2027-01-31T22:00:00Z",
+    }),
+  },
+);
+const link = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+  "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+  "name": "Investors",
+  "target": {
+    "kind": "data_room",
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943"
+  },
+  "short_code": "k7m2xq9d",
+  "custom_slug": null,
+  "access": "protected",
+  "has_password": true,
+  "email_verification": true,
+  "nda_gate": false,
+  "nda_template_id": null,
+  "expires_at": "2027-01-31T22:00:00.000Z",
+  "open_once": false,
+  "can_download": false,
+  "apply_watermark": false,
+  "watermark_id": null,
+  "dynamic_watermark": {
+    "email": false,
+    "ip": false,
+    "datetime": false,
+    "variables": false
+  },
+  "screenshot_protection": true,
+  "collect_email_for_analytics": true,
+  "email_notify": false,
+  "language": null,
+  "disabled": false,
+  "disabled_at": null,
+  "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+  "created_at": "2026-12-03T08:15:00.000Z"
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`, `NDA_TEMPLATE_REQUIRED`, `NDA_TEMPLATE_NOT_FOUND`, `NDA_TEMPLATE_ARCHIVED`, `NDA_TEMPLATE_PINNED`, `WATERMARK_NOT_FOUND`; 403 `FORBIDDEN`, `WEAKENING_NOT_ALLOWED`; 409 `LINK_DISABLED`, `LINK_CHANGED`, `CUSTOM_SLUG_TAKEN`, `DOCUMENT_DELETING`, `CONFLICT`. See [errors](/docs/api/errors).
+
+## Disable a link
+
+```http
+POST /api/v1/links/{linkId}/disable
+```
+
+**Scope:** `links:write`
+
+Closes the link for good. It cannot be opened or changed again. The call takes no body, and repeating it changes nothing.
+
+```bash tab="cURL"
+curl -X POST "$DOCKOSHA_URL/api/v1/links/$LINK_ID/disable" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/links/${linkId}/disable`,
+  {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const link = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+  "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+  "name": "Investors",
+  "target": {
+    "kind": "data_room",
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943"
+  },
+  "short_code": "k7m2xq9d",
+  "custom_slug": null,
+  "access": "protected",
+  "has_password": true,
+  "email_verification": true,
+  "nda_gate": false,
+  "nda_template_id": null,
+  "expires_at": "2027-03-31T22:00:00.000Z",
+  "open_once": false,
+  "can_download": false,
+  "apply_watermark": false,
+  "watermark_id": null,
+  "dynamic_watermark": {
+    "email": false,
+    "ip": false,
+    "datetime": false,
+    "variables": false
+  },
+  "screenshot_protection": true,
+  "collect_email_for_analytics": true,
+  "email_notify": false,
+  "language": null,
+  "disabled": true,
+  "disabled_at": "2026-12-10T16:45:00.000Z",
+  "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+  "created_at": "2026-12-03T08:15:00.000Z"
+}
+```
+
+**Errors of this call:** 403 `FORBIDDEN`. See [errors](/docs/api/errors).

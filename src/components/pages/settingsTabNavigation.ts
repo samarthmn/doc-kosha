@@ -5,6 +5,7 @@ const SETTINGS_TAB_VALUES = [
   "privacy",
   "notifications",
   "subscription",
+  "audit-log",
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TAB_VALUES)[number];
@@ -44,5 +45,8 @@ export const buildSettingsTabUrl = ({
 }: BuildSettingsTabUrlArgs): string => {
   const params = new URLSearchParams(searchParams.toString());
   params.set("tab", nextTab);
+  // Name a part of the tab that is left, one of the app's or an add-on's.
+  params.delete("section");
+  params.delete("part");
   return `${pathname}?${params.toString()}${hash}`;
 };
