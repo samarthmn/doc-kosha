@@ -73,12 +73,9 @@ export function SelfHostingContent() {
             repository setup walkthrough
           </a>
           , also published in the{" "}
-          <a
-            className={linkClass}
-            href="https://docs.dockosha.com/docs/self-hosting/self-hosting"
-          >
+          <Link className={linkClass} href="/docs/self-hosting/self-hosting">
             public documentation
-          </a>
+          </Link>
           .
         </p>
       </section>

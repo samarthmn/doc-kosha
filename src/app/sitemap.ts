@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 import { getAllBlogPosts } from "@/modules/blog/server/blogRepository";
 import { getAllDemoWorkflows } from "@/modules/demos/catalog";
 import { customerStories } from "@/content/customerStories";
+import { docsSource } from "@/modules/docs/source";
 
 const rawUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
 const appUrl = rawUrl.replace(/\/$/, "");
@@ -61,5 +62,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority: 0.65,
   }));
 
-  return [...marketingEntries, ...blogEntries];
+  const docsEntries: MetadataRoute.Sitemap = docsSource
+    .getPages()
+    .map((page) => ({
+      url: `${appUrl}${page.url}`,
+      changeFrequency: "monthly",
+      priority: 0.5,
+    }));
+
+  return [...marketingEntries, ...blogEntries, ...docsEntries];
 }

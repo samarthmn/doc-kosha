@@ -18,6 +18,8 @@ const RESERVED_WORKSPACE_SEGMENTS = new Set<string>([
   "d",
   "dashboard",
   "data-rooms",
+  // Help pages (src/app/docs/).
+  "docs",
   "documents",
   "favicon.ico",
   "features",

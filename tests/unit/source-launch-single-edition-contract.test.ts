@@ -35,7 +35,7 @@ test("footer and sitemap entries are unconditional", () => {
     assert.ok(footer.includes(entry), `footer must list ${entry}`);
     assert.ok(sitemap.includes(entry), `sitemap must list ${entry}`);
   }
-  assert.match(footer, /docs\.dockosha\.com/);
+  assert.match(footer, /"\/docs"/);
 });
 
 test("approved launch sections are present in their normal layouts", () => {

@@ -3,8 +3,7 @@
 /build
 /.next
 /.next-*
-/docs-site/.next
-/docs-site/.source
+/.source
 /docs-site/content/docs/**/(synced-content)/**
 /playwright-report
 /test-results
