@@ -24,6 +24,22 @@
     "trialNote": "Included during the Essential free trial",
     "trialExcludedNote": "Not included in the free trial"
   },
+  "planFeatures": {
+    "title": "What each plan includes",
+    "subtitle": "Every plan has the Core features. The table shows where the plans differ.",
+    "detailsLabel": "See every feature explained"
+  },
+  "featuresPage": {
+    "badge": "Plans in detail",
+    "title": "Everything in each plan",
+    "subtitle": "Compare what Free, Essential, Plus and Max include, from storage and data rooms to sharing controls and viewer analytics.",
+    "aiNotes": [
+      "Work starts at once and shows its cost afterwards. Only a sync of several files shows its highest price first.",
+      "There is no spending limit for a single member or assistant. Everyone uses the credits of the workspace.",
+      "The pages it needs are sent to OpenAI. Leave DocKosha AI off if your documents must not go there.",
+      "Answers can be wrong or incomplete. Open the page behind a sentence before you rely on it."
+    ]
+  },
   "engineKeys": {
     "title": "Open-source application. Managed Cloud.",
     "subtitle": "DocKosha’s application is open source under AGPL-3.0-or-later. Inspect the code, contribute improvements, self-host at your own risk, or use the managed Cloud service.",
@@ -56,7 +72,7 @@
       },
       {
         "q": "Can I switch plans or billing intervals later?",
-        "a": "Yes. You can upgrade, downgrade, or switch billing intervals any time. Changes take effect immediately and are prorated by Stripe."
+        "a": "Yes. When you change to another paid plan or billing interval, it takes effect immediately and Stripe prorates the price. When you cancel, the paid plan stays active until the end of the period you paid for."
       },
       {
         "q": "Do you charge per user or per viewer?",
@@ -77,6 +93,21 @@
       {
         "q": "What does the Free plan include?",
         "a": "Free includes 250 MB storage, 2 GB monthly bandwidth, one workspace member, and PDF-only uploads. It keeps DocKosha branding, does not support custom domains, and does not retain previous versions."
+      },
+      {
+        "q": "What are AI credits?",
+        "a": "AI credits pay for work done by DocKosha AI. Every month, Essential covers about 100 questions, Plus about 600 and Max about 4,000, with documents of about 20 pages. Instead of questions you can use them for summaries, scanned pages and all other AI work. They are shared by the workspace, and unused ones do not carry over.",
+        "requires": "ai_processing"
+      },
+      {
+        "q": "What happens when our AI credits are used up?",
+        "a": "New AI work is refused until new monthly credits start or the workspace owner buys a top-up. Top-ups do not expire and are used after the monthly credits. Everything else in DocKosha works as before.",
+        "requires": "ai_processing"
+      },
+      {
+        "q": "Do the Free plan and the trial include AI?",
+        "a": "No. DocKosha AI and its credits start with an active, paid subscription.",
+        "requires": "ai_processing"
       }
     ]
   }

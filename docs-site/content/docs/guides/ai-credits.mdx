@@ -1,24 +1,36 @@
 ---
 title: "AI credits"
-description: "How DocKosha AI is paid for: monthly credits with every paid plan, top-ups that never expire, the price of a job, your own spending limit, the activity, and what happens when a plan changes or ends."
+description: "How DocKosha AI is paid for: monthly credits with every paid plan, top-ups that never expire, the price of a job, who can use them, the activity, and what happens when a plan changes or ends."
 ---
 
-DocKosha AI is paid for with AI credits that everybody in the workspace shares. **1,000 AI credits = $1.** Documents, sharing and the REST API never use credits.
+DocKosha AI is paid for with AI credits that everybody in the workspace shares. Documents, sharing and the REST API never use credits.
 
-You find everything in **Settings → DocKosha AI**: the credits, your own spending limit and the activity. Every member can open it. Only the workspace owner can add credits.
+You find everything in **Settings → DocKosha AI**: the credits and the activity. Every member can open it. Only the workspace owner can add credits.
 
 ## Two kinds of credits
 
-|                      | Monthly credits                                                              | Top-up                            |
-| -------------------- | ---------------------------------------------------------------------------- | --------------------------------- |
-| Where they come from | Included in Essential, Plus and Max with an active, paid subscription        | Bought by the workspace owner     |
-| How many             | A fixed share of the plan's normal price. The settings show how many you get | Worth exactly what you pay        |
-| Used                 | First                                                                        | When the monthly credits are gone |
-| Do they end?         | They start again on your billing day. Unused ones do not carry over          | They never expire                 |
+|                      | Monthly credits                                                       | Top-up                            |
+| -------------------- | --------------------------------------------------------------------- | --------------------------------- |
+| Where they come from | Included in Essential, Plus and Max with an active, paid subscription | Bought by the workspace owner     |
+| How many             | See the table below                                                   | The pack you choose               |
+| Used                 | First                                                                 | When the monthly credits are gone |
+| Do they end?         | They start again on your billing day. Unused ones do not carry over   | They never expire                 |
+
+### Monthly credits of each plan
+
+| Plan      | AI credits each month | Questions   | Or summaries | Or scanned pages |
+| --------- | --------------------- | ----------- | ------------ | ---------------- |
+| Essential | 5,000                 | About 100   | About 100    | About 500        |
+| Plus      | 30,000                | About 600   | About 600    | About 3,000      |
+| Max       | 200,000               | About 4,000 | About 4,000  | About 20,000     |
+
+Each number is for using all credits of a month on that one thing, with documents of about 20 pages. Short documents need less, and very long ones need more. Syncing files with normal text needs hardly any credits: usually less than one for a document of 20 pages, rounded up once for each sync. A sync needs more credits in hand when it starts than it uses in the end, so read a very large scan in parts.
+
+The amounts are the same with monthly and yearly billing.
 
 The Free plan and trials, the Essential trial included, have no monthly credits and cannot use DocKosha AI. After a trial, DocKosha AI, the monthly credits and top-ups start with the first payment, which is usually collected about an hour after the trial ends.
 
-On a yearly plan the credits also start again every month, counted from the day the plan started. From the second period on, new monthly credits start on the billing day itself. If the payment for the new period fails, they end until it is paid.
+On a yearly plan the credits start again every month too, counted from the day the plan started. From the second period on, new monthly credits start on the billing day itself. If the payment for the new period fails, they end until it is paid.
 
 **Example.** You have 1,000 monthly credits left and a top-up of 5,000. A job costs 1,500 credits. It uses the 1,000 first and then 500 of the top-up. The activity shows both parts.
 
@@ -35,27 +47,11 @@ These cost nothing: turning DocKosha AI on, looking at the state of your files, 
 
 You pay for a suggestion when it is made, also if you reject it afterwards.
 
-## Approve your spending limit
+## Who can use the credits
 
-Each member approves how much DocKosha AI may spend for them in this workspace.
+Every member who can use DocKosha AI uses the credits of the workspace, and so does every [assistant they connect](/docs/guides/connect-an-assistant). There is no limit for a single member or assistant. DocKosha AI works until the credits are used up. Then new work is refused until there are credits again.
 
-1. Open **Settings → DocKosha AI** and find **Your spending limit**. DocKosha also asks when you start work and the limit is too low.
-2. Under **Your limit**, type an amount in US dollars. The text beside it says how many credits that is, for example _is about 5,000 AI credits_ for $5.
-3. Select **Approve**.
-4. To change it later, type another total under **Change it to** and select **Raise** or **Lower**. When it is used up, DocKosha also asks you in the chat.
-
-You then see how many credits are left of your limit and how many you have used.
-
-The limit is a total, not a monthly amount. It buys nothing. It only allows DocKosha AI to use credits the workspace already has. Only you can change your own limit.
-
-You can lower it to what is used and held now, but not below that. Work that already runs goes on.
-
-Two things do not count toward it:
-
-- **A sync of more than one file.** It shows its own price first, and you confirm that.
-- **A connected assistant.** Each connection has [its own limit](/docs/guides/connect-an-assistant).
-
-The owner cannot set a limit for another member.
+Work starts at once, without a question about its price. Only **a sync of more than one file** shows its highest price first, and starts when you confirm it.
 
 ## See what is left
 
@@ -88,7 +84,7 @@ When a file behind an answer has changed, the answer is removed. You still see y
 
 Only the workspace owner can do this, on a monthly or a yearly plan.
 
-1. Open **Settings → DocKosha AI**. The buttons below the balance show how many credits you get and the price you pay, for example **Add 10,000 credits · $10**.
+1. Open **Settings → DocKosha AI**. The buttons below the balance show how many credits you get and the price you pay.
 2. Choose one and pay.
 3. You come back to the same place. The credits are added when the payment is confirmed. This usually takes a few seconds.
 
@@ -114,6 +110,7 @@ A job that runs across the billing day is paid from the month in which it starte
 
 ## Related
 
+- [AI credits and plans](/docs/ai/credits-and-plans), the short overview
 - [Turn on DocKosha AI](/docs/guides/dockosha-ai)
 - [Ask, search and summarize](/docs/guides/ai-scan-and-ask)
 - [Plans and limits](/docs/how-it-works/plans-and-limits)

@@ -1,0 +1,69 @@
+---
+title: "Rate limits"
+description: "How many DocKosha API requests your plan allows each minute, how to read the limits in the answer, and how to wait and try again."
+---
+
+The API counts the requests of your workspace each minute. All keys count together, and so do [connected assistants](/docs/guides/connect-an-assistant).
+
+## Limits
+
+| What is counted                                                                | Name          | Essential | Plus | Max |
+| ------------------------------------------------------------------------------ | ------------- | --------- | ---- | --- |
+| Every request                                                                  | `general`     | 60        | 120  | 300 |
+| Starting and completing [uploads](/docs/api/reference/uploads)                 | `uploads`     | 20        | 40   | 100 |
+| [Getting the current file](/docs/api/reference/documents#get-the-current-file) | `content`     | 30        | 60   | 150 |
+| Reading [analytics](/docs/api/reference/analytics)                             | `analytics`   | 20        | 40   | 100 |
+| [Creating data rooms](/docs/api/reference/data-rooms#create-a-data-room)       | `room_create` | 10        | 10   | 10  |
+
+The numbers are requests per minute. An upload, for example, counts in `uploads` and in `general`.
+
+These numbers can change. [Capabilities](/docs/api/reference/capabilities) always shows the ones for your workspace.
+
+## Headers
+
+These headers show where you stand. If a request counts in two limits, they show the one with less left.
+
+| Header                | What it says                                                   |
+| --------------------- | -------------------------------------------------------------- |
+| `RateLimit-Limit`     | How many requests are allowed                                  |
+| `RateLimit-Remaining` | How many are left                                              |
+| `RateLimit-Reset`     | How many seconds until the count starts again                  |
+| `RateLimit-Policy`    | The limit and the time in seconds, such as `60;w=60`           |
+| `Retry-After`         | How many seconds to wait. Only when you should try again later |
+
+## When you reach a limit
+
+You get status `429`, and nothing is changed:
+
+```json
+{
+  "error": {
+    "code": "RATE_LIMITED",
+    "message": "Too many requests for this workspace. Retry after the time in Retry-After.",
+    "request_id": "req_0123456789abcdef0123456789abcdef",
+    "details": { "bucket": "general", "limit": 60, "window_seconds": 60 }
+  }
+}
+```
+
+`details.bucket` names the limit from the table above. Wait for the seconds in `Retry-After`, then send the request again:
+
+```js
+async function request(url, options, tries = 5) {
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await fetch(url, options);
+    const wait = Number(response.headers.get("Retry-After"));
+    const tryAgain = response.status === 429 || response.status === 503;
+    if (!tryAgain || attempt === tries) return response;
+    await new Promise((done) => setTimeout(done, (wait || 5) * 1000));
+  }
+}
+```
+
+For `POST` and `PATCH`, use this together with an [`Idempotency-Key`](/docs/api/idempotency), and keep the same key for all tries.
+
+## Stay below the limit
+
+- Ask for up to 200 items on a [page](/docs/api/pagination), so you need fewer requests.
+- [Read a data room with everything in it](/docs/api/reference/data-rooms#read-folders-and-documents-of-a-data-room) instead of asking for each folder.
+- Save the ids you need instead of looking them up again.

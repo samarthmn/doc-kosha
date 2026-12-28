@@ -7,10 +7,8 @@ import { PricingPageClient } from "@/components/marketing/pages/PricingPageClien
 import { getResolvedDisplayPrices } from "@/modules/billing/server/offers";
 import { getStripeMode } from "@/modules/billing/stripePriceIds";
 import { getFreePlanMarketingFacts } from "@/modules/billing/marketingFacts";
-import { PAID_FEATURE_KEYS } from "@/modules/billing/features";
-import { isPaidFeatureInstalled } from "@/modules/billing/installedFeatures";
-import { isPaidFeatureEnabled } from "@/modules/billing/server/featureAccess";
 import { clientEnv, serverEnv } from "@/lib/env";
+import { getOfferedPaidFeatures } from "./offeredPaidFeatures";
 
 export const dynamic = "force-dynamic";
 
@@ -43,13 +41,7 @@ const PricingPage: React.FC<PageProps<"/pricing">> = async () => {
   const initialPrices = await getResolvedDisplayPrices(
     getStripeMode(serverEnv.STRIPE_MODE),
   );
-  // Decided on the server for this build: a paid feature is listed only when
-  // its add-on is installed and its server switch is on for every workspace,
-  // so the standalone app claims none.
-  const installedPaidFeatures = PAID_FEATURE_KEYS.filter(
-    (feature) =>
-      isPaidFeatureInstalled(feature) && isPaidFeatureEnabled(feature),
-  );
+  const installedPaidFeatures = getOfferedPaidFeatures();
   const siteUrl = clientEnv.NEXT_PUBLIC_APP_URL.replace(/\/$/, "");
   const pricingJsonLd = {
     "@context": "https://schema.org",

@@ -1,0 +1,144 @@
+---
+title: "Folders"
+description: "Create, rename and move folders with the DocKosha API, in a data room or in the workspace documents."
+---
+
+A folder is in one data room or in the workspace documents, which are the files outside data rooms. It stays in that place: you can move it to another folder there, but not to another data room. A folder cannot be deleted through the API.
+
+To find the folders of a data room, [read its folders and documents](/docs/api/reference/data-rooms#read-folders-and-documents-of-a-data-room). There is no call that lists the folders of the workspace documents, so keep the `id` when you create one.
+
+## The folder object
+
+| Field              | Type         | What it is                                        |
+| ------------------ | ------------ | ------------------------------------------------- |
+| `id`               | uuid         | The id of the folder.                             |
+| `workspace_id`     | uuid         | The workspace it belongs to.                      |
+| `data_room_id`     | uuid or null | Its data room. `null` in the workspace documents. |
+| `parent_folder_id` | uuid or null | The folder it is in. `null` at the top level.     |
+| `name`             | string       | Its name.                                         |
+| `created_by`       | uuid         | The member who created it.                        |
+| `created_at`       | timestamp    | When it was created.                              |
+
+## Create a folder
+
+```http
+POST /api/v1/folders
+```
+
+**Scope:** `documents:write`
+
+Creates one folder. To create a data room with all its folders at once, use [Create a data room](/docs/api/reference/data-rooms#create-a-data-room).
+
+| Body field         | Type         | Required | What it is                                                                  |
+| ------------------ | ------------ | -------- | --------------------------------------------------------------------------- |
+| `name`             | string       | Yes      | The name, up to 120 characters, without `/` or `\`.                         |
+| `data_room_id`     | uuid or null | No       | The data room. Leave it out for the workspace documents.                    |
+| `parent_folder_id` | uuid or null | No       | The folder it goes into, in the same place. Leave it out for the top level. |
+
+```bash tab="cURL"
+curl -X POST "$DOCKOSHA_URL/api/v1/folders" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '{
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "name": "Finance"
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(`${process.env.DOCKOSHA_URL}/api/v1/folders`, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    "Content-Type": "application/json",
+    "Idempotency-Key": crypto.randomUUID(),
+  },
+  body: JSON.stringify({
+    data_room_id: "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    name: "Finance",
+  }),
+});
+const { folder } = await response.json();
+```
+
+The answer, with status `201`:
+
+```json
+{
+  "folder": {
+    "id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+    "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "parent_folder_id": null,
+    "name": "Finance",
+    "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+    "created_at": "2026-12-01T09:30:00.000Z"
+  }
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`, `INVALID_NAME`; 403 `FORBIDDEN`; 404 `NOT_FOUND`; 409 `FOLDER_NAME_TAKEN`, `DELETION_IN_PROGRESS`. See [errors](/docs/api/errors).
+
+## Rename or move a folder
+
+```http
+PATCH /api/v1/folders/{folderId}
+```
+
+**Scope:** `documents:write`
+
+Send a new name, a new parent folder or both.
+
+| Body field         | Type         | Required | What it is                                                                          |
+| ------------------ | ------------ | -------- | ----------------------------------------------------------------------------------- |
+| `name`             | string       | No       | The new name, up to 120 characters, without `/` or `\`.                             |
+| `parent_folder_id` | uuid or null | No       | The new parent folder, in the same place. `null` moves the folder to the top level. |
+
+If you send both, the folder is moved first and renamed second. If only the new name is refused, the folder has already moved. The error then says so with `details.applied`, and the old name stays.
+
+In a data room, [access rules](/docs/guides/access-lists) follow the folder. A move can change who sees what is inside.
+
+```bash tab="cURL"
+curl -X PATCH "$DOCKOSHA_URL/api/v1/folders/$FOLDER_ID" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Finance 2026"
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/folders/${folderId}`,
+  {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      name: "Finance 2026",
+    }),
+  },
+);
+const { folder } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "folder": {
+    "id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+    "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "parent_folder_id": null,
+    "name": "Finance 2026",
+    "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+    "created_at": "2026-12-01T09:30:00.000Z"
+  }
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`, `INVALID_NAME`, `INVALID_MOVE`; 403 `FORBIDDEN`; 409 `FOLDER_NAME_TAKEN`, `DELETION_IN_PROGRESS`. See [errors](/docs/api/errors).

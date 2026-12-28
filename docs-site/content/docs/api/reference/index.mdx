@@ -1,0 +1,86 @@
+---
+title: "API reference"
+description: "Every call of the DocKosha REST API with its method, path and scope, and the OpenAPI file for your own tools."
+---
+
+All paths start with `https://<your DocKosha address>/api/v1`. The examples use the variables `DOCKOSHA_URL` and `DOCKOSHA_API_KEY` from the [quickstart](/docs/api/quickstart).
+
+## Capabilities
+
+| Call                                                                              | Method and path     | Scope   |
+| --------------------------------------------------------------------------------- | ------------------- | ------- |
+| [Read what a key may do](/docs/api/reference/capabilities#read-what-a-key-may-do) | `GET /capabilities` | any key |
+
+## Data rooms
+
+| Call                                                                                                                  | Method and path            | Scope          |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------- | -------------- |
+| [List data rooms](/docs/api/reference/data-rooms#list-data-rooms)                                                     | `GET /rooms`               | `rooms:read`   |
+| [Create a data room](/docs/api/reference/data-rooms#create-a-data-room)                                               | `POST /rooms`              | `rooms:create` |
+| [Read a data room](/docs/api/reference/data-rooms#read-a-data-room)                                                   | `GET /rooms/{roomId}`      | `rooms:read`   |
+| [Change a data room](/docs/api/reference/data-rooms#change-a-data-room)                                               | `PATCH /rooms/{roomId}`    | `rooms:write`  |
+| [Read folders and documents of a data room](/docs/api/reference/data-rooms#read-folders-and-documents-of-a-data-room) | `GET /rooms/{roomId}/tree` | `rooms:read`   |
+
+## Folders
+
+| Call                                                                           | Method and path             | Scope             |
+| ------------------------------------------------------------------------------ | --------------------------- | ----------------- |
+| [Create a folder](/docs/api/reference/folders#create-a-folder)                 | `POST /folders`             | `documents:write` |
+| [Rename or move a folder](/docs/api/reference/folders#rename-or-move-a-folder) | `PATCH /folders/{folderId}` | `documents:write` |
+
+## Documents
+
+| Call                                                                                 | Method and path                        | Scope             |
+| ------------------------------------------------------------------------------------ | -------------------------------------- | ----------------- |
+| [List documents](/docs/api/reference/documents#list-documents)                       | `GET /documents`                       | `documents:read`  |
+| [Read a document](/docs/api/reference/documents#read-a-document)                     | `GET /documents/{documentId}`          | `documents:read`  |
+| [Rename or move a document](/docs/api/reference/documents#rename-or-move-a-document) | `PATCH /documents/{documentId}`        | `documents:write` |
+| [List versions](/docs/api/reference/documents#list-versions)                         | `GET /documents/{documentId}/versions` | `documents:read`  |
+| [Get the current file](/docs/api/reference/documents#get-the-current-file)           | `GET /documents/{documentId}/content`  | `documents:read`  |
+
+## Uploads
+
+| Call                                                                 | Method and path                     | Scope             |
+| -------------------------------------------------------------------- | ----------------------------------- | ----------------- |
+| [Start an upload](/docs/api/reference/uploads#start-an-upload)       | `POST /uploads`                     | `documents:write` |
+| [Complete an upload](/docs/api/reference/uploads#complete-an-upload) | `POST /uploads/{uploadId}/complete` | `documents:write` |
+
+## Sharing links
+
+| Call                                                       | Method and path                | Scope         |
+| ---------------------------------------------------------- | ------------------------------ | ------------- |
+| [List links](/docs/api/reference/links#list-links)         | `GET /links`                   | `links:read`  |
+| [Create a link](/docs/api/reference/links#create-a-link)   | `POST /links`                  | `links:write` |
+| [Read a link](/docs/api/reference/links#read-a-link)       | `GET /links/{linkId}`          | `links:read`  |
+| [Change a link](/docs/api/reference/links#change-a-link)   | `PATCH /links/{linkId}`        | `links:write` |
+| [Disable a link](/docs/api/reference/links#disable-a-link) | `POST /links/{linkId}/disable` | `links:write` |
+
+## Link access
+
+| Call                                                                       | Method and path                           | Scope          |
+| -------------------------------------------------------------------------- | ----------------------------------------- | -------------- |
+| [Read access rules](/docs/api/reference/link-access#read-access-rules)     | `GET /links/{linkId}/access`              | `access:read`  |
+| [Add access rules](/docs/api/reference/link-access#add-access-rules)       | `POST /links/{linkId}/access/grants`      | `access:write` |
+| [Remove access rules](/docs/api/reference/link-access#remove-access-rules) | `POST /links/{linkId}/access/revocations` | `access:write` |
+
+## Analytics
+
+| Call                                                                     | Method and path                                   | Scope            |
+| ------------------------------------------------------------------------ | ------------------------------------------------- | ---------------- |
+| [Data room analytics](/docs/api/reference/analytics#data-room-analytics) | `GET /analytics/rooms/{roomId}`                   | `analytics:read` |
+| [Document analytics](/docs/api/reference/analytics#document-analytics)   | `GET /analytics/documents/{documentId}`           | `analytics:read` |
+| [Document visitors](/docs/api/reference/analytics#document-visitors)     | `GET /analytics/documents/{documentId}/visitors`  | `analytics:read` |
+| [Time per page](/docs/api/reference/analytics#time-per-page)             | `GET /analytics/documents/{documentId}/pages`     | `analytics:read` |
+| [Document downloads](/docs/api/reference/analytics#document-downloads)   | `GET /analytics/documents/{documentId}/downloads` | `analytics:read` |
+
+## OpenAPI file
+
+The whole API is also described in an OpenAPI 3.1 file. Tools such as Postman or a code generator can read it. You can download it with any valid key:
+
+```bash
+curl "$DOCKOSHA_URL/api/v1/openapi.json" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -o dockosha-openapi.json
+```
+
+The file gives the address of the API as `/api/v1`. In your tool, set the full address: `https://<your DocKosha address>/api/v1`.
