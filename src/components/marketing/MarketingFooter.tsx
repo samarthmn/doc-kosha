@@ -32,7 +32,7 @@ const MarketingFooter: React.FC = () => {
               ["/docyantra", "DocYantra engine"],
               ["/blog/dockosha-open-source", "Open-source announcement"],
               ["/features", "Features"],
-              ["https://docs.dockosha.com", "Docs"],
+              ["/docs", "Docs"],
               ["/secure-document-sharing", "Secure Sharing"],
               ["/dockosha-facts", "DocKosha Facts"],
               ["/security", "Security"],

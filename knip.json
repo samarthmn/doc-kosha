@@ -11,7 +11,8 @@
     "src/extensions/client.tsx",
     "src/extensions/none/*.ts",
     "tests/fixtures/sample-addon/src/*.{ts,tsx}",
-    "tests/fixtures/sample-addon/prebuilt/*.js"
+    "tests/fixtures/sample-addon/prebuilt/*.js",
+    "source.config.ts"
   ],
   "project": [
     "src/**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",

@@ -1,0 +1,10 @@
+/* Styles of the help pages. The app's globals.css already brings Tailwind's
+   base styles and the theme values, so this file only reads the theme and adds
+   the utilities the docs components use, in the app's own colours. */
+@import "tailwindcss/theme" layer(theme) theme(reference);
+@import "tailwindcss/utilities" layer(utilities) source(none);
+@import "fumadocs-ui/css/shadcn.css";
+@import "fumadocs-ui/css/preset.css";
+
+@source "./";
+@source "../../../.source";

@@ -1,7 +1,8 @@
 import { docs } from "collections/server";
 import { loader } from "fumadocs-core/source";
 
-export const source = loader({
+/** Every help page under /docs, and the tree for its sidebar. */
+export const docsSource = loader({
   baseUrl: "/docs",
   source: docs.toFumadocsSource(),
 });

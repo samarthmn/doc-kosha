@@ -89,4 +89,4 @@ These are estimates. A short file uses less and a very long one uses more. In re
 
 It depends. The workspace owner has to turn it on, it is not on by default, and when you use it the text it needs goes to an AI provider, which is OpenAI. If your documents are not allowed to go there then just leave it off, everything else in DocKosha works the same without it. But if you spend a lot of time looking for one line in a pile of files, then I think it is worth trying on a small data room first, with a question where you already know the answer. That is the best way to see if you can trust it.
 
-[See what is in each plan](/pricing) · [Read the DocKosha AI docs](https://docs.dockosha.com/docs/ai) · [Connect an assistant](https://docs.dockosha.com/docs/mcp)
+[See what is in each plan](/pricing) · [Read the DocKosha AI docs](/docs/ai) · [Connect an assistant](/docs/mcp)

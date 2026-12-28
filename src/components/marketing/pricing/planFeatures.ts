@@ -61,7 +61,7 @@ type FeatureCopy = Omit<PlanFeature, "values" | "docsHref"> & {
   docs?: string;
 };
 
-const DOCS_URL = "https://docs.dockosha.com/docs";
+const DOCS_URL = "/docs";
 
 const YES: PlanValue = { included: true };
 const NO: PlanValue = { included: false };
