@@ -1,0 +1,271 @@
+---
+title: "Link access"
+description: "Read and change who may open a DocKosha sharing link with the API: allowed and blocked emails and groups, for a link, a folder or a document."
+---
+
+Each link has rules about who may open it. You can allow or block email addresses and [user groups](/docs/guides/user-groups). For a link to a data room, you can also allow people for the whole room, one folder or one document. The guide [Room, folder, and document access lists](/docs/guides/access-lists) explains how the rules work together.
+
+These rules are about the viewers of a link. Which **members** of your workspace can open a data room is set by the workspace owner in the app, not through the API.
+
+## The access rule
+
+You add and remove rules with a list called `entries`. Each entry has these fields:
+
+| Field     | Type   | What it is                                                                                          |
+| --------- | ------ | --------------------------------------------------------------------------------------------------- |
+| `list`    | string | `allow` or `block`. `block` works only with the scope `link`.                                       |
+| `scope`   | object | Where the rule counts. See the table below.                                                         |
+| `subject` | object | Who it is about: `{ "kind": "email", "email": "..." }` or `{ "kind": "group", "group_id": "..." }`. |
+
+| `scope`                                        | The rule counts for                                 |
+| ---------------------------------------------- | --------------------------------------------------- |
+| `{ "kind": "link" }`                           | The link as a whole. Works for every link.          |
+| `{ "kind": "room" }`                           | The whole data room. Only for links to a data room. |
+| `{ "kind": "folder", "folder_id": "..." }`     | One folder. Only for links to a data room.          |
+| `{ "kind": "document", "document_id": "..." }` | One document. Only for links to a data room.        |
+
+## Read access rules
+
+```http
+GET /api/v1/links/{linkId}/access
+```
+
+**Scope:** `access:read`
+
+Reads all rules of a link. The members of a group are not listed.
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/links/$LINK_ID/access" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/links/${linkId}/access`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const rules = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "link_id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+  "kind": "data_room",
+  "allowed": {
+    "emails": ["alice@example.com"],
+    "group_ids": []
+  },
+  "blocked": {
+    "emails": [],
+    "group_ids": []
+  },
+  "room": {
+    "emails": [],
+    "group_ids": []
+  },
+  "folders": [
+    {
+      "folder_id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+      "emails": [],
+      "group_ids": ["68f1c0a7-d3e5-4b29-8764-fa5c1d90e3b8"]
+    }
+  ],
+  "documents": []
+}
+```
+
+For a link to a document, `kind` is `document`, and there are only `allowed` and `blocked`.
+
+## Add access rules
+
+```http
+POST /api/v1/links/{linkId}/access/grants
+```
+
+**Scope:** `access:write`
+
+Adds up to 100 rules. If one of them is not valid, none is added. The same email cannot be allowed and blocked. Changes count from the next visit of a viewer.
+
+| Body field | Type  | Required | What it is                                 |
+| ---------- | ----- | -------- | ------------------------------------------ |
+| `entries`  | array | Yes      | 1 to 100 [access rules](#the-access-rule). |
+
+```bash tab="cURL"
+curl -X POST "$DOCKOSHA_URL/api/v1/links/$LINK_ID/access/grants" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "entries": [
+      {
+        "list": "allow",
+        "scope": {
+          "kind": "link"
+        },
+        "subject": {
+          "kind": "email",
+          "email": "bob@example.com"
+        }
+      }
+    ]
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/links/${linkId}/access/grants`,
+  {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      entries: [
+        {
+          list: "allow",
+          scope: {
+            kind: "link",
+          },
+          subject: {
+            kind: "email",
+            email: "bob@example.com",
+          },
+        },
+      ],
+    }),
+  },
+);
+const rules = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "link_id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+  "kind": "data_room",
+  "allowed": {
+    "emails": ["alice@example.com", "bob@example.com"],
+    "group_ids": []
+  },
+  "blocked": {
+    "emails": [],
+    "group_ids": []
+  },
+  "room": {
+    "emails": [],
+    "group_ids": []
+  },
+  "folders": [
+    {
+      "folder_id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+      "emails": [],
+      "group_ids": ["68f1c0a7-d3e5-4b29-8764-fa5c1d90e3b8"]
+    }
+  ],
+  "documents": []
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`, `INVALID_ENTRY`, `INVALID_SCOPE`, `TARGET_NOT_FOUND`, `GROUP_NOT_FOUND`; 403 `FORBIDDEN`; 409 `OVERLAPPING_RULES`. See [errors](/docs/api/errors).
+
+## Remove access rules
+
+```http
+POST /api/v1/links/{linkId}/access/revocations
+```
+
+**Scope:** `access:write`
+
+Removes up to 100 rules, all of them or none. Changes count from the next visit of a viewer.
+
+| Body field | Type  | Required | What it is                                 |
+| ---------- | ----- | -------- | ------------------------------------------ |
+| `entries`  | array | Yes      | 1 to 100 [access rules](#the-access-rule). |
+
+Some removals make a link easier to open and need the scope `links:gates` as well: removing a `block` rule, the last entry of the allow list, or the last rule for the data room, its folders or its documents.
+
+```bash tab="cURL"
+curl -X POST "$DOCKOSHA_URL/api/v1/links/$LINK_ID/access/revocations" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "entries": [
+      {
+        "list": "allow",
+        "scope": {
+          "kind": "link"
+        },
+        "subject": {
+          "kind": "email",
+          "email": "bob@example.com"
+        }
+      }
+    ]
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/links/${linkId}/access/revocations`,
+  {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      entries: [
+        {
+          list: "allow",
+          scope: {
+            kind: "link",
+          },
+          subject: {
+            kind: "email",
+            email: "bob@example.com",
+          },
+        },
+      ],
+    }),
+  },
+);
+const rules = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "link_id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+  "kind": "data_room",
+  "allowed": {
+    "emails": ["alice@example.com"],
+    "group_ids": []
+  },
+  "blocked": {
+    "emails": [],
+    "group_ids": []
+  },
+  "room": {
+    "emails": [],
+    "group_ids": []
+  },
+  "folders": [
+    {
+      "folder_id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+      "emails": [],
+      "group_ids": ["68f1c0a7-d3e5-4b29-8764-fa5c1d90e3b8"]
+    }
+  ],
+  "documents": []
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`, `INVALID_ENTRY`, `INVALID_SCOPE`, `TARGET_NOT_FOUND`, `GROUP_NOT_FOUND`; 403 `FORBIDDEN`, `WEAKENING_NOT_ALLOWED`; 409 `OVERLAPPING_RULES`. See [errors](/docs/api/errors).

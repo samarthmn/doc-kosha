@@ -1,0 +1,14 @@
+{
+  "title": "API reference",
+  "pages": [
+    "index",
+    "capabilities",
+    "data-rooms",
+    "folders",
+    "documents",
+    "uploads",
+    "links",
+    "link-access",
+    "analytics"
+  ]
+}

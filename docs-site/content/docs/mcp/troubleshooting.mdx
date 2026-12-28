@@ -1,0 +1,67 @@
+---
+title: "MCP troubleshooting"
+description: "Fix a connected assistant that cannot sign in, finds no data rooms, misses a right, waits for a sync or has run out of AI credits."
+---
+
+Most refusals reach you as a sentence from your assistant. Some assistants also show the code.
+
+## Connecting
+
+| What you see                                    | What to do                                                                                                                |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| No tab **Connected assistants** in the settings | They are not part of this DocKosha installation                                                                           |
+| **Connecting assistants needs a paid plan**     | The workspace needs an active, paid Essential, Plus or Max subscription. Trials do not include it                         |
+| **Not turned on** or **Not set up yet**         | Connected assistants are not available for this workspace or installation now. Another plan does not change this          |
+| **No workspace can connect an assistant**       | You signed in with an account whose workspaces do not have them. Check that it is the right account                       |
+| The sign-in is not known, or has expired        | Start again from your assistant, and finish in the same browser within 30 minutes                                         |
+| You cannot tick **Create data rooms**           | Choose **All data rooms** first. You also need the right to create data rooms yourself                                    |
+| You have 20 connections already                 | Disconnect one that you no longer use                                                                                     |
+| The assistant does not accept the address       | Copy it again from the settings, without a space or a slash at the end. Choose HTTP and OAuth, and leave the secret empty |
+
+## The connection stopped
+
+| Code               | What happened                                                                  | What to do                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `CONNECTION_ENDED` | The 30 days are over, or the connection is not accepted any more               | Select **Renew** in **Settings → Connected assistants**. If it is not listed, connect again |
+| `CONNECTION_OFF`   | The plan has ended, a payment is late, or assistants are off for the workspace | The connection works again when the plan is active and paid, if it has not ended by then    |
+
+## A tool is refused
+
+| Code                 | What happened                                                                               | What to do                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `INSUFFICIENT_SCOPE` | The connection does not have the right for this                                             | Disconnect it and connect again [with that right](/docs/mcp/rooms-and-rights)                  |
+| `NOT_FOUND`          | The data room, folder or file is gone, or the connection does not reach it                  | Check the name and the data rooms you chose                                                    |
+| `NOT_PERMITTED`      | An AI tool may not work here: the place, one of the rights or the kind of file does not fit | See [which AI tools need two rights](/docs/mcp/rooms-and-rights#some-ai-tools-need-two-rights) |
+| `OUTCOME_UNKNOWN`    | It is not certain that a change was made                                                    | Look in DocKosha first. Ask for the change again only if it is missing                         |
+| `NO_ANSWER`          | DocKosha did not answer                                                                     | Try again in a minute                                                                          |
+
+A refusal for too many requests says how long to wait. The read and change tools share the [limit per minute](/docs/guides/api-keys#rate-limits) with the API keys of the workspace.
+
+## AI work
+
+| Code                              | What happened                                                    | What to do                                                                                       |
+| --------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `AI_OFF`                          | The owner has turned DocKosha AI off                             | Ask the workspace owner to [turn it on](/docs/guides/dockosha-ai). The other tools still work    |
+| `NOT_SCANNED`                     | The files were not synced yet                                    | Ask the assistant to sync them. It shows you the highest price first                             |
+| `EMPTY_SCOPE`                     | There is no file here that the connection can read               | Check the place and the kinds of files                                                           |
+| `INSUFFICIENT_CREDITS`            | The workspace has too few AI credits. Nothing was charged        | The owner can [add credits](/docs/guides/ai-credits#add-credits), or you wait for the next month |
+| `ESTIMATE_EXPIRED`                | The price of the sync is more than a day old                     | Ask for a new one                                                                                |
+| `APPROVAL_TOO_LOW`                | The price of the sync has changed                                | Look at the new price, then start the sync with it                                               |
+| `TOO_MANY_JOBS`, `TOO_MANY_SCANS` | Too much AI work is unfinished in the workspace                  | Wait until some of it ends, or stop a sync                                                       |
+| `DAILY_LIMIT_REACHED`             | The service has reached its limit for today. Nothing was charged | Try again tomorrow                                                                               |
+
+## The answer is not what you expected
+
+- **The assistant does not use DocKosha.** Name DocKosha and the data room in your prompt. In ChatGPT, type `@` and choose it in a new chat.
+- **A tool is missing.** The assistant lists only tools for which it has the right. After you connected again with more rights, start a new chat.
+- **A file is missing in the answer.** It may be new, changed or unreadable. The tab **Files** in DocKosha AI shows the reason.
+- **The assistant says something without a source.** Ask for the file, the page and the exact words, and open the page.
+
+## Still stuck?
+
+Write to [support@dockosha.com](mailto:support@dockosha.com). Say which assistant you use, what you asked, the time and the code. Leave out the contents of your documents.
+
+## Related
+
+- [Set up your assistant](/docs/mcp/set-up)
+- [Troubleshooting](/docs/reference/troubleshooting)

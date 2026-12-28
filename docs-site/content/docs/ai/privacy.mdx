@@ -1,0 +1,55 @@
+---
+title: "Privacy and data"
+description: "What DocKosha AI sends to OpenAI for each feature, what it stores and for how long, who can read your questions, and how to stop it."
+---
+
+DocKosha AI is off until the workspace owner turns it on. After that, content leaves DocKosha only when a member or a connected assistant asks for something.
+
+## What goes to the provider
+
+The provider is OpenAI. DocKosha asks it not to store the requests. OpenAI may still keep content for up to 30 days to check for abuse.
+
+| Feature                        | What is sent                                                                                       |
+| ------------------------------ | -------------------------------------------------------------------------------------------------- |
+| **Sync**                       | The text of your pages. Scanned pages and pictures go as pictures                                  |
+| **Ask, Search, Summarize**     | What you type, file names, and the text that is needed. For a follow-up, earlier turns of the chat |
+| **Plan a data room**           | Your description                                                                                   |
+| **Organize files and folders** | The first pages of each file, and the names of files and folders                                   |
+| **Insights**                   | File names, days, pages and times. No names or email addresses of visitors                         |
+| **Redaction**                  | The text of the document, with the sensitive details in it                                         |
+
+If a document must not go to an outside provider, do not use DocKosha AI on it. To be sure that nobody does, leave DocKosha AI off for the workspace.
+
+## With a connected assistant
+
+An assistant such as ChatGPT or Claude receives answers, summaries and quotes from your documents. They then go to the company that runs the assistant, under its rules. This comes on top of what goes to OpenAI for the AI work. See [Security](/docs/mcp/security).
+
+## What is stored, and for how long
+
+DocKosha AI stores the text it has read, the data it needs for search, your questions, the answers, and the names of your chats.
+
+- **A file is replaced, redacted or deleted:** its stored text and the answers from it are deleted.
+- **You delete a chat:** its questions and answers are deleted for good.
+- **The owner turns DocKosha AI off:** results are hidden, and come back when it is turned on again.
+- **The paid plan ends:** results are hidden at once and deleted 30 days later.
+- **The workspace is deleted:** they are deleted with it. The record of credit payments stays.
+
+All cases are listed in [What happens to your documents](/docs/guides/dockosha-ai#what-happens-to-your-documents).
+
+## Who can read what
+
+Only you can read your questions and answers. Other members, the workspace owner included, see that you used DocKosha AI, for which kind of work, when, and how many credits it used. They see the name of the file or data room only if they can open it.
+
+The [audit log](/docs/guides/audit-log) records AI work and who asked for it, never the question or the answer.
+
+## Stop it
+
+- **For everybody:** the owner selects **Turn off** in **Settings → DocKosha AI**.
+- **For one assistant:** select **Disconnect** in **Settings → Connected assistants**.
+
+What was already sent to OpenAI or to an assistant cannot be taken back.
+
+## Related
+
+- [Turn on DocKosha AI](/docs/guides/dockosha-ai)
+- [Privacy and analytics boundaries](/docs/how-it-works/privacy-and-analytics)

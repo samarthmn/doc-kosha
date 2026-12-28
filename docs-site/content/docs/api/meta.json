@@ -1,0 +1,13 @@
+{
+  "title": "API",
+  "pages": [
+    "index",
+    "quickstart",
+    "authentication",
+    "errors",
+    "pagination",
+    "rate-limits",
+    "idempotency",
+    "reference"
+  ]
+}

@@ -1,0 +1,86 @@
+---
+title: "MCP tools"
+description: "Reference of all 29 tools of the DocKosha MCP server: what each one does, the right it needs, whether it changes something, and whether it uses AI credits."
+---
+
+You do not call these tools yourself. You ask in your own words, and the assistant chooses. The names help when you read what it did, or when you allow single tools in its settings.
+
+An assistant sees only the tools that fit the [rights you gave it](/docs/mcp/rooms-and-rights).
+
+## Read
+
+These tools change nothing and use no AI credits.
+
+| Tool                              | What it does                                                            | Right                  |
+| --------------------------------- | ----------------------------------------------------------------------- | ---------------------- |
+| `dockosha_get_capabilities`       | Shows the rights, data rooms and limits of the connection, and the plan | None                   |
+| `dockosha_list_rooms`             | Lists the data rooms it reaches                                         | **Read data rooms**    |
+| `dockosha_get_room`               | Shows the name, description and state of a data room                    | **Read data rooms**    |
+| `dockosha_get_room_tree`          | Lists all folders and documents of a data room                          | **Read data rooms**    |
+| `dockosha_list_documents`         | Lists documents of a data room or of the workspace documents            | **Read documents**     |
+| `dockosha_get_document`           | Shows title, type, size, pages, folder and version. Not the text        | **Read documents**     |
+| `dockosha_list_document_versions` | Lists the versions of a document with dates and sizes. Not the files    | **Read documents**     |
+| `dockosha_list_links`             | Lists sharing links and how they are protected                          | **Read sharing links** |
+| `dockosha_get_link`               | Shows the settings of a link. Never its password or who may open it     | **Read sharing links** |
+| `dockosha_get_room_analytics`     | Shows views, number of viewers, downloads and time for a data room      | **Read analytics**     |
+| `dockosha_get_document_analytics` | Shows the same for a document, in all and for each link                 | **Read analytics**     |
+| `dockosha_get_document_pages`     | Shows how long each page was read                                       | **Read analytics**     |
+| `dockosha_get_document_downloads` | Shows how often a document was downloaded                               | **Read analytics**     |
+
+## Change
+
+These tools change your workspace at once. They use no AI credits, and none of them deletes anything.
+
+| Tool                       | What it does                                                       | Right                                          |
+| -------------------------- | ------------------------------------------------------------------ | ---------------------------------------------- |
+| `dockosha_create_room`     | Creates a data room, with empty folders if wanted                  | **Create data rooms**, with **All data rooms** |
+| `dockosha_update_room`     | Renames a data room                                                | **Rename data rooms**                          |
+| `dockosha_create_folder`   | Creates an empty folder                                            | **Create folders, rename and move files**      |
+| `dockosha_update_folder`   | Renames a folder, or moves it inside its data room                 | **Create folders, rename and move files**      |
+| `dockosha_update_document` | Renames a document, or moves it to another folder of its data room | **Create folders, rename and move files**      |
+
+A rename and a move are two calls. Nothing can be moved to another data room.
+
+## DocKosha AI
+
+All of these need **Use DocKosha AI**. The table names the rights they need as well. DocKosha AI has to be [turned on](/docs/guides/dockosha-ai).
+
+| Tool                             | What it does                                                                        | Also needs                                                       | AI credits |
+| -------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------- |
+| `dockosha_ai_scan`               | Works out the highest price of a sync. Starts nothing                               | **Read documents**                                               | No         |
+| `dockosha_ai_start_scan`         | Starts that sync, or lets a paused one go on                                        | **Read documents**                                               | Yes        |
+| `dockosha_ai_ask`                | Answers a question, with file, page and exact words                                 | **Read documents**                                               | Yes        |
+| `dockosha_ai_summarize`          | Summarizes a document, folder, data room or the workspace documents                 | **Read documents**                                               | Yes        |
+| `dockosha_ai_search`             | Finds passages by meaning. 10 at first, up to 50                                    | **Read documents**                                               | Yes        |
+| `dockosha_ai_propose_room`       | Plans a name and folders for a data room. Creates nothing                           | **Create data rooms**, with **All data rooms**                   | Yes        |
+| `dockosha_ai_organize`           | Suggests names and folders for files. Changes nothing                               | **Read documents** and **Create folders, rename and move files** | Yes        |
+| `dockosha_ai_explain_visits`     | Explains repeat visits, pages and time, without names of visitors. 90 days at first | **Read analytics**                                               | Yes        |
+| `dockosha_ai_suggest_redactions` | Puts suggestions into the review in DocKosha. Removes nothing                       | **Read documents** and **Create folders, rename and move files** | Yes        |
+| `dockosha_ai_get_result`         | Waits for longer work and gets its result                                           | None                                                             | No         |
+| `dockosha_ai_stop`               | Stops work that this connection started                                             | None                                                             | No         |
+
+Some of them also depend on your own rights. For suggestions of names, folders and redactions you need edit rights on the files.
+
+### Good to know
+
+- **"Scan" means sync.** Files have to be synced before an assistant can ask, search or summarize. It gets the highest price first and is told to show it to you before it starts.
+- **A stopped sync** keeps its finished files, and you pay for those.
+- **Each question stands alone.** The assistant sends a complete question. Your chats in DocKosha are not visible to it.
+- **Longer work** goes on in the background. The assistant asks for the result later and does not pay for it twice.
+- **Redaction suggestions** wait in the [review](/docs/guides/ai-redaction). The assistant learns how many places were marked, not what they say.
+
+## Limits
+
+| Limit                                 | Value                                                                              |
+| ------------------------------------- | ---------------------------------------------------------------------------------- |
+| Messages of one connection            | 120 per minute                                                                     |
+| Read and change tools                 | Count in the [limit per minute](/docs/guides/api-keys#rate-limits) of the REST API |
+| Entries in one list                   | 50 at first, up to 200. The assistant can ask for more parts                       |
+| Length of a question or a description | 10,000 characters                                                                  |
+| Length of a search                    | 1,000 characters                                                                   |
+| Files chosen for one organize request | 200                                                                                |
+
+## Related
+
+- [Example prompts](/docs/mcp/example-prompts)
+- [AI credits and plans](/docs/ai/credits-and-plans)

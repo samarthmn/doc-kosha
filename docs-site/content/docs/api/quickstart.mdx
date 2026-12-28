@@ -1,0 +1,134 @@
+---
+title: "API quickstart"
+description: "Make your first DocKosha API request in a few minutes: create a key, check it, and list your data rooms and documents with curl or JavaScript."
+---
+
+You need a workspace on Essential, Plus or Max with a paid subscription, and you must be its owner. Trials do not include the API.
+
+## 1. Create a key
+
+1. In DocKosha, open **Settings → API keys** and select **Create key**.
+2. Give it a name. Keep the read permissions, which are ticked already.
+3. Under **Where the key works**, choose **All data rooms**.
+4. Select **Create key** and copy the key. **It is shown only once.**
+
+The guide [API keys](/docs/guides/api-keys) explains every choice.
+
+## 2. Save the address and the key
+
+Put both into variables, so you do not have to repeat them. All examples in these docs use these two names.
+
+```bash
+export DOCKOSHA_URL="https://<your DocKosha address>"
+export DOCKOSHA_API_KEY="<your API key>"
+```
+
+Use the address where you sign in, without a `/` at the end.
+
+<Callout type="warn" title="Keep the key secret">
+
+Use the key only on your own computer or server. Never put it into a website, a mobile app or a public repository. If it gets out, [revoke it](/docs/guides/api-keys#revoke-a-key).
+
+</Callout>
+
+## 3. Check the key
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/capabilities" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/capabilities`,
+  { headers: { Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}` } },
+);
+console.log(response.status, await response.json());
+```
+
+Status `200` means that the key works. The answer shows [what it may do](/docs/api/reference/capabilities). If you get `401`, check that you copied the whole key.
+
+## 4. List your data rooms
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/rooms" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(`${process.env.DOCKOSHA_URL}/api/v1/rooms`, {
+  headers: { Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}` },
+});
+const { data } = await response.json();
+for (const room of data) console.log(room.id, room.name);
+```
+
+```json title="Answer"
+{
+  "data": [
+    {
+      "id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+      "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+      "name": "Series A",
+      "description": "Documents for investors",
+      "is_disabled": false,
+      "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+      "created_at": "2026-12-01T09:30:00.000Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+## 5. List the documents of a data room
+
+Copy the `id` of a data room from the last answer.
+
+```bash
+export ROOM_ID="<the id of a data room>"
+
+curl "$DOCKOSHA_URL/api/v1/documents?data_room_id=$ROOM_ID" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+## A small script
+
+This script prints every data room with its documents. It needs Node.js 18 or newer and nothing else. Save it as `list.mjs` and run `node list.mjs`.
+
+```js title="list.mjs"
+const api = `${process.env.DOCKOSHA_URL}/api/v1`;
+
+async function* readAll(path, query = {}) {
+  let cursor = null;
+  do {
+    const search = new URLSearchParams(query);
+    if (cursor) search.set("cursor", cursor);
+    const response = await fetch(`${api}${path}?${search}`, {
+      headers: { Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}` },
+    });
+    const answer = await response.json();
+    if (!response.ok) {
+      throw new Error(`${answer.error.code} (${answer.error.request_id})`);
+    }
+    yield* answer.data;
+    cursor = answer.next_cursor;
+  } while (cursor);
+}
+
+for await (const room of readAll("/rooms")) {
+  console.log(room.name);
+  for await (const document of readAll("/documents", {
+    data_room_id: room.id,
+  })) {
+    console.log(`  ${document.title}`);
+  }
+}
+```
+
+With many data rooms, you may reach the [rate limit](/docs/api/rate-limits). That page shows how to wait and try again.
+
+## Next steps
+
+- [Upload a file](/docs/api/reference/uploads). The key needs **Change documents** for this.
+- [Create a sharing link](/docs/api/reference/links#create-a-link). The key needs **Change sharing links**.
+- [See all calls](/docs/api/reference)

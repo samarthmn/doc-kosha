@@ -3,6 +3,9 @@
   "pages": [
     "getting-started",
     "guides",
+    "ai",
+    "mcp",
+    "api",
     "how-it-works",
     "self-hosting",
     "reference"

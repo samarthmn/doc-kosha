@@ -1,0 +1,13 @@
+{
+  "title": "MCP",
+  "pages": [
+    "index",
+    "set-up",
+    "rooms-and-rights",
+    "tools",
+    "example-prompts",
+    "security",
+    "troubleshooting",
+    "[Short guide: connect an assistant](/docs/guides/connect-an-assistant)"
+  ]
+}

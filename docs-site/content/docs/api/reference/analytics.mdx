@@ -1,0 +1,319 @@
+---
+title: "Analytics"
+description: "Read views, visitors, time per page and downloads of documents and data rooms with the DocKosha API."
+---
+
+These are the same numbers as on the [analytics](/docs/guides/analytics) screens of the app. Bots are not counted.
+
+## The answer
+
+| Field            | Type                  | What it is                                                                            |
+| ---------------- | --------------------- | ------------------------------------------------------------------------------------- |
+| `data_available` | boolean               | False if there is nothing for this period. `data` is then `null`, not a row of zeros. |
+| `period`         | object                | The days that were counted, `from` and `to`. `to` is `null` if you did not send it.   |
+| `data`           | object, array or null | The numbers.                                                                          |
+
+- **Whole days.** Analytics are kept for whole days in UTC. If `from` or `to` is in the middle of a day, that whole day is counted.
+- **365 days.** Older analytics are not kept.
+- **Which links count.** The numbers of a document count its own links. If it is in a data room, they count the links of the data room too.
+- **Times** such as `time_ms` are in milliseconds.
+
+## Data room analytics
+
+```http
+GET /api/v1/analytics/rooms/{roomId}
+```
+
+**Scope:** `analytics:read` · **Extra rate limit:** [`analytics`](/docs/api/rate-limits)
+
+Views, unique views, downloads and time for one data room.
+
+| Query parameter | Type      | What it does                                                                      |
+| --------------- | --------- | --------------------------------------------------------------------------------- |
+| `from`          | timestamp | The first day to count. Leave it out to start as early as possible.               |
+| `to`            | timestamp | The end of the period. It is not counted itself. Leave it out to count up to now. |
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/analytics/rooms/$ROOM_ID?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/analytics/rooms/${roomId}?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { data_available, period, data } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "data_available": true,
+  "period": {
+    "from": "2026-12-01T00:00:00.000Z",
+    "to": "2027-01-01T00:00:00.000Z"
+  },
+  "data": {
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "views": 42,
+    "unique_views": 17,
+    "downloads": 5,
+    "time_ms": 1830000
+  }
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`; 500 `LIST_INCOMPLETE`; 503 `LIST_INCOMPLETE`. See [errors](/docs/api/errors).
+
+## Document analytics
+
+```http
+GET /api/v1/analytics/documents/{documentId}
+```
+
+**Scope:** `analytics:read` · **Extra rate limit:** [`analytics`](/docs/api/rate-limits)
+
+The numbers of one document, in total and for each link.
+
+| Query parameter | Type               | What it does                                                                                    |
+| --------------- | ------------------ | ----------------------------------------------------------------------------------------------- |
+| `from`          | timestamp          | The first day to count. Leave it out to start as early as possible.                             |
+| `to`            | timestamp          | The end of the period. It is not counted itself. Leave it out to count up to now.               |
+| `link_id`       | uuid               | Only the numbers of one link. It must be a link of the document or of its data room.            |
+| `versions`      | `current` or `all` | `current` counts the current file only and is the normal case. `all` counts older versions too. |
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/analytics/documents/$DOCUMENT_ID?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/analytics/documents/${documentId}?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { data_available, period, data } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "data_available": true,
+  "period": {
+    "from": "2026-12-01T00:00:00.000Z",
+    "to": "2027-01-01T00:00:00.000Z"
+  },
+  "data": {
+    "document_id": "91d3a6f8-0e42-4c7b-8f59-b4e7206ac5d1",
+    "views": 12,
+    "unique_viewers": 7,
+    "page_views": 96,
+    "revisits": 5,
+    "downloads": 2,
+    "time_ms": 640000,
+    "last_seen_at": "2026-12-18T11:20:00.000Z",
+    "links": [
+      {
+        "link_id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+        "views": 12,
+        "unique_viewers": 7,
+        "downloads": 2,
+        "time_ms": 640000,
+        "last_seen_at": "2026-12-18T11:20:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`; 500 `LIST_INCOMPLETE`; 503 `LIST_INCOMPLETE`. See [errors](/docs/api/errors).
+
+## Document visitors
+
+```http
+GET /api/v1/analytics/documents/{documentId}/visitors
+```
+
+**Scope:** `analytics:read` · **Extra rate limit:** [`analytics`](/docs/api/rate-limits)
+
+Lists the visitors for each link, newest first. It holds only links that collect emails for analytics at the moment. You see an email only if the viewer verified it. Anonymous viewers are not listed, and there are no IP addresses.
+
+| Query parameter | Type               | What it does                                                                                    |
+| --------------- | ------------------ | ----------------------------------------------------------------------------------------------- |
+| `from`          | timestamp          | The first day to count. Leave it out to start as early as possible.                             |
+| `to`            | timestamp          | The end of the period. It is not counted itself. Leave it out to count up to now.               |
+| `link_id`       | uuid               | Only the numbers of one link. It must be a link of the document or of its data room.            |
+| `versions`      | `current` or `all` | `current` counts the current file only and is the normal case. `all` counts older versions too. |
+| `limit`         | 1 to 200           | Items on a page. 50 if you leave it out.                                                        |
+| `cursor`        | string             | The `next_cursor` of the page before. See [pagination](/docs/api/pagination).                   |
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/analytics/documents/$DOCUMENT_ID/visitors?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/analytics/documents/${documentId}/visitors?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { data, next_cursor } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "data_available": true,
+  "period": {
+    "from": "2026-12-01T00:00:00.000Z",
+    "to": "2027-01-01T00:00:00.000Z"
+  },
+  "data": [
+    {
+      "viewer_key": "vw_8c2e5f1a90b74d36a1e8c75f02d94b6e",
+      "email": "alice@example.com",
+      "link_id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+      "views": 3,
+      "downloads": 1,
+      "time_ms": 215000,
+      "last_seen_at": "2026-12-18T11:20:00.000Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`; 500 `LIST_INCOMPLETE`; 503 `LIST_INCOMPLETE`. See [errors](/docs/api/errors).
+
+## Time per page
+
+```http
+GET /api/v1/analytics/documents/{documentId}/pages
+```
+
+**Scope:** `analytics:read` · **Extra rate limit:** [`analytics`](/docs/api/rate-limits)
+
+The time that viewers spent on each page. The first page is 1.
+
+| Query parameter | Type               | What it does                                                                                    |
+| --------------- | ------------------ | ----------------------------------------------------------------------------------------------- |
+| `from`          | timestamp          | The first day to count. Leave it out to start as early as possible.                             |
+| `to`            | timestamp          | The end of the period. It is not counted itself. Leave it out to count up to now.               |
+| `link_id`       | uuid               | Only the numbers of one link. It must be a link of the document or of its data room.            |
+| `versions`      | `current` or `all` | `current` counts the current file only and is the normal case. `all` counts older versions too. |
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/analytics/documents/$DOCUMENT_ID/pages?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/analytics/documents/${documentId}/pages?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { data_available, period, data } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "data_available": true,
+  "period": {
+    "from": "2026-12-01T00:00:00.000Z",
+    "to": "2027-01-01T00:00:00.000Z"
+  },
+  "data": {
+    "pages": [
+      {
+        "page_number": 1,
+        "time_ms": 88000
+      },
+      {
+        "page_number": 2,
+        "time_ms": 41000
+      }
+    ]
+  }
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`; 500 `LIST_INCOMPLETE`; 503 `LIST_INCOMPLETE`. See [errors](/docs/api/errors).
+
+## Document downloads
+
+```http
+GET /api/v1/analytics/documents/{documentId}/downloads
+```
+
+**Scope:** `analytics:read` · **Extra rate limit:** [`analytics`](/docs/api/rate-limits)
+
+The downloads of one document, in total and for each link.
+
+| Query parameter | Type               | What it does                                                                                    |
+| --------------- | ------------------ | ----------------------------------------------------------------------------------------------- |
+| `from`          | timestamp          | The first day to count. Leave it out to start as early as possible.                             |
+| `to`            | timestamp          | The end of the period. It is not counted itself. Leave it out to count up to now.               |
+| `link_id`       | uuid               | Only the numbers of one link. It must be a link of the document or of its data room.            |
+| `versions`      | `current` or `all` | `current` counts the current file only and is the normal case. `all` counts older versions too. |
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/analytics/documents/$DOCUMENT_ID/downloads?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/analytics/documents/${documentId}/downloads?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { data_available, period, data } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "data_available": true,
+  "period": {
+    "from": "2026-12-01T00:00:00.000Z",
+    "to": "2027-01-01T00:00:00.000Z"
+  },
+  "data": {
+    "total": 2,
+    "by_link": [
+      {
+        "link_id": "d25b8e13-6fa0-4972-a1c4-39f7e80b6d2c",
+        "downloads": 2
+      }
+    ]
+  }
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`; 500 `LIST_INCOMPLETE`; 503 `LIST_INCOMPLETE`. See [errors](/docs/api/errors).

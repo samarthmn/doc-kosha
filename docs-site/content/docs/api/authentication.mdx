@@ -1,0 +1,71 @@
+---
+title: "Authentication"
+description: "Sign in to the DocKosha API with an API key: the header to send, the scopes of a key, the data rooms it can reach, and how to revoke it."
+---
+
+You sign in to the API with an API key. A key belongs to one workspace.
+
+## Create a key
+
+The workspace owner creates keys in **Settings → API keys**. The key is shown once, so save it in a safe place at once. The guide [API keys](/docs/guides/api-keys#create-a-key) has all steps.
+
+A key looks like this: `dkk_`, 12 letters and digits, `_`, and a secret part of 43 characters. The part before the secret is not secret. It helps you find the key in the list.
+
+## Send the key
+
+Send it with every request in the `Authorization` header:
+
+```bash
+curl "$DOCKOSHA_URL/api/v1/capabilities" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+Never put the key into the address of a request. Never send it to the storage addresses that you get for an [upload](/docs/api/reference/uploads) or a [file](/docs/api/reference/documents#get-the-current-file). These work without it.
+
+## Scopes
+
+A scope is one thing that the key may do. In the app, scopes are called **Permissions**. A new key has the five read scopes. Give a key only what it needs.
+
+| Scope             | Name in the app            | What the key may do                                                       | In a new key |
+| ----------------- | -------------------------- | ------------------------------------------------------------------------- | ------------ |
+| `rooms:read`      | **Read data rooms**        | List data rooms, read their details, folders and documents list           | Yes          |
+| `rooms:write`     | **Change data rooms**      | Change the name and description of data rooms                             | No           |
+| `rooms:create`    | **Create data rooms**      | Create data rooms. Only for a key that reaches all data rooms             | No           |
+| `documents:read`  | **Read documents**         | List documents, read their details and versions, get the current file     | Yes          |
+| `documents:write` | **Change documents**       | Upload files, create folders, rename and move files and folders           | No           |
+| `links:read`      | **Read sharing links**     | List links and read their settings                                        | Yes          |
+| `links:write`     | **Change sharing links**   | Create links, make them stricter, disable them                            | No           |
+| `links:gates`     | **Loosen link protection** | Together with `links:write` or `access:write`: make a link easier to open | No           |
+| `access:read`     | **Read access lists**      | See who is allowed or blocked on a link                                   | Yes          |
+| `access:write`    | **Change access lists**    | Allow or block people on a link                                           | No           |
+| `analytics:read`  | **Read analytics**         | Read views, visitors, time per page and downloads                         | Yes          |
+
+If a scope is missing, the answer is `403` with `INSUFFICIENT_SCOPE`. The field `details.required_scope` names the scope you need.
+
+You do not need a scope to read the [capabilities](/docs/api/reference/capabilities) of a key or the [OpenAPI file](/docs/api/reference#openapi-file).
+
+## Data rooms a key can reach
+
+When you create a key, you also choose where it works:
+
+- **Workspace documents**: the files outside data rooms, yes or no.
+- **Data rooms**: all, only some (up to 100), or none. "All" includes data rooms you create later.
+
+Everything else does not exist for the key. It is missing from lists, and a request for it gets `404`. A sharing link belongs to the place of the document or data room it opens.
+
+## Rights of the owner
+
+A key works with the rights of the owner who created it. They are checked again on every request. If that person is no longer the workspace owner, the key stops with `403` and `KEY_OWNER_CHANGED`, and the new owner creates a new one.
+
+The plan is checked on every request too. Without an active, paid plan, the answer is `403` with `FEATURE_NOT_ALLOWED`. The key works again when the plan is active and paid again.
+
+## Revoke a key
+
+In **Settings → API keys**, select **Revoke** next to the key. It stops working at once, and requests get `401`. This cannot be undone. If a key may have got out, [revoke it](/docs/guides/api-keys#revoke-a-key) and create a new one.
+
+To change a key without a break, create the new key first, use it in your tool, and then revoke the old one.
+
+## Related
+
+- [API keys in the settings](/docs/guides/api-keys)
+- [Errors](/docs/api/errors)

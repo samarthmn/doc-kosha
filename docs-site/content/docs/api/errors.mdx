@@ -1,0 +1,153 @@
+---
+title: "Errors"
+description: "The error answers of the DocKosha API: status codes, error codes, request ids, and what to do about each one."
+---
+
+When a request fails, you get a status from `400` up and an answer like this:
+
+```json
+{
+  "error": {
+    "code": "INSUFFICIENT_SCOPE",
+    "message": "This API key does not have the documents:write scope.",
+    "request_id": "req_0123456789abcdef0123456789abcdef",
+    "details": { "required_scope": "documents:write" }
+  }
+}
+```
+
+| Field        | What it is                                                                                |
+| ------------ | ----------------------------------------------------------------------------------------- |
+| `code`       | The name of the error. Use this in your code.                                             |
+| `message`    | An explanation for people. Do not build on its exact words.                               |
+| `request_id` | The id of this request. It is also in the header `X-Request-Id` of every answer.          |
+| `details`    | More information, only for some errors. For example, which fields of a request are wrong. |
+
+## Request ids
+
+Save the `request_id` in your logs. The workspace owner can enter it under [API activity](/docs/guides/api-keys#api-activity) in **Settings → API keys** to find the request. A request with a missing or wrong key is not listed there, because DocKosha cannot tell which workspace it belongs to.
+
+## Status codes
+
+| Status       | What it means                                | What to do                                                                                           |
+| ------------ | -------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `200`, `201` | It worked. `201` means something was created | Nothing                                                                                              |
+| `400`        | Something in the request is wrong            | Fix the request                                                                                      |
+| `401`        | The key is missing, wrong or revoked         | Check the key                                                                                        |
+| `403`        | The key or its owner may not do this         | Check the scopes, the plan and the rights                                                            |
+| `404`        | It does not exist for this key               | Check the id and the [places the key can reach](/docs/api/authentication#data-rooms-a-key-can-reach) |
+| `405`        | The address exists, but not with this method | See the `Allow` header                                                                               |
+| `409`        | It conflicts with something                  | Read the code, fix it or wait a moment                                                               |
+| `410`        | It is deleted                                | Do not try again                                                                                     |
+| `413`, `415` | The body is too large or not JSON            | Fix the request                                                                                      |
+| `422`        | The file does not match its type             | Upload the right file                                                                                |
+| `429`        | Too many requests                            | Wait for the seconds in [`Retry-After`](/docs/api/rate-limits)                                       |
+| `500`, `503` | Something failed on our side                 | Try again a little later                                                                             |
+
+If you repeat a `POST` or `PATCH`, use an [`Idempotency-Key`](/docs/api/idempotency).
+
+<Callout title="Why you get 404 for something that exists">
+
+If a key cannot reach something, the answer is the same as for something that does not exist. This way, a key never reveals what else is in your workspace.
+
+</Callout>
+
+## Codes that every call can return
+
+| Code                              | Status | What it means                                                                                             |
+| --------------------------------- | ------ | --------------------------------------------------------------------------------------------------------- |
+| `INVALID_REQUEST`                 | 400    | A field or parameter is missing, unknown or wrong. `details.issues` often lists each problem.             |
+| `INVALID_JSON`                    | 400    | The body is not valid JSON.                                                                               |
+| `INVALID_CURSOR`                  | 400    | The [cursor](/docs/api/pagination) does not belong to this list or these filters.                         |
+| `INVALID_IDEMPOTENCY_KEY`         | 400    | The [`Idempotency-Key`](/docs/api/idempotency) is empty, too long or has characters that are not allowed. |
+| `UNAUTHORIZED`                    | 401    | The key is missing, wrong or revoked.                                                                     |
+| `FEATURE_NOT_ALLOWED`             | 403    | The workspace has no active, paid Essential, Plus or Max plan, or the API is turned off at the moment.    |
+| `KEY_OWNER_CHANGED`               | 403    | The person who created the key is no longer the workspace owner. The new owner creates a new key.         |
+| `INSUFFICIENT_SCOPE`              | 403    | The key does not have the [scope](/docs/api/authentication#scopes) in `details.required_scope`.           |
+| `FORBIDDEN`                       | 403    | The owner of the key may not change this.                                                                 |
+| `NOT_FOUND`                       | 404    | It does not exist for this key, or the id or the address is wrong.                                        |
+| `METHOD_NOT_ALLOWED`              | 405    | This address does not take this method. `DELETE` is never possible.                                       |
+| `IDEMPOTENCY_KEY_REUSED`          | 409    | This `Idempotency-Key` was used for a different request.                                                  |
+| `IDEMPOTENCY_REQUEST_IN_PROGRESS` | 409    | The first request with this `Idempotency-Key` is still running.                                           |
+| `CONFLICT`                        | 409    | Something else changed at the same time. Read it again, then repeat your change.                          |
+| `PAYLOAD_TOO_LARGE`               | 413    | The body is larger than `details.max_bytes`. The normal limit is 64 KiB.                                  |
+| `UNSUPPORTED_MEDIA_TYPE`          | 415    | The header `Content-Type: application/json` is missing.                                                   |
+| `RATE_LIMITED`                    | 429    | You reached a [rate limit](/docs/api/rate-limits).                                                        |
+| `SERVER_ERROR`                    | 500    | Something went wrong on our side.                                                                         |
+| `SERVICE_UNAVAILABLE`             | 503    | Something the API needs is not available at the moment.                                                   |
+
+## Data rooms, folders and documents
+
+| Code                           | Status | What it means                                                                               |
+| ------------------------------ | ------ | ------------------------------------------------------------------------------------------- |
+| `INVALID_INPUT`                | 400    | A value is not accepted, for example because a text is too long.                            |
+| `INVALID_ROOM`                 | 400    | The name or description of the data room is not valid.                                      |
+| `INVALID_TREE`                 | 400    | The list of folders for a new data room is not valid.                                       |
+| `INVALID_FOLDER_NAME`          | 400    | The name of a folder for a new data room is not valid.                                      |
+| `DUPLICATE_KEY`                | 400    | Two folders in the request have the same `key`.                                             |
+| `DUPLICATE_NAME`               | 400    | Two folders side by side have the same name.                                                |
+| `UNKNOWN_PARENT`               | 400    | A `parent_key` does not match any folder in the request.                                    |
+| `TREE_CYCLE`                   | 400    | Folders are inside each other in a circle.                                                  |
+| `TOO_DEEP`                     | 400    | The folders are more than 10 levels deep.                                                   |
+| `ROOM_DELETED`                 | 410    | The data room made with this `Idempotency-Key` was deleted since. Use a new key.            |
+| `TOO_MANY_FOLDERS`             | 400    | The request has more than 1,000 folders.                                                    |
+| `INVALID_NAME`                 | 400    | The name of a folder or document is empty, too long or has characters that are not allowed. |
+| `INVALID_MOVE`                 | 400    | The folder or document cannot go there, for example a folder into itself.                   |
+| `INVALID_DOCUMENT_TYPE`        | 400    | The new name would change the file type.                                                    |
+| `ROOMS_CREATE_NEEDS_ALL_ROOMS` | 403    | Only a key that reaches all data rooms can create one.                                      |
+| `SUBSCRIPTION_INACTIVE`        | 403    | The plan of the workspace does not allow a new data room at the moment.                     |
+| `BANDWIDTH_LIMIT_REACHED`      | 403    | The workspace has used up its bandwidth.                                                    |
+| `REQUEST_KEY_REUSED`           | 409    | This `Idempotency-Key` already created a different data room.                               |
+| `FOLDER_NAME_TAKEN`            | 409    | There is already a folder with this name in the same place.                                 |
+| `DOCUMENT_NAME_TAKEN`          | 409    | There is already a document with this name in the same folder.                              |
+| `DOCUMENT_PROCESSING`          | 409    | The document is being processed. Try again shortly.                                         |
+| `DELETION_IN_PROGRESS`         | 409    | The document, its folder or its data room is being deleted.                                 |
+| `RENDITION_NOT_READY`          | 409    | The Office file is still being converted to PDF. Try again shortly.                         |
+| `RENDITION_UNAVAILABLE`        | 409    | The Office file could not be converted, so there is no file to give you.                    |
+| `CONTENT_UNAVAILABLE`          | 409    | The stored file is not available.                                                           |
+| `VERSION_CHANGED`              | 409    | The file was replaced at the same moment. Try again.                                        |
+| `GONE`                         | 410    | The document is being deleted.                                                              |
+
+## Uploads
+
+| Code                          | Status | What it means                                                                         |
+| ----------------------------- | ------ | ------------------------------------------------------------------------------------- |
+| `UNSUPPORTED_FILE_TYPE`       | 400    | DocKosha does not take this [file type](/docs/api/reference/uploads#start-an-upload). |
+| `INVALID_UPLOAD_TOKEN`        | 400    | The `intent_token` is not the one you got when you started the upload.                |
+| `UPLOAD_SIZE_MISMATCH`        | 400    | The file is empty or its size is not `size_bytes`. Start a new upload.                |
+| `UPLOAD_INTENT_MISMATCH`      | 400    | The upload has expired or belongs to another key. Start a new upload.                 |
+| `STORAGE_LIMIT_EXCEEDED`      | 403    | The file does not fit into the storage of the workspace.                              |
+| `UPLOAD_OBJECT_MISSING`       | 409    | The file has not arrived yet. Send it, then complete the upload again.                |
+| `UPLOAD_FINISH_IN_PROGRESS`   | 409    | Another request is completing this upload. Try again shortly.                         |
+| `UPLOAD_DESTINATION_DELETING` | 409    | The data room or folder is being deleted.                                             |
+| `UPLOAD_DOCUMENT_GONE`        | 410    | The upload was completed, but its document is deleted.                                |
+| `UPLOAD_TYPE_MISMATCH`        | 422    | What is in the file does not match its type. Start a new upload with the right file.  |
+| `UPLOAD_FINISH_FAILED`        | 500    | The document could not be saved. Complete the upload again.                           |
+| `USAGE_UNAVAILABLE`           | 503    | The storage of the workspace cannot be checked at the moment. Try again.              |
+| `UPLOAD_FINISH_UNAVAILABLE`   | 503    | The stored file cannot be checked at the moment. Try again.                           |
+
+## Sharing links and access rules
+
+| Code                     | Status | What it means                                                                                              |
+| ------------------------ | ------ | ---------------------------------------------------------------------------------------------------------- |
+| `NDA_TEMPLATE_REQUIRED`  | 400    | `nda_gate` is on, but `nda_template_id` is missing.                                                        |
+| `NDA_TEMPLATE_NOT_FOUND` | 400    | There is no such NDA template in the workspace.                                                            |
+| `NDA_TEMPLATE_ARCHIVED`  | 400    | The NDA template is archived.                                                                              |
+| `NDA_TEMPLATE_PINNED`    | 400    | The NDA template of a link cannot be changed later.                                                        |
+| `WATERMARK_NOT_FOUND`    | 400    | There is no such watermark in the workspace.                                                               |
+| `INVALID_ENTRY`          | 400    | An access rule is not valid for this link.                                                                 |
+| `INVALID_SCOPE`          | 400    | The `scope` of a rule does not fit the link. Rules for rooms, folders and documents need a data room link. |
+| `TARGET_NOT_FOUND`       | 400    | The folder or document of a rule is not in this data room.                                                 |
+| `GROUP_NOT_FOUND`        | 400    | There is no such user group in the workspace.                                                              |
+| `WEAKENING_NOT_ALLOWED`  | 403    | The change makes the link easier to open, and the key does not have `links:gates`. Nothing was changed.    |
+| `CUSTOM_SLUG_TAKEN`      | 409    | Another link already uses this `custom_slug`.                                                              |
+| `LINK_DISABLED`          | 409    | The link is disabled and cannot be changed.                                                                |
+| `LINK_CHANGED`           | 409    | The link was changed at the same moment. Read it again, then repeat your change.                           |
+| `DOCUMENT_DELETING`      | 409    | The document of the link is being deleted.                                                                 |
+| `OVERLAPPING_RULES`      | 409    | An email would be allowed and blocked at the same time.                                                    |
+
+## Analytics
+
+| Code              | Status   | What it means                                                                                 |
+| ----------------- | -------- | --------------------------------------------------------------------------------------------- |
+| `LIST_INCOMPLETE` | 500, 503 | The numbers could not be read in full. For `503`, try again. For `500`, use a shorter period. |

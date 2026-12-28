@@ -1,0 +1,320 @@
+---
+title: "Documents"
+description: "List, read, rename and move documents with the DocKosha API, see their versions and get the current file."
+---
+
+A document is one file in a data room or in the workspace documents. To add a file, see [uploads](/docs/api/reference/uploads). A document cannot be deleted, and its file cannot be replaced, through the API.
+
+## The document object
+
+| Field               | Type            | What it is                                                                |
+| ------------------- | --------------- | ------------------------------------------------------------------------- |
+| `id`                | uuid            | The id of the document.                                                   |
+| `workspace_id`      | uuid            | The workspace it belongs to.                                              |
+| `data_room_id`      | uuid or null    | Its data room. `null` in the workspace documents.                         |
+| `folder_id`         | uuid or null    | Its folder. `null` at the top level.                                      |
+| `title`             | string          | The file name, as the app shows it.                                       |
+| `file_type`         | string          | The file extension, such as `pdf` or `docx`.                              |
+| `size_bytes`        | integer         | The size of the file.                                                     |
+| `num_pages`         | integer or null | The number of pages. `null` while it is not known.                        |
+| `conversion_status` | string          | `pending`, `in_progress`, `completed` or `failed`. See below.             |
+| `version_ref`       | string          | Names the current file. It changes when the file is replaced or redacted. |
+| `created_by`        | uuid            | The member who added it.                                                  |
+| `created_at`        | timestamp       | When it was added.                                                        |
+| `updated_at`        | timestamp       | When it was last changed.                                                 |
+
+### Conversion of Office files
+
+DocKosha converts an Office file to PDF after the upload. `conversion_status` is `pending` or `in_progress` during that time, then `completed` or `failed`. Other files are `completed` at once. To follow a conversion, [read the document](#read-a-document) again after a few seconds.
+
+## List documents
+
+```http
+GET /api/v1/documents
+```
+
+**Scope:** `documents:read`
+
+Lists the documents of one data room. Without `data_room_id`, it lists the workspace documents, and the key must reach them.
+
+| Query parameter | Type           | What it does                                                                     |
+| --------------- | -------------- | -------------------------------------------------------------------------------- |
+| `data_room_id`  | uuid           | The data room. Leave it out for the workspace documents.                         |
+| `folder_id`     | uuid or `root` | Only one folder, or `root` for the top level only. Leave it out for all folders. |
+| `limit`         | 1 to 200       | Items on a page. 50 if you leave it out.                                         |
+| `cursor`        | string         | The `next_cursor` of the page before. See [pagination](/docs/api/pagination).    |
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/documents?data_room_id=3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/documents?data_room_id=3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { data, next_cursor } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "data": [
+    {
+      "id": "91d3a6f8-0e42-4c7b-8f59-b4e7206ac5d1",
+      "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+      "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+      "folder_id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+      "title": "report.pdf",
+      "file_type": "pdf",
+      "size_bytes": 482113,
+      "num_pages": 24,
+      "conversion_status": "completed",
+      "version_ref": "dv_4f1c9a7e02b84d6f9135c8e07ab2d640",
+      "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+      "created_at": "2026-12-01T09:31:00.000Z",
+      "updated_at": "2026-12-01T09:31:00.000Z"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+**Errors of this call:** 404 `NOT_FOUND`. See [errors](/docs/api/errors).
+
+## Read a document
+
+```http
+GET /api/v1/documents/{documentId}
+```
+
+**Scope:** `documents:read`
+
+Reads the details of one document, not what is written in it.
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/documents/$DOCUMENT_ID" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/documents/${documentId}`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { document } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "document": {
+    "id": "91d3a6f8-0e42-4c7b-8f59-b4e7206ac5d1",
+    "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "folder_id": "c81f4d26-9b57-4e03-a6d8-57b3e09c2f14",
+    "title": "report.pdf",
+    "file_type": "pdf",
+    "size_bytes": 482113,
+    "num_pages": 24,
+    "conversion_status": "completed",
+    "version_ref": "dv_4f1c9a7e02b84d6f9135c8e07ab2d640",
+    "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+    "created_at": "2026-12-01T09:31:00.000Z",
+    "updated_at": "2026-12-01T09:31:00.000Z"
+  }
+}
+```
+
+## Rename or move a document
+
+```http
+PATCH /api/v1/documents/{documentId}
+```
+
+**Scope:** `documents:write`
+
+Send a new name, a new folder or both.
+
+| Body field  | Type         | Required | What it is                                                                                                       |
+| ----------- | ------------ | -------- | ---------------------------------------------------------------------------------------------------------------- |
+| `title`     | string       | No       | The new name, up to 200 characters, without `/`, `\` or `..`. The file extension stays the same.                 |
+| `folder_id` | uuid or null | No       | The new folder, in the same data room or in the workspace documents. `null` moves the document to the top level. |
+
+If you send both, the document is moved first and renamed second. If only the new name is refused, the document has already moved. The error then says so with `details.applied`, and the old name stays.
+
+```bash tab="cURL"
+curl -X PATCH "$DOCKOSHA_URL/api/v1/documents/$DOCUMENT_ID" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Annual report.pdf",
+    "folder_id": null
+  }'
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/documents/${documentId}`,
+  {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      title: "Annual report.pdf",
+      folder_id: null,
+    }),
+  },
+);
+const { document } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "document": {
+    "id": "91d3a6f8-0e42-4c7b-8f59-b4e7206ac5d1",
+    "workspace_id": "5f0c7c1e-8a3b-4d52-9e60-1c2f4b7a9d01",
+    "data_room_id": "3a9e5b70-4c1d-4f86-b2e7-6d08c5f1a943",
+    "folder_id": null,
+    "title": "Annual report.pdf",
+    "file_type": "pdf",
+    "size_bytes": 482113,
+    "num_pages": 24,
+    "conversion_status": "completed",
+    "version_ref": "dv_4f1c9a7e02b84d6f9135c8e07ab2d640",
+    "created_by": "0b6d2f94-71ce-4a38-8c15-e2a9d47f3b62",
+    "created_at": "2026-12-01T09:31:00.000Z",
+    "updated_at": "2026-12-02T14:05:00.000Z"
+  }
+}
+```
+
+**Errors of this call:** 400 `INVALID_INPUT`, `INVALID_NAME`, `INVALID_MOVE`, `INVALID_DOCUMENT_TYPE`; 403 `FORBIDDEN`; 409 `DOCUMENT_NAME_TAKEN`, `DOCUMENT_PROCESSING`, `DELETION_IN_PROGRESS`. See [errors](/docs/api/errors).
+
+## List versions
+
+```http
+GET /api/v1/documents/{documentId}/versions
+```
+
+**Scope:** `documents:read`
+
+Lists the current version first, then older versions, newest first. You get details only: the files of older versions are not available through the API.
+
+| Query parameter | Type     | What it does                                                                  |
+| --------------- | -------- | ----------------------------------------------------------------------------- |
+| `limit`         | 1 to 200 | Items on a page. 50 if you leave it out.                                      |
+| `cursor`        | string   | The `next_cursor` of the page before. See [pagination](/docs/api/pagination). |
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/documents/$DOCUMENT_ID/versions" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/documents/${documentId}/versions`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { data, next_cursor } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "data": [
+    {
+      "id": null,
+      "current": true,
+      "version_ref": "dv_4f1c9a7e02b84d6f9135c8e07ab2d640",
+      "title": "report.pdf",
+      "file_type": "pdf",
+      "size_bytes": 482113,
+      "created_at": "2026-12-02T14:00:00.000Z",
+      "replaced_at": null,
+      "state": "current"
+    },
+    {
+      "id": "b03f7e58-c924-4d1a-85b6-7ed0a1f4c396",
+      "current": false,
+      "version_ref": null,
+      "title": "report.pdf",
+      "file_type": "pdf",
+      "size_bytes": 455870,
+      "created_at": "2026-12-01T09:31:00.000Z",
+      "replaced_at": "2026-12-02T14:00:00.000Z",
+      "state": "available"
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+`state` is `current`, `available` (an older version whose file is kept) or `pruned` (an older version whose file was removed because of the version limit).
+
+## Get the current file
+
+```http
+GET /api/v1/documents/{documentId}/content
+```
+
+**Scope:** `documents:read` · **Extra rate limit:** [`content`](/docs/api/rate-limits)
+
+Gives you an address for the current file. It works for about 5 minutes. Fetch it **without** the `Authorization` header.
+
+```bash tab="cURL"
+curl "$DOCKOSHA_URL/api/v1/documents/$DOCUMENT_ID/content" \
+  -H "Authorization: Bearer $DOCKOSHA_API_KEY"
+```
+
+```js tab="JavaScript"
+const response = await fetch(
+  `${process.env.DOCKOSHA_URL}/api/v1/documents/${documentId}/content`,
+  {
+    headers: {
+      Authorization: `Bearer ${process.env.DOCKOSHA_API_KEY}`,
+    },
+  },
+);
+const { content } = await response.json();
+```
+
+The answer, with status `200`:
+
+```json
+{
+  "content": {
+    "url": "https://storage.example.com/report.pdf?signature=EXAMPLE",
+    "expires_at": "2026-12-02T14:10:00.000Z",
+    "version_ref": "dv_4f1c9a7e02b84d6f9135c8e07ab2d640",
+    "rendition": "original",
+    "file_name": "report.pdf",
+    "content_type": "application/pdf",
+    "size_bytes": 482113
+  }
+}
+```
+
+**Errors of this call:** 403 `BANDWIDTH_LIMIT_REACHED`; 409 `RENDITION_NOT_READY`, `RENDITION_UNAVAILABLE`, `CONTENT_UNAVAILABLE`, `VERSION_CHANGED`; 410 `GONE`. See [errors](/docs/api/errors).
+
+`rendition` is `original` for the file as it was uploaded, or `converted` for the PDF made from an Office file. For an Office file you only get the PDF, never the original. Each call counts in the bandwidth of the workspace.
