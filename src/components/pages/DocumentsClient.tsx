@@ -127,7 +127,7 @@ import { fetchAllRows, ROOM_LIST_MAX_ROWS } from "@/lib/pagedQuery";
 import { FileListLoadError } from "@/components/documents/FileListLoadError";
 import { LinkCountsLoadError } from "@/components/documents/LinkCountsLoadError";
 import { loadDocumentLinkCounts } from "@/components/documents/documentLinkCounts";
-import { useFolderPaneRoom } from "@/components/pages/documents/useFolderPaneRoom";
+import { useRoomBesidePanel } from "@/extensions/panel/useRoomBesidePanel";
 import {
   announceFilesChanged,
   useIsPageNarrow,
@@ -140,6 +140,8 @@ import {
 } from "@/extensions/slotHosts";
 
 const NO_DOCUMENT_IDS: readonly string[] = [];
+/** The folder pane, its gap, and a table with all its columns. */
+const PANE_AND_TABLE_WIDTH = 1000;
 
 const formatRelativeDate = (s?: string | null) => {
   if (!s) return "—";
@@ -275,7 +277,8 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   // The pane is a >=1024px affordance; below that, or when an add-on's panel
   // leaves too little room, the same control opens a Sheet.
   const [isWideScreen, setIsWideScreen] = useState<boolean>(false);
-  const { layoutRef, hasRoom: hasFolderPaneRoom } = useFolderPaneRoom();
+  const { layoutRef, hasRoom: hasFolderPaneRoom } =
+    useRoomBesidePanel<HTMLDivElement>(PANE_AND_TABLE_WIDTH);
   const isWideFolderLayout = isWideScreen && hasFolderPaneRoom;
   const [storageLimitModalOpen, setStorageLimitModalOpen] = useState(false);
   const [pendingOps, setPendingOps] = useState<Set<string>>(() => new Set());

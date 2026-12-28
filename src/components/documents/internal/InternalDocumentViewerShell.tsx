@@ -29,11 +29,9 @@ import { isVideoExtension } from "@/lib/fileTypes";
 import { useInternalDocumentViewer } from "@/components/documents/internal/InternalDocumentViewerContext";
 import { DocumentPageMarks } from "@/components/documents/internal/DocumentPageMarks";
 import { useDocumentPageRequest } from "@/components/documents/internal/useDocumentPageRequest";
-import {
-  ExtensionPanelDock,
-  useExtensionPanel,
-  usePublishDocumentPlace,
-} from "@/extensions/panel";
+import { useExtensionPanel, usePublishDocumentPlace } from "@/extensions/panel";
+import { useRoomBesidePanel } from "@/extensions/panel/useRoomBesidePanel";
+import { DocumentActionsSlot } from "@/extensions/slotHosts";
 import { cn } from "@/lib/utils";
 import { showError, showInfo } from "@/lib/toast";
 import { prefetchLinksManagerBootstrap } from "@/modules/performance/prefetchBootstraps";
@@ -56,8 +54,8 @@ const toHighlightAreas = (thread: InternalCommentsHighlightThread) =>
 
 type ViewerTab = "document" | "share" | "analytics" | "comments" | "auditLog";
 
-/** The tab of an add-on's panel. It has no address of its own. */
-const PANEL_TAB = "panel";
+/** The document, the gap, and the column with the details beside it. */
+const DOCUMENT_AND_COLUMN_WIDTH = 1000;
 
 interface InternalDocumentViewerShellProps {
   basePath: string;
@@ -100,15 +98,13 @@ const InternalDocumentViewerShell: React.FC<
   const [backHrefOverride, setBackHrefOverride] = useState<string | null>(null);
   const prefetchedPathsRef = useRef<Set<string>>(new Set());
   const isDataRoomViewer = Boolean(dataRoomName);
-  const {
-    panel,
-    isOpen: isPanelOpen,
-    dock,
-    open: openPanel,
-    close: closePanel,
-  } = useExtensionPanel();
-  // The panel takes the right column; on small screens it covers the page.
-  const isPanelInColumn = isPanelOpen && dock === "document";
+  const { panel, isOpen: isPanelOpen, dock } = useExtensionPanel();
+  const isPanelBeside = dock === "side";
+  const { layoutRef, hasRoom } = useRoomBesidePanel<HTMLDivElement>(
+    DOCUMENT_AND_COLUMN_WIDTH,
+  );
+  // The panel leaves too little for two columns: one below the other then.
+  const isStacked = !hasRoom;
   usePublishDocumentPlace({
     workspaceId,
     dataRoomId: dataRoom?.id ?? null,
@@ -259,7 +255,7 @@ const InternalDocumentViewerShell: React.FC<
   const [pendingSelection, setPendingSelection] =
     useState<TextLayerSelection | null>(null);
 
-  const commentsOverlayEnabled = activeTab === "comments" && !isPanelInColumn;
+  const commentsOverlayEnabled = activeTab === "comments";
   useEffect(() => {
     if (!commentsOverlayEnabled) {
       setComposerSelection(null);
@@ -357,11 +353,7 @@ const InternalDocumentViewerShell: React.FC<
   ]);
 
   const showPageTabs = !isDataRoomViewer;
-  const showTabs = showPageTabs || panel !== null;
   const handleTabChange = (next: string): void => {
-    // Its click opens the panel. This also hears when the focus passes by.
-    if (next === PANEL_TAB) return;
-    if (isPanelOpen) closePanel();
     if (next === activeTab) return;
     startTransition(() => {
       router.push(tabs[next as ViewerTab]);
@@ -374,14 +366,13 @@ const InternalDocumentViewerShell: React.FC<
   useEffect(() => {
     if (activeTab !== "document") clearMarks();
   }, [activeTab, clearMarks]);
-  const wasPanelInColumnRef = useRef(false);
+  const wasPanelBesideRef = useRef(false);
   useEffect(() => {
-    if (wasPanelInColumnRef.current && !isPanelOpen) clearMarks();
-    wasPanelInColumnRef.current = isPanelInColumn;
-  }, [clearMarks, isPanelInColumn, isPanelOpen]);
+    if (wasPanelBesideRef.current && !isPanelOpen) clearMarks();
+    wasPanelBesideRef.current = isPanelBeside;
+  }, [clearMarks, isPanelBeside, isPanelOpen]);
 
-  const isWideSplit =
-    !isPanelInColumn && activeTab !== "document" && activeTab !== "comments";
+  const isWideSplit = activeTab !== "document" && activeTab !== "comments";
   const hideViewerOnMobile = !isDataRoomViewer && activeTab !== "document";
 
   const openSelectionComposer = useCallback((): void => {
@@ -620,7 +611,7 @@ const InternalDocumentViewerShell: React.FC<
       window.dispatchEvent(new Event("resize"));
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isPanelInColumn, isWideSplit]);
+  }, [isPanelBeside, isStacked, isWideSplit]);
 
   // Height budget: inherit the compact shell's real chrome offsets. WebKit
   // keeps the header and tab bar in normal flow (zero offsets); other mobile
@@ -656,7 +647,12 @@ const InternalDocumentViewerShell: React.FC<
             <ArrowLeft className="h-4 w-4" aria-hidden />
             Back
           </Button>
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div
+            className={cn(
+              "flex flex-col gap-3",
+              !isStacked && "md:flex-row md:items-center md:justify-between",
+            )}
+          >
             <div className="min-w-0 space-y-1.5">
               <h1 className="truncate text-xl font-medium tracking-tight">
                 {title}
@@ -670,97 +666,69 @@ const InternalDocumentViewerShell: React.FC<
                 </div>
               ) : null}
             </div>
-            {showTabs ? (
-              <div
-                className={cn(
-                  "no-scrollbar flex w-full items-center gap-2 overflow-x-auto md:w-auto",
-                  // The panel's tab is the last one. It must not be cut off:
-                  // a long title gives way, and a phone gets a second line.
-                  panel && "md:max-w-full md:shrink-0",
-                )}
-              >
-                <Tabs
-                  value={isPanelOpen ? PANEL_TAB : activeTab}
-                  onValueChange={handleTabChange}
-                  // Passing a tab with the keyboard must not close the panel.
-                  activationMode={isPanelOpen ? "manual" : "automatic"}
-                  className={cn(
-                    "w-full min-w-max md:w-auto",
-                    panel && "max-md:min-w-0",
-                  )}
-                >
-                  <TabsList
-                    className={cn(
-                      "h-9 w-full min-w-max border border-border/70 bg-card/45 p-1 md:w-auto",
-                      panel &&
-                        "max-md:h-auto max-md:min-w-0 max-md:flex-wrap max-md:*:min-h-9",
-                    )}
+            <div
+              className={cn(
+                "flex min-w-0 flex-col gap-2",
+                isStacked
+                  ? "md:flex-row md:flex-wrap md:items-center md:justify-between"
+                  : "md:shrink-0 md:flex-row md:items-center",
+              )}
+            >
+              {showPageTabs ? (
+                <div className="no-scrollbar flex w-full items-center gap-2 overflow-x-auto md:w-auto">
+                  <Tabs
+                    value={activeTab}
+                    onValueChange={handleTabChange}
+                    className="w-full min-w-max md:w-auto"
                   >
-                    <TabsTrigger value="document">Document</TabsTrigger>
-                    {showPageTabs && hasComments ? (
-                      <TabsTrigger
-                        value="comments"
-                        disabled={isNavigating}
-                        onMouseEnter={() => prefetchPath(tabs.comments)}
-                        onFocus={() => prefetchPath(tabs.comments)}
-                      >
-                        Comments
-                      </TabsTrigger>
-                    ) : null}
-                    {showPageTabs ? (
-                      <>
+                    <TabsList className="h-9 w-full min-w-max border border-border/70 bg-card/45 p-1 md:w-auto">
+                      <TabsTrigger value="document">Document</TabsTrigger>
+                      {hasComments ? (
                         <TabsTrigger
-                          value="share"
-                          disabled={isNavigating || isProcessingDocument}
-                          onMouseEnter={() => prefetchPath(tabs.share)}
-                          onFocus={() => prefetchPath(tabs.share)}
+                          value="comments"
+                          disabled={isNavigating}
+                          onMouseEnter={() => prefetchPath(tabs.comments)}
+                          onFocus={() => prefetchPath(tabs.comments)}
                         >
-                          Share
+                          Comments
                         </TabsTrigger>
-                        <TabsTrigger
-                          value="analytics"
-                          disabled={isNavigating || isProcessingDocument}
-                          onMouseEnter={() => prefetchPath(tabs.analytics)}
-                          onFocus={() => prefetchPath(tabs.analytics)}
-                        >
-                          Analytics
-                        </TabsTrigger>
-                        {showAuditLogTab ? (
-                          <TabsTrigger
-                            value="auditLog"
-                            disabled={isNavigating}
-                            onMouseEnter={() => prefetchPath(tabs.auditLog)}
-                            onFocus={() => prefetchPath(tabs.auditLog)}
-                          >
-                            Audit log
-                          </TabsTrigger>
-                        ) : null}
-                      </>
-                    ) : null}
-                    {panel ? (
-                      // Opens on a click, Enter or Space, not when the arrow
-                      // keys only pass by: the focus moves into the panel. The
-                      // tab takes the focus first, so it can come back here;
-                      // Safari does not focus a button on a click.
+                      ) : null}
                       <TabsTrigger
-                        value={PANEL_TAB}
-                        onClick={(event) => {
-                          event.currentTarget.focus();
-                          // Also when the panel is open already: the tab of a
-                          // document means this document.
-                          openPanel({ documentId: doc.id });
-                        }}
+                        value="share"
+                        disabled={isNavigating || isProcessingDocument}
+                        onMouseEnter={() => prefetchPath(tabs.share)}
+                        onFocus={() => prefetchPath(tabs.share)}
                       >
-                        {panel.icon ? (
-                          <panel.icon className="size-4 shrink-0" />
-                        ) : null}
-                        {panel.label}
+                        Share
                       </TabsTrigger>
-                    ) : null}
-                  </TabsList>
-                </Tabs>
-              </div>
-            ) : null}
+                      <TabsTrigger
+                        value="analytics"
+                        disabled={isNavigating || isProcessingDocument}
+                        onMouseEnter={() => prefetchPath(tabs.analytics)}
+                        onFocus={() => prefetchPath(tabs.analytics)}
+                      >
+                        Analytics
+                      </TabsTrigger>
+                      {showAuditLogTab ? (
+                        <TabsTrigger
+                          value="auditLog"
+                          disabled={isNavigating}
+                          onMouseEnter={() => prefetchPath(tabs.auditLog)}
+                          onFocus={() => prefetchPath(tabs.auditLog)}
+                        >
+                          Audit log
+                        </TabsTrigger>
+                      ) : null}
+                    </TabsList>
+                  </Tabs>
+                </div>
+              ) : null}
+              <DocumentActionsSlot
+                workspaceId={workspaceId}
+                documentId={doc.id}
+                dataRoomId={dataRoom?.id ?? null}
+              />
+            </div>
           </div>
         </div>
 
@@ -768,7 +736,11 @@ const InternalDocumentViewerShell: React.FC<
         <motion.div
           layout={!reduceMotion}
           transition={reduceMotion ? { duration: 0 } : layoutTween}
-          className="flex flex-col gap-4 lg:flex-row lg:items-start"
+          ref={layoutRef}
+          className={cn(
+            "flex flex-col gap-4",
+            !isStacked && "lg:flex-row lg:items-start",
+          )}
         >
           <motion.div
             ref={viewerRootRef}
@@ -778,7 +750,8 @@ const InternalDocumentViewerShell: React.FC<
               "h-[68dvh] max-h-[44rem] min-h-[28rem] min-w-0 flex-1 flex-col",
               hideViewerOnMobile ? "hidden lg:flex" : "flex",
               "overflow-hidden rounded-lg bg-card/30 lg:sticky lg:top-6 lg:h-[calc(100dvh-8rem)] lg:max-h-none lg:min-h-0",
-              isPanelInColumn && "lg:h-[calc(100dvh-12rem)]",
+              isStacked && "lg:static lg:h-[calc(100dvh-12rem)] lg:flex-none",
+              isStacked && isWideSplit && "lg:hidden",
               // Release the height clamp for the one renderer that sizes itself:
               // the video stage caps at 78vh and is vertically centred, so a
               // fixed-height `overflow-hidden` canvas cuts it off at both ends
@@ -808,33 +781,17 @@ const InternalDocumentViewerShell: React.FC<
 
           <div
             className={cn(
-              "relative min-w-0 lg:flex lg:flex-col",
-              isPanelInColumn
-                ? "lg:flex-none"
-                : isWideSplit
+              "relative min-w-0",
+              !isStacked && [
+                "lg:flex lg:flex-col",
+                isWideSplit
                   ? "lg:flex-none lg:basis-[55%]"
                   : "lg:w-105 lg:max-w-105 lg:flex-none",
-              "lg:sticky lg:top-6",
-              // The panel has a field at its end: it must be in view at once.
-              isPanelInColumn
-                ? "lg:h-[calc(100dvh-12rem)]"
-                : "lg:h-[calc(100dvh-8rem)]",
+                "lg:sticky lg:top-6 lg:h-[calc(100dvh-8rem)]",
+              ],
             )}
           >
-            {isPanelOpen ? (
-              <div
-                className={
-                  isPanelInColumn
-                    ? "dk-nocturne-surface h-full min-h-0 overflow-hidden rounded-lg"
-                    : undefined
-                }
-              >
-                <ExtensionPanelDock />
-              </div>
-            ) : null}
-            {/* Hidden and not removed: what was typed here stays. */}
             <motion.div
-              hidden={isPanelInColumn}
               transition={reduceMotion ? { duration: 0 } : layoutTween}
               className="dk-nocturne-surface flex min-h-0 flex-col overflow-hidden rounded-lg lg:h-full"
             >

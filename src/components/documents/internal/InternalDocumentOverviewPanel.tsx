@@ -8,10 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useInternalDocumentViewer } from "@/components/documents/internal/InternalDocumentViewerContext";
 import DocumentVersionHistory from "@/components/documents/internal/DocumentVersionHistory";
-import {
-  DocumentActionsSlot,
-  DocumentRedactionActionsSlot,
-} from "@/extensions/slotHosts";
+import { DocumentRedactionActionsSlot } from "@/extensions/slotHosts";
 import { getRedactionReadiness } from "@/modules/documents/redactionSource";
 import { useGlobalStore } from "@/providers/globalStoreProvider";
 import { PREVIEW_FAILED_LABEL } from "@/components/documents/ConversionFailureNotice";
@@ -130,12 +127,6 @@ const InternalDocumentOverviewPanel: React.FC = () => {
               />
             </div>
           ) : null}
-          <DocumentActionsSlot
-            workspaceId={workspaceId}
-            documentId={doc.id}
-            dataRoomId={dataRoom?.id ?? null}
-            className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/60 pt-4"
-          />
         </CardContent>
       </Card>
 

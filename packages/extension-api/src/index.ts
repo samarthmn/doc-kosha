@@ -2254,7 +2254,7 @@ export type DataRoomActionsSlotContext = {
   canEdit: boolean;
 };
 
-/** Version 2. Controls on a document's screen or row. */
+/** Version 2. Controls in the head of a document's screen, on all its tabs. */
 export type DocumentActionsSlotContext = {
   workspaceId: string;
   documentId: string;
@@ -2475,11 +2475,10 @@ export type ExtensionPlace = {
 };
 
 /**
- * Where the panel stands. `side`: beside the page. `document`: in the right
- * column of a document's page, as one of its tabs. `cover`: over the whole
+ * Where the panel stands. `side`: beside the page. `cover`: over the whole
  * screen, on small ones.
  */
-export type ExtensionPanelDock = "side" | "document" | "cover";
+export type ExtensionPanelDock = "side" | "cover";
 
 export type ExtensionPanelProps = {
   /** The workspace the open place belongs to. */
@@ -2497,9 +2496,7 @@ export type ExtensionPanelProps = {
   /**
    * What the last `app.openPanel(request)` asked for, null when it asked for
    * nothing. A new object for each call, so the same request twice shows. Null
-   * again when the person goes to another place by hand. The app itself asks
-   * only with `{ documentId }`: the person pressed the panel's tab on the page
-   * of this document.
+   * again when the person goes to another place by hand.
    */
   request: ExtensionJsonObject | null;
   dock: ExtensionPanelDock;
@@ -2518,7 +2515,7 @@ export type ExtensionPanelProps = {
 export type ExtensionPanel = {
   /** Letters, digits, ".", "_" and "-". */
   id: string;
-  /** Its name, and the text of its tab on a document's page. */
+  /** Its name for screen readers. */
   label: string;
   icon?: ExtensionIcon;
   /** As for a slot entry. */

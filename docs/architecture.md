@@ -115,7 +115,7 @@ control or a handler, never grant access.
 | Routes               | `/api/x/<path>`, and `/api/v1/<path>` (the REST API) for routes with `prefix: "v1"`                                                                                                                                                              | 404               |
 | Screens              | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members                                                                                                                                                           | not found         |
 | Slots                | `<ExtensionSlot id="…" />` for `audit-log.actions`, `settings.tabs`, `data-room.actions`, `document.actions`, `data-rooms.actions`, `documents.list-actions`, `data-rooms.row-actions`, `documents.row-actions` and `document.redaction-actions` | renders nothing   |
-| Panel                | `src/extensions/panel/` draws one component beside the pages of files                                                                                                                                                                            | nothing, no tab   |
+| Panel                | `src/extensions/panel/` draws one component beside the pages of files                                                                                                                                                                            | nothing           |
 | Server hooks         | `runExtensionHook(point, …)`: room created, upload finished, document replaced, deleted or redacted, access changed, link disabled, job dead or cancelled, subscription changed, workspace deleted                                               | does nothing      |
 | Job handlers         | `getExtensionJobHandler(type)`; the app's own job types come first                                                                                                                                                                               | none              |
 | Emails               | `getExtensionEmail(id)`, or the host's `sendEmail`                                                                                                                                                                                               | none              |
@@ -222,17 +222,18 @@ An add-on can bring one panel. `ExtensionPanelHost` is mounted once in
 `AuthenticatedLayout`, beside the page and outside the part that is built anew
 between sections. The code is in `src/extensions/panel/`:
 
-| File                       | What it does                                                                                                                                                     |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `index.tsx`                | what pages use: they say where the person is (`usePublish…Place`) and that files changed, take page requests, and lend the panel a column (`ExtensionPanelDock`) |
-| `app.ts`                   | the `app` object every add-on component gets                                                                                                                     |
-| `navigation.ts`, `page.ts` | read the address: which place it is, and whether the person came there by hand or through the panel                                                              |
-| `PanelFrame.tsx`           | draws the panel into one element and moves that element                                                                                                          |
-| `width.tsx`, `focus.ts`    | the width and its handle; the focus in, back, and across a move                                                                                                  |
+| File                       | What it does                                                                                                     |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `index.tsx`                | what pages use: they say where the person is (`usePublish…Place`) and that files changed, and take page requests |
+| `app.ts`                   | the `app` object every add-on component gets                                                                     |
+| `navigation.ts`, `page.ts` | read the address: which place it is, and whether the person came there by hand or through the panel              |
+| `PanelFrame.tsx`           | draws the panel into one element and moves that element                                                          |
+| `width.tsx`, `focus.ts`    | the width and its handle; the focus in, back, and across a move                                                  |
 
-- **Where it stands.** From 1024 px on beside the page, or in the right column
-  of an open document, where it is one of the tabs. Below that it covers the
-  screen, and the page behind it is inert. React draws into the same element
+- **Where it stands.** From 1024 px on beside the page. Below that it covers
+  the screen, and the page behind it is inert. A document's page puts its two
+  columns one below the other when the panel leaves too little for both
+  (`useRoomBesidePanel`). React draws into the same element
   all the time, so the panel keeps its state. Another data room, the library
   or another workspace starts a new component.
 - **When it is there.** On lists of files, all pages of a data room, documents

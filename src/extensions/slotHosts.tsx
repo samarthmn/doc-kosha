@@ -314,7 +314,6 @@ type DocumentActionsSlotProps = {
   workspaceId: string | null | undefined;
   documentId: string;
   dataRoomId: string | null;
-  className?: string;
 };
 
 /**
@@ -364,7 +363,6 @@ function DocumentActionsSlotBody({
   workspaceId,
   documentId,
   dataRoomId,
-  className,
   entries,
 }: DocumentActionsSlotProps & {
   workspaceId: string;
@@ -383,13 +381,13 @@ function DocumentActionsSlotBody({
       id="document.actions"
       entries={entries}
       context={context}
-      className={className ?? "flex flex-wrap items-center gap-2"}
+      className={TOOLBAR_GROUP_CLASS}
     />
   );
 }
 
 /**
- * The add-on's controls on a document's screen. Reads the member's edit
+ * The add-on's controls in the head of a document's screen, on all its tabs. Reads the member's edit
  * right only when the add-on shows something here.
  */
 export function DocumentActionsSlot(props: DocumentActionsSlotProps) {

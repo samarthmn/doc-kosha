@@ -52,8 +52,6 @@ type PanelState = {
   request: ExtensionJsonObject | null;
   /** Null while the panel is not on the screen. */
   dock: ExtensionPanelDock | null;
-  /** The place in a document's page that takes the panel. */
-  documentDock: HTMLElement | null;
   /** The width the person chose, in px. */
   width: number;
   /** What the panel covers at the right edge of the window, in px. */
@@ -76,7 +74,6 @@ export const panelStore = createStore<PanelState>()(() => ({
   openCount: 0,
   request: null,
   dock: null,
-  documentDock: null,
   width: DEFAULT_PANEL_WIDTH,
   inset: 0,
   isPageNarrow: false,

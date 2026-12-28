@@ -39,8 +39,7 @@ import { loadPanelWidth, PanelResizeHandle, usePanelWidth } from "./width";
 
 /**
  * Draws the add-on's panel. React draws it into one element of its own, and
- * that element moves: beside the page, into the right column of a document, or
- * over the whole screen. So chat, typed text and running work of the add-on
+ * that element moves: beside the page, or over the whole screen. So chat, typed text and running work of the add-on
  * stay while the person moves around.
  */
 
@@ -295,22 +294,11 @@ export default function ExtensionPanelFrame() {
 
   // --- Where it stands
   const isShown = useStore(panelStore, isPanelShown);
-  const isDocument = useStore(
-    panelStore,
-    ({ page }) => page.kind === "document",
-  );
-  const documentDock = useStore(panelStore, (state) => state.documentDock);
   const isWide = useIsWideScreen();
   const [sideSlot, setSideSlot] = useState<HTMLDivElement | null>(null);
   const [coverSlot, setCoverSlot] = useState<HTMLDivElement | null>(null);
   const dock: ExtensionPanelDock | null =
-    !isShown || !panel || !workspaceId
-      ? null
-      : !isWide
-        ? "cover"
-        : isDocument && documentDock
-          ? "document"
-          : "side";
+    !isShown || !panel || !workspaceId ? null : isWide ? "side" : "cover";
   useLayoutEffect(() => {
     panelStore.setState({ dock });
     return () => panelStore.setState({ dock: null });
@@ -326,14 +314,7 @@ export default function ExtensionPanelFrame() {
       element.remove();
     };
   }, [element]);
-  const slot =
-    dock === "side"
-      ? sideSlot
-      : dock === "cover"
-        ? coverSlot
-        : dock === "document"
-          ? documentDock
-          : null;
+  const slot = dock === "side" ? sideSlot : dock === "cover" ? coverSlot : null;
   useLayoutEffect(() => {
     if (!slot || element.parentElement === slot) return;
     slot.append(element);
