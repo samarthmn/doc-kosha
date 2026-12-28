@@ -73,7 +73,10 @@ test("a settings tab that waits for a switch shows only once it is on", () => {
     hiddenUntilEnabled: "ai_processing",
   };
   const ids = (enabled: string[]) =>
-    visibleSettingsTabEntries([keys, credits], enabled).map(({ id }) => id);
+    visibleSettingsTabEntries([keys, credits], {
+      installed: enabled,
+      allowed: [],
+    }).map(({ id }) => id);
 
   assert.deepEqual(ids([]), ["api-keys"]);
   assert.deepEqual(ids(["rest_api"]), ["api-keys"]);

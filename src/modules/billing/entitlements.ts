@@ -15,6 +15,16 @@ const isTrialActive = (
   return trialEnds.getTime() > now.getTime();
 };
 
+/**
+ * How long an active plan still counts as paid after its stored period end.
+ * The message about a renewal can arrive late, and that must never lock out a
+ * paying customer. `subscription_period_is_current` in the database
+ * (20261227100100_subscription_periods.sql) has the same rule; change both
+ * together.
+ */
+const PAID_PERIOD_GRACE_DAYS = 7;
+const PAID_PERIOD_GRACE_MS = PAID_PERIOD_GRACE_DAYS * 24 * 60 * 60 * 1000;
+
 const isPeriodActive = (
   subscription: WorkspaceSubscriptionLike | null | undefined,
   now: Date = new Date(),
@@ -23,7 +33,7 @@ const isPeriodActive = (
   if (subscription.status !== "active") return false;
   const periodEnds = parseDate(subscription.currentPeriodEndsAt);
   if (!periodEnds) return true;
-  return periodEnds.getTime() > now.getTime();
+  return periodEnds.getTime() + PAID_PERIOD_GRACE_MS > now.getTime();
 };
 
 export const hasEntitlementNow = (

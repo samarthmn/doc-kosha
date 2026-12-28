@@ -143,11 +143,17 @@ export const PAGE_READ_REASONS = [
 ] as const;
 
 /**
- * Why a page has no text that can be used. The first four also set `failure`:
- * the page is broken, over a limit, uses something the engine does not know,
- * or it is not certain what a reader sees on it. The others were read: a scan
- * or picture, a font that does not say which letters it shows, or a page with
- * no text of its own.
+ * Why a page has no text, or not all of it. The first one that applies:
+ * - `damaged`: the page's data is broken or cut off
+ * - `too_complex`: past a limit on size, memory or time
+ * - `unsupported`: uses something the engine does not know
+ * - `visibility_unclear`: the engine cannot tell what a reader sees
+ * - `scan`: pictures cover at least a quarter of the page
+ * - `unknown_letters`: the font does not say which letters it shows, for all
+ *   of the text or for a good part of it; `text` then has the rest
+ * - `no_text`: shapes, small pictures or comments only
+ *
+ * The first four also set the page's `failure`.
  */
 export type PageReadReason = (typeof PAGE_READ_REASONS)[number];
 
@@ -180,9 +186,15 @@ export interface PageTextOptions {
   pageIndexes?: number[];
   /** Up to 800 regions on the requested pages whose visible text is returned. */
   regions?: Array<PercentRegion & { pageIndex: number }>;
-  /** Up to 200 phrases of 1 to 500 characters to find on the requested pages. */
-  phrases?: Array<{ pageIndex: number; text: string }>;
+  /** Up to 200 phrases to find in the visible text of the requested pages. */
+  phrases?: PhraseQuery[];
   timeoutMs?: number;
+}
+
+export interface PhraseQuery {
+  pageIndex: number;
+  /** 1 to 500 characters. Found as whole words in the same case. */
+  text: string;
 }
 
 export interface PageText {
@@ -194,19 +206,30 @@ export interface PageText {
   hasVisibleText: boolean;
   /** No visible text, but at least one visible image. */
   imageOnly: boolean;
-  /** No visible text, and the page draws something or could not be read. */
+  /**
+   * `text` is not all there is to read: no visible text although the page
+   * draws something, pictures over at least a quarter of the page (a scan with
+   * a typed header), a good part of the letters unknown, or a page that could
+   * not be read.
+   */
   needsRecognition: boolean;
-  /** Set exactly when `needsRecognition` is true. */
+  /** Why the page needs recognition; set exactly when `needsRecognition` is. */
   reason: PageReadReason | null;
-  /** A comment or form field a reader can see has text; it is not in `text`. */
+  /** A comment or form field that a reader can see has text. It is not in `text`. */
   hasCommentText: boolean;
   /** Draws nothing visible at all. */
   empty: boolean;
   visibleImages: number;
-  /** Glyphs left out of `text`. */
+  /** Glyphs left out of `text` because a reader does not see them. */
   leftOut: {
+    /**
+     * Invisible render mode, transparent paint, under 1 pt in size, on a layer
+     * that is switched off, or in the colour of what is behind it.
+     */
     invisible: number;
+    /** Too little of its ink lies inside all clipping paths at once. */
     clipped: number;
+    /** Too little of its ink can be seen under what is painted later. */
     covered: number;
     outsidePage: number;
     unmapped: number;
@@ -217,28 +240,36 @@ export interface RegionText {
   /** Position in the request's `regions`. */
   index: number;
   pageIndex: number;
-  /** Null on a `visibility_unclear` page: letters are counted, `text` is "". */
+  /** The page's failure, but `null` on a `visibility_unclear` page. */
   failure: PageFailure | null;
+  /** Empty on a `visibility_unclear` page. */
   text: string;
+  /** Visible or not; also counted on a `visibility_unclear` page. */
   glyphCount: number;
   hiddenGlyphCount: number;
 }
 
+/** The part of a found phrase on one line. */
 export interface PhraseLine {
-  /** The full letters, for showing. */
+  /** The full letters, for showing where the phrase is. */
   area: PercentRegion;
-  /** A narrower strip that redacts this phrase and not the lines around it. */
+  /** A thin strip through the letters. Redact this one: it leaves the lines above and below alone. */
   redactArea: PercentRegion;
 }
 
-export interface PhraseMatches {
+export interface PhrasePlace {
+  /** One entry for each line the phrase runs over. */
+  lines: PhraseLine[];
+}
+
+export interface PhraseResult {
   /** Position in the request's `phrases`. */
   index: number;
   pageIndex: number;
-  /** The page's own `reason`: why nothing could be found on it. */
+  /** The page's reason. When set, the phrase may be on the page although `places` is empty. */
   reason: PageReadReason | null;
-  /** Every place the phrase stands, with one entry for each line it covers. */
-  places: Array<{ lines: PhraseLine[] }>;
+  /** Empty when the phrase is not in the page's visible text. */
+  places: PhrasePlace[];
 }
 
 export type PageTextResult =
@@ -247,8 +278,8 @@ export type PageTextResult =
       pageCount: number;
       pages: PageText[];
       regions: RegionText[];
-      /** Empty without `phrases` in the request. */
-      phrases: PhraseMatches[];
+      /** One entry for each requested phrase; `[]` without phrases. */
+      phrases: PhraseResult[];
     }
   | ProviderFailureResult;
 
@@ -279,7 +310,7 @@ export interface PageImageInfo {
   bitsPerComponent: number | null;
   colorSpace: "gray" | "rgb" | "cmyk" | "indexed" | "mask" | "other";
   filters: string[];
-  /** Masks are not applied to returned bytes. */
+  /** Has a mask of its own; masks are not applied to returned bytes. */
   hasMask: boolean;
   /** Image space (unit square) to PDF points. */
   matrix: [number, number, number, number, number, number];
@@ -289,15 +320,14 @@ export interface PageImageInfo {
   status: "ok" | "unreadable" | "too_large";
   /**
    * Why the image is unreadable or too large (for example `jbig2`,
-   * `pixel_limit`). `partly_hidden` and `visibility_unclear`: a reader does
-   * not see all of it, or that is not certain, so its bytes are not returned.
+   * `pixel_limit`, `partly_hidden`, `visibility_unclear`).
    */
   reason: string | null;
-  /** Why a viewer cannot draw this image completely; null when it can. */
-  drawRefusal: "damaged" | "too_complex" | "unsupported" | null;
   format: "jpeg" | "png" | null;
   mimeType: "image/jpeg" | "image/png" | null;
   byteLength: number | null;
+  /** Why a viewer cannot draw this picture completely; `null` when it can. */
+  drawRefusal: "damaged" | "too_complex" | "unsupported" | null;
 }
 
 export interface PageImages {
@@ -306,11 +336,17 @@ export interface PageImages {
   failure: PageFailure | null;
   hasVisibleText: boolean;
   needsRecognition: boolean;
-  /** Set exactly when `needsRecognition` is true; the same as in `PageText`. */
+  /**
+   * The same as in page text, unless the text of the regions requested there
+   * took the page over its text limit: only page text then says `too_complex`.
+   */
   reason: PageReadReason | null;
-  /** A comment or form field a reader can see has text. */
+  /** The same as in page text, with the same exception as `reason`. */
   hasCommentText: boolean;
-  /** False on a page that needs recognition: no picture of it can be returned. */
+  /**
+   * At least one listed image has the status `ok`, so that its bytes can be
+   * returned. Independent of `needsRecognition`: a scan can have both.
+   */
   imageAvailable: boolean;
   empty: boolean;
   images: PageImageInfo[];
@@ -346,7 +382,7 @@ export type MapPageRegionResult =
       ok: true;
       percent: PercentRegion;
       points: PointRegion;
-      /** `null` without an image or when the region misses it. */
+      /** `null` without an image, or when the region misses it or has no width or height. */
       pixels: PixelRegion | null;
     }
   | ProviderFailureResult;

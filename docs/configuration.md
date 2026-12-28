@@ -74,13 +74,20 @@ Stripe's optional variables are `STRIPE_MODE` (one of `local`, `staging`,
 Three optional server-only switches control the paid features of the REST API,
 MCP and AI processing. They are read in `src/lib/featureSwitches.ts`. Values
 are case-insensitive; an unset, empty or unknown value means the default, so a
-typo never turns a feature on.
+typo never turns on a feature that is off by default.
 
 | Variable        | Values      | Default | Effect when off                                                                |
 | --------------- | ----------- | ------- | ------------------------------------------------------------------------------ |
 | `REST_API`      | `on`, `off` | `on`    | Every REST API request is refused for every workspace, existing keys included. |
-| `MCP_ACCESS`    | `off`, `on` | `off`   | MCP access is refused for every workspace.                                     |
-| `AI_PROCESSING` | `off`, `on` | `off`   | AI document processing is refused for every workspace.                         |
+| `MCP_ACCESS`    | `off`, `on` | `off`   | Connected assistants are refused for every workspace.                          |
+| `AI_PROCESSING` | `off`, `on` | `off`   | DocKosha AI is refused for every workspace.                                    |
+
+`on` opens a feature for every workspace whose plan includes it. The pricing
+page and the plan picker list a feature only while its switch is `on`. The
+values are read when the server starts, so a change needs a restart or a
+new deployment.
+
+### When a feature is allowed
 
 A switch alone never grants a feature. The server allows a paid feature only
 when all three of these hold:
@@ -92,12 +99,41 @@ when all three of these hold:
   included during an Essential trial.
 - **Installed:** the linked add-on lists the feature in its manifest. Core
   alone installs none of them.
-- **Enabled:** its switch is on. Audit log export has no switch.
+- **Enabled:** its switch is on for the workspace. Audit log export has no
+  switch.
 
 The switches are independent: `AI_PROCESSING=off` does not affect the REST
 API, and `REST_API=off` does not affect audit log export. In the app, a
-switched-off feature shows a short note that it is turned off, never an
-upgrade prompt.
+feature that is off for the workspace is hidden or shows a short note that it
+is turned off, never an upgrade prompt.
+
+## Off switches for changed paths
+
+Some changes keep their previous behavior available for one release. These
+optional server-only switches are read in `src/lib/featureSwitches.ts` and
+`src/lib/changedPathSwitches.ts`. An unset, empty or unknown value means the
+default. `env.example` lists all of them.
+
+| Variable               | Values               | Default   | Effect of the previous value                                                                                                                      |
+| ---------------------- | -------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BILLING_PERIOD_DATES` | `on`, `off`          | `on`      | `off` stores no new billing periods of paid subscriptions, as before. Dates already stored still count: see the note below.                       |
+| `MEMBER_ACCESS_WRITES` | `session`, `service` | `session` | `service` writes changes to a member's access from the server instead of as the person who makes them, so the audit log may not name that person. |
+
+With `BILLING_PERIOD_DATES=off`, a stored end date stays until the next Stripe
+message about that subscription empties it. Until then it still ends access 7
+days after it passes, although the subscription may have renewed. When you turn
+the switch off, also empty the dates this version stored:
+
+```sql
+update public.workspace_subscriptions
+set current_period_started_at = null, current_period_ends_at = null,
+    period_from_item = false, updated_at = now()
+where period_from_item and provider = 'stripe'
+  and provider_subscription_id is not null;
+```
+
+Do the same before you deploy a version older than the switch, which gives no
+days of grace.
 
 ## Custom domains
 

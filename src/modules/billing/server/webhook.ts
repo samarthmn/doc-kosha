@@ -3,6 +3,7 @@ import Stripe from "stripe";
 
 import { getStripeConfig } from "./stripeClient";
 import { applyReportedSubscription } from "./applySubscription";
+import { readInvoiceSubscriptionId } from "./billingPeriod";
 import { findWorkspaceIdByCustomerId } from "./subscriptionSync";
 import {
   persistTrialMetadataToCustomer,
@@ -10,6 +11,7 @@ import {
   TRIAL_DURATION_DAYS,
 } from "./trialEligibility";
 import { StripeMode } from "../stripePriceIds";
+import { usesBillingPeriodDates } from "@/lib/changedPathSwitches";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import { addDays } from "date-fns";
 import { PlanId } from "../types";
@@ -303,11 +305,13 @@ export const processStripeWebhookEvent = async (event: Stripe.Event) => {
       await handleSubscriptionLike(subscription, mode, stripe);
       break;
     }
+    // `invoice.paid` also reports an invoice settled outside Stripe.
+    case "invoice.paid":
     case "invoice.payment_succeeded":
     case "invoice.payment_failed": {
+      if (event.type === "invoice.paid" && !usesBillingPeriodDates()) break;
       const invoice = event.data.object as Stripe.Invoice;
-      const subscriptionId = (invoice as unknown as { subscription?: string })
-        .subscription;
+      const subscriptionId = readInvoiceSubscriptionId(invoice);
       if (subscriptionId) {
         const subscription =
           await stripe.subscriptions.retrieve(subscriptionId);

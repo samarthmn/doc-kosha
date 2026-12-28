@@ -23,12 +23,16 @@ import {
 } from "@/server/serviceCaller";
 import {
   deleteMany,
+  downloadToBufferBounded,
   presignGetObject,
   putBuffer,
   type LogicalBucket,
 } from "@/server/storage";
 import type { Json } from "@/types/generated/supabase";
 import {
+  RECENT_ITEM_TTL_MS,
+  recentItemKey,
+  recentItemOwner,
   recheckPermittedRendition,
   resolvePermittedRendition,
   type DocumentRendition,
@@ -37,12 +41,18 @@ import {
   type RenditionUnavailableStatus,
 } from "@/modules/documents/server/permittedRendition";
 import {
-  getPageText,
+  checkBeforeAnswer,
+  documentChanged,
+  pageOutsideDocument,
+  pictureText,
+  readRenditionText,
+  statusOfPages,
   type DocumentPageText,
+  type DocumentTextProgress,
   type PageTextAnswer,
   type PageTextDeps,
-  type PageTextOptions,
 } from "@/modules/documents/server/pageText";
+import { RecentItems } from "@/modules/documents/server/recentItems";
 import {
   isVersionRef,
   type VersionRef,
@@ -96,11 +106,19 @@ const CLEANUP_BATCH_SIZE = 500;
 const INLINE_CLEANUP_MAX_ROUNDS = 4;
 
 /**
- * Kind of the page text cache (item 16's `getPageText` answers). Raise the
- * number when the engine's rules for visible text change. Text stored under
- * the old `page_text` can hold words a reader cannot see, so it is never read.
+ * Kind of the stored page text: one item for the whole file. Raise the number
+ * when the rules for the text change. `page_text` can hold words a reader
+ * cannot see, and `page_text_2` has Arabic and Hebrew in the order in which
+ * they are drawn, so neither is ever read.
  */
-export const PAGE_TEXT_DERIVED_KIND = "page_text_2";
+export const PAGE_TEXT_DERIVED_KIND = "page_text_3";
+
+/** Text of a file over this size is not stored; it is read again each time. */
+export const PAGE_TEXT_MAX_STORED_BYTES = 32 * 1024 * 1024;
+
+/** What `getPageTextCached` accepts as `maxBytes`. */
+const PAGE_TEXT_MIN_ANSWER_BYTES = 64 * 1024;
+const PAGE_TEXT_MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 const KIND_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const UUID_PATTERN =
@@ -588,83 +606,377 @@ const cachedPageSchema: z.ZodType<DocumentPageText> = z.object({
   failure: z.enum(["unsupported", "too_large", "unreadable"]).nullable(),
 });
 
-const cachedPageTextSchema = z.object({
-  status: z.enum(["ok", "image_only_pages"]),
-  versionRef: z.string().refine(isVersionRef),
-  rendition: z.enum(["original", "converted"]),
-  pageCount: z.number().int().nonnegative(),
-  pages: z.array(cachedPageSchema),
-});
+const storedTextSchema = z
+  .object({
+    versionRef: z.string().refine(isVersionRef),
+    rendition: z.enum(["original", "converted"]),
+    pageCount: z.number().int().positive(),
+    /** Every page of the file, in order. */
+    pages: z.array(cachedPageSchema),
+  })
+  .refine(
+    ({ pageCount, pages }) =>
+      pages.length === pageCount &&
+      pages.every((page, index) => page.pageIndex === index),
+  );
 
-const pageTextItemKey = (options: PageTextOptions): string =>
-  options.pages ? `pages:${options.pages.from}-${options.pages.to}` : "all";
+export type CachedPageTextOptions = {
+  /** Refused with 409 `VERSION_CHANGED` when it is not the current one. */
+  versionRef?: string;
+  /** Zero-based, inclusive; without `to`, through the last page. */
+  pages?: { from: number; to?: number };
+  /** Most bytes of the pages as JSON; the rest follows from `nextPage`. */
+  maxBytes?: number;
+  /** Reads pages again that failed before. */
+  retry?: boolean;
+};
+
+const pageNumberSchema = z.number().int().min(0).max(1_000_000);
+
+const cachedOptionsSchema = z
+  .object({
+    versionRef: z.string().refine(isVersionRef).optional(),
+    pages: z
+      .object({ from: pageNumberSchema, to: pageNumberSchema.optional() })
+      .strict()
+      .refine(({ from, to }) => to === undefined || from <= to)
+      .optional(),
+    maxBytes: z
+      .number()
+      .int()
+      .min(PAGE_TEXT_MIN_ANSWER_BYTES)
+      .max(PAGE_TEXT_MAX_ANSWER_BYTES)
+      .optional(),
+    retry: z.boolean().optional(),
+  })
+  .strict();
+
+type ReadableText = Extract<PageTextAnswer, { pages: unknown }>;
+
+export type CachedPageTextAnswer =
+  | (ReadableText & {
+      /** Where to go on when `maxBytes` cut the answer short, else null. */
+      nextPage: number | null;
+    })
+  | Exclude<PageTextAnswer, ReadableText>;
+
+type RecentTexts = RecentItems<DocumentTextProgress>;
+
+type CachedPageTextDeps = PageTextDeps &
+  DerivedContentDeps & {
+    readBlob?: typeof downloadToBufferBounded;
+    /** Null keeps no text. A `createDerivedClient` of its own keeps none. */
+    recentTexts?: RecentTexts | null;
+  };
+
+// On globalThis so that every server bundle shares the one limit.
+type GlobalWithRecentTexts = typeof globalThis & {
+  __dockoshaRecentTexts?: RecentTexts;
+};
+const recentTextsOf = (deps: CachedPageTextDeps): RecentTexts | null => {
+  if (deps.recentTexts !== undefined) return deps.recentTexts;
+  if (deps.createDerivedClient || deps.downloadBounded) return null;
+  return ((globalThis as GlobalWithRecentTexts).__dockoshaRecentTexts ??=
+    new RecentItems<DocumentTextProgress>(
+      PAGE_TEXT_MAX_STORED_BYTES,
+      RECENT_ITEM_TTL_MS,
+    ));
+};
+
+const textKey = { kind: PAGE_TEXT_DERIVED_KIND, itemKey: "all" };
+
+/** The stored text of the version, or null when it has to be read. */
+const loadStoredText = async (
+  rendition: PermittedRendition,
+  deps: CachedPageTextDeps,
+): Promise<DocumentTextProgress | null> => {
+  try {
+    const client = (deps.createDerivedClient ?? derivedContentClient)();
+    const loaded = await loadStoredItem(client, rendition, textKey);
+    if (!loaded.ok || !loaded.item) return null;
+    let content: unknown = loaded.item.payload;
+    if (loaded.item.blobBucket && loaded.item.blobPath) {
+      const blob = await (deps.readBlob ?? downloadToBufferBounded)({
+        logicalBucket: loaded.item.blobBucket,
+        path: loaded.item.blobPath,
+        maxBytes: PAGE_TEXT_MAX_STORED_BYTES,
+      });
+      if (!blob.ok) {
+        console.error("[documents.derived] stored page text not read", {
+          status: blob.status,
+        });
+        return null;
+      }
+      content = JSON.parse(blob.buffer.toString("utf8"));
+    }
+    const stored = storedTextSchema.safeParse(content);
+    if (
+      !stored.success ||
+      stored.data.versionRef !== rendition.versionRef ||
+      stored.data.rendition !== rendition.rendition
+    ) {
+      return null;
+    }
+    return {
+      pageCount: stored.data.pageCount,
+      pages: stored.data.pages,
+      unordered: new Set(),
+    };
+  } catch (error) {
+    // A cache that cannot be read only costs a fresh read.
+    console.error("[documents.derived] stored page text not read", { error });
+    return null;
+  }
+};
+
+const textAsJson = (
+  rendition: PermittedRendition,
+  { pageCount, pages }: DocumentTextProgress,
+): { json: string; bytes: number } => {
+  const json = JSON.stringify({
+    versionRef: rendition.versionRef,
+    rendition: rendition.rendition,
+    pageCount,
+    pages,
+  });
+  return { json, bytes: Buffer.byteLength(json, "utf8") };
+};
+
+/** The database refuses these characters in JSON; a file in storage does not. */
+const NOT_FOR_DATABASE = /\\u(?:0000|d[89a-f])/u;
 
 /**
- * `getPageText` (item 16) with the answer kept as derived content of the
- * current version. A stored answer is served only after the same checks as
- * any derived read (access now, document present and not being deleted,
- * version current); otherwise the text is read again and stored. Only
- * complete `ok` and `image_only_pages` answers are stored.
+ * Stores finished text: in the database when it is small, else as a file in
+ * storage. Answers only what ends the call: the version changed, or the caller
+ * lost access. Text that cannot be stored is read again next time.
+ */
+const storeText = async (
+  caller: ServiceCaller,
+  rendition: PermittedRendition,
+  { json, bytes }: { json: string; bytes: number },
+  deps: CachedPageTextDeps,
+): Promise<"changed" | "not_accessible" | null> => {
+  if (bytes > PAGE_TEXT_MAX_STORED_BYTES) {
+    console.warn("[documents.derived] page text too large to store", { bytes });
+    return null;
+  }
+  const inDatabase =
+    bytes <= DERIVED_CONTENT_MAX_PAYLOAD_BYTES && !NOT_FOR_DATABASE.test(json);
+  const stored = await writeDerivedContent(
+    caller,
+    rendition,
+    textKey,
+    inDatabase
+      ? { type: "json", payload: JSON.parse(json) as Json }
+      : {
+          type: "blob",
+          bytes: Buffer.from(json, "utf8"),
+          contentType: "application/json",
+        },
+    deps,
+  );
+  if (stored.ok) return null;
+  if (stored.code === "VERSION_CHANGED") return "changed";
+  if (stored.code === "NOT_FOUND") return "not_accessible";
+  console.error("[documents.derived] page text not stored", {
+    code: stored.code,
+  });
+  return null;
+};
+
+/** A page whose text alone is over the limit of one answer. */
+const withoutText = (page: DocumentPageText): DocumentPageText => ({
+  ...page,
+  text: "",
+  hasVisibleText: false,
+  needsRecognition: true,
+  reason: "too_complex",
+  failure: "too_large",
+});
+
+/** As many whole pages as fit, at least one, and where to go on. */
+const takePages = (
+  pages: readonly DocumentPageText[],
+  range: { from: number; to: number },
+  maxBytes: number | undefined,
+): { pages: DocumentPageText[]; nextPage: number | null } => {
+  const asked = pages.slice(range.from, range.to + 1);
+  if (maxBytes === undefined) return { pages: asked, nextPage: null };
+  const taken: DocumentPageText[] = [];
+  let bytes = "[]".length;
+  for (const page of asked) {
+    bytes += Buffer.byteLength(JSON.stringify(page), "utf8") + ",".length;
+    if (bytes > maxBytes) {
+      if (taken.length > 0) return { pages: taken, nextPage: page.pageIndex };
+      return {
+        pages: [withoutText(page)],
+        nextPage: page.pageIndex < range.to ? page.pageIndex + 1 : null,
+      };
+    }
+    taken.push(page);
+  }
+  return { pages: taken, nextPage: null };
+};
+
+const failedBefore = ({ reason }: DocumentPageText): boolean =>
+  reason === "damaged" || reason === "too_complex";
+
+/**
+ * The text of a document's pages, read from the file once for its version and
+ * then kept: stored for as long as the version is the current one, and in
+ * memory for a minute.
+ *
+ * Every call checks that the caller may read the document and that the version
+ * is current, before anything is looked up and again after slow work. Only
+ * finished text is stored. A page that failed is part of that, so the file is
+ * not opened again for it, unless `retry` asks for it. When the time runs out
+ * while Arabic or Hebrew is put into order, the next call goes on from there.
  */
 export const getPageTextCached = async (
   caller: ServiceCaller,
   documentId: string,
-  options: PageTextOptions = {},
-  deps: PageTextDeps & DerivedContentDeps = {},
-): Promise<ServiceResult<{ text: PageTextAnswer }>> => {
-  const resolved = await resolvePermittedRendition(caller, documentId, deps);
+  options: CachedPageTextOptions = {},
+  deps: CachedPageTextDeps = {},
+): Promise<ServiceResult<{ text: CachedPageTextAnswer }>> => {
+  const parsed = cachedOptionsSchema.safeParse(options);
+  if (!parsed.success) {
+    return serviceInvalidInput(
+      "The version, the page range or the size of the answer is not valid.",
+    );
+  }
+  const { versionRef, pages: asked, maxBytes, retry } = parsed.data;
+  const unread = (
+    status: Exclude<CachedPageTextAnswer, ReadableText>["status"],
+  ): ServiceResult<{ text: CachedPageTextAnswer }> =>
+    serviceOk({ text: { status } });
+
+  const resolved = await resolvePermittedRendition(caller, documentId, deps, {
+    pictures: true,
+  });
   if (!resolved.ok) return resolved;
   if (resolved.lookup.kind === "unavailable") {
-    return serviceOk({ text: { status: resolved.lookup.status } });
+    return unread(resolved.lookup.status);
   }
   const rendition = resolved.lookup.rendition;
-  const itemKey = pageTextItemKey(options);
+  if (versionRef !== undefined && versionRef !== rendition.versionRef) {
+    return documentChanged();
+  }
 
-  try {
-    const client = (deps.createDerivedClient ?? derivedContentClient)();
-    const loaded = await loadStoredItem(client, rendition, {
-      kind: PAGE_TEXT_DERIVED_KIND,
-      itemKey,
-    });
-    if (loaded.ok && loaded.item && loaded.item.payload !== null) {
-      const cached = cachedPageTextSchema.safeParse(loaded.item.payload);
-      if (
-        cached.success &&
-        cached.data.versionRef === rendition.versionRef &&
-        cached.data.rendition === rendition.rendition
-      ) {
-        return serviceOk({ text: cached.data });
+  const texts = recentTextsOf(deps);
+  const key = recentItemKey(rendition);
+  const owner = recentItemOwner(rendition.workspaceId, rendition.documentId);
+  texts?.dropOthers(owner, key);
+
+  /** Keeps finished text; an answer here ends the call. */
+  const keep = async (
+    text: DocumentTextProgress,
+  ): Promise<ServiceResult<{ text: CachedPageTextAnswer }> | null> => {
+    const encoded = textAsJson(rendition, text);
+    const refused = await storeText(caller, rendition, encoded, deps);
+    if (refused === "changed") return documentChanged();
+    if (refused === "not_accessible") return unread(refused);
+    texts?.put(key, owner, text, encoded.bytes);
+    return null;
+  };
+
+  let didSlowWork = false;
+  let didReadNow = false;
+  let text: DocumentTextProgress;
+  if (rendition.content === "picture") {
+    text = pictureText();
+  } else {
+    let known = texts?.get(key) ?? null;
+    if (!known) {
+      didSlowWork = true;
+      known = await loadStoredText(rendition, deps);
+      if (known) {
+        texts?.put(key, owner, known, textAsJson(rendition, known).bytes);
       }
     }
-  } catch (error) {
-    // A cache that cannot be read only costs a fresh read.
-    console.error("[documents.derived] page text cache read failed", {
-      error,
-    });
-  }
-
-  const fresh = await getPageText(caller, documentId, options, deps);
-  if (!fresh.ok) return fresh;
-  const answer = fresh.text;
-  if (
-    (answer.status === "ok" || answer.status === "image_only_pages") &&
-    answer.versionRef === rendition.versionRef &&
-    answer.rendition === rendition.rendition
-  ) {
-    const stored = await writeDerivedContent(
-      caller,
-      rendition,
-      { kind: PAGE_TEXT_DERIVED_KIND, itemKey },
-      { type: "json", payload: answer as unknown as Json },
-      deps,
-    );
-    if (!stored.ok && stored.code !== "VERSION_CHANGED") {
-      console.error("[documents.derived] page text not cached", {
-        code: stored.code,
-      });
+    if (known && known.unordered.size === 0) {
+      text = known;
+    } else {
+      didSlowWork = true;
+      didReadNow = true;
+      const read = await readRenditionText(
+        rendition,
+        {
+          goOn: known ?? undefined,
+          onUnfinished: (progress) =>
+            texts?.put(
+              key,
+              owner,
+              progress,
+              textAsJson(rendition, progress).bytes,
+            ),
+        },
+        deps,
+      );
+      if (read.kind === "status") return unread(read.status);
+      if (read.kind === "failed") return read.failure;
+      text = read.value;
+      const ended = await keep(text);
+      if (ended) return ended;
     }
   }
-  return fresh;
+
+  const range = {
+    from: asked?.from ?? 0,
+    to: asked?.to ?? text.pageCount - 1,
+  };
+  if (range.from >= text.pageCount || range.to >= text.pageCount) {
+    return pageOutsideDocument(text.pageCount);
+  }
+  let taken = takePages(text.pages, range, maxBytes);
+
+  // Only pages of this answer: a caller that goes on with `nextPage` comes to
+  // the others later. A read that was done just now is not done again.
+  const again =
+    retry && !didReadNow
+      ? taken.pages
+          .map(({ pageIndex }) => pageIndex)
+          .filter((pageIndex) => failedBefore(text.pages[pageIndex]))
+      : [];
+  if (again.length > 0) {
+    didSlowWork = true;
+    const read = await readRenditionText(
+      rendition,
+      { choosePages: () => serviceOk({ pageIndexes: again }) },
+      deps,
+    );
+    if (read.kind === "status") return unread(read.status);
+    if (read.kind === "failed") return read.failure;
+    const better = new Map(
+      read.value.pages
+        .filter((page) => !failedBefore(page))
+        .map((page) => [page.pageIndex, page]),
+    );
+    if (better.size > 0) {
+      text = {
+        ...text,
+        pages: text.pages.map((page) => better.get(page.pageIndex) ?? page),
+      };
+      const ended = await keep(text);
+      if (ended) return ended;
+      // The item it replaces may be a file in storage.
+      await requestDerivedContentCleanup(rendition.workspaceId);
+      taken = takePages(text.pages, range, maxBytes);
+    }
+  }
+
+  const answer = serviceOk({
+    text: {
+      status: statusOfPages(taken.pages),
+      versionRef: rendition.versionRef,
+      rendition: rendition.rendition,
+      pageCount: text.pageCount,
+      pages: taken.pages,
+      nextPage: taken.nextPage,
+    },
+  });
+  return didSlowWork
+    ? checkBeforeAnswer(caller, rendition, answer, unread, deps)
+    : answer;
 };
 
 // ---------------------------------------------------------------------------

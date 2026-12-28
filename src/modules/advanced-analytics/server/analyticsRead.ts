@@ -17,8 +17,8 @@ import { z } from "zod";
 import { fetchAllRows, IncompleteListError } from "@/lib/pagedQuery";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
 import {
-  callerHasPermission,
   parseServiceCaller,
+  readCallerPermission,
   serviceFailure,
   serviceInvalidInput,
   serviceNotFound,
@@ -30,16 +30,17 @@ import {
 } from "@/server/serviceCaller";
 
 // Read analytics for an explicit caller (Pre-AI, item 12): room, document,
-// visitors, pages and downloads, the five `services.analytics` operations of
-// `@dockosha/extension-api`.
+// visitors, pages and downloads, five of the `services.analytics` operations of
+// `@dockosha/extension-api`. The sixth, visits by day, is in `visits.ts` and
+// shares the input checks, access checks and period rules below.
 //
 // Every number comes from the same `get_*_v2` SQL functions the app's
 // analytics screens call (MergedDocumentAnalyticsPanel, the room list's
-// useDataRoomMetrics). There are no reads of the analytics tables here. Those
+// useDataRoomMetrics, DataRoomAnalyticsClient). There are no reads of the analytics tables here. Those
 // functions check the signed-in person's access, which the service role always
 // passes, so each operation first checks the caller's user with item 1's
 // helpers (`user_can_access_data_room`, `user_can_access_workspace_documents`)
-// through `callerHasPermission`. A room or document the user may not read
+// through `readCallerPermission`. A room or document the user may not read
 // answers 404, the same as a missing one.
 //
 // Filtering is the app's, because it happens when events are recorded and in
@@ -72,19 +73,19 @@ const VIEWER_KEY_PATTERN = /^vw_[0-9a-f]{32}$/;
 // Input
 // ---------------------------------------------------------------------------
 
-const uuidSchema = z
+export const uuidSchema = z
   .string()
   .regex(UUID_PATTERN, "Expected a uuid")
   .transform((value) => value.toLowerCase());
 
 const instantSchema = z.string().datetime({ offset: true });
 
-const periodShape = {
+export const periodShape = {
   from: instantSchema.nullish(),
   to: instantSchema.nullish(),
 };
 
-const periodIsOrdered = (period: {
+export const periodIsOrdered = (period: {
   from?: string | null;
   to?: string | null;
 }): boolean =>
@@ -92,7 +93,7 @@ const periodIsOrdered = (period: {
   !period.to ||
   new Date(period.from).getTime() < new Date(period.to).getTime();
 
-const PERIOD_ORDER_ISSUE = {
+export const PERIOD_ORDER_ISSUE = {
   message: "`from` must be earlier than `to`",
   path: ["from"],
 };
@@ -194,7 +195,7 @@ export const resolveAnalyticsPeriod = (
   };
 };
 
-const noData = <Data>(
+export const noData = <Data>(
   period: AnswerPeriod,
 ): ExtensionAnalyticsAnswer<Data> => ({
   dataAvailable: false,
@@ -202,7 +203,7 @@ const noData = <Data>(
   data: null,
 });
 
-const withData = <Data>(
+export const withData = <Data>(
   period: AnswerPeriod,
   data: Data,
 ): ExtensionAnalyticsAnswer<Data> => ({ dataAvailable: true, period, data });
@@ -211,11 +212,13 @@ const withData = <Data>(
 // Shared reads
 // ---------------------------------------------------------------------------
 
-type ServiceClient = ReturnType<typeof createSupabaseServiceClient>;
+export type ServiceClient = ReturnType<typeof createSupabaseServiceClient>;
 
-type AnalyticsPayload<Data> = { analytics: ExtensionAnalyticsAnswer<Data> };
+export type AnalyticsPayload<Data> = {
+  analytics: ExtensionAnalyticsAnswer<Data>;
+};
 
-const toCount = (value: unknown): number => {
+export const toCount = (value: unknown): number => {
   const count = Number(value ?? 0);
   return Number.isFinite(count) && count > 0 ? count : 0;
 };
@@ -233,7 +236,7 @@ const laterInstant = (a: string | null, b: string | null): string | null => {
 };
 
 /** Thrown inside an operation for an unexpected database error. */
-class AnalyticsReadError extends Error {
+export class AnalyticsReadError extends Error {
   constructor(context: string, options?: { cause?: unknown }) {
     super(`Analytics read failed: ${context}`, options);
     this.name = "AnalyticsReadError";
@@ -276,7 +279,7 @@ type DocumentScope = {
  * screen counts: the document's own links and, for a file in a room, the
  * room's links. `linkId` narrows to one of them; another id answers 404.
  */
-const loadDocumentScope = async (
+export const loadDocumentScope = async (
   supabase: ServiceClient,
   caller: ServiceCaller,
   input: DocumentInput,
@@ -294,12 +297,13 @@ const loadDocumentScope = async (
   if (!document.data) return serviceNotFound("Document not found");
 
   const roomId = document.data.data_room_id;
-  const allowed = await callerHasPermission(
+  const allowed = await readCallerPermission(
     caller,
     roomId
       ? { kind: "data_room.read", roomId }
       : { kind: "workspace_documents.read" },
   );
+  if (allowed === null) throw new AnalyticsReadError("access");
   if (!allowed) return serviceNotFound("Document not found");
 
   const linkRows = await fetchAllRows((from, to) => {
@@ -393,7 +397,7 @@ const hasRecordedActivity = (rows: LinkMetrics[]): boolean =>
  * Validates the caller and input, then runs the operation. Never throws: an
  * unexpected error answers 500 (503 for a list that failed part way).
  */
-const runOperation = async <Input, Payload extends object>(
+export const runOperation = async <Input, Payload extends object>(
   operation: string,
   rawCaller: unknown,
   rawInput: unknown,
@@ -446,9 +450,10 @@ const withDocumentScope = async <Data>(
 // ---------------------------------------------------------------------------
 
 /**
- * A room's totals, as the room list shows them (`get_data_room_metrics_v2`):
- * views, unique viewers, downloads and time on the room's files through the
- * room's links.
+ * A room's totals, as its pages show them (`get_data_room_metrics_v2`):
+ * views, downloads and time on the room's files through the room's links, and
+ * the room's viewers. One person who opens several files is one viewer; without
+ * a stored email they count once for each link and browser.
  */
 export const readRoomAnalytics = (
   caller: ServiceCaller,
@@ -460,10 +465,11 @@ export const readRoomAnalytics = (
     input,
     roomInputSchema,
     async (supabase, parsedCaller, parsedInput) => {
-      const allowed = await callerHasPermission(parsedCaller, {
+      const allowed = await readCallerPermission(parsedCaller, {
         kind: "data_room.read",
         roomId: parsedInput.dataRoomId,
       });
+      if (allowed === null) throw new AnalyticsReadError("access");
       if (!allowed) return serviceNotFound("Data room not found");
 
       const period = resolveAnalyticsPeriod(parsedInput);

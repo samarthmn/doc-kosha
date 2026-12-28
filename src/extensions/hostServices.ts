@@ -2,9 +2,11 @@ import "server-only";
 
 import type {
   ExtensionAnalyticsService,
+  ExtensionAnalyticsVisitsService,
   ExtensionAuditHost,
   ExtensionBillingHost,
   ExtensionCoreServices,
+  ExtensionDocumentVersionsHost,
   ExtensionDocumentsService,
   ExtensionFeatureAccess,
   ExtensionFeaturesHost,
@@ -17,12 +19,17 @@ import type {
   ExtensionLinksService,
   ExtensionPageImagesManifest,
   ExtensionPageImagesService,
+  ExtensionPagePictureService,
+  ExtensionPageTextInput,
   ExtensionRateLimitDecision,
   ExtensionRateLimitHost,
   ExtensionRateLimitInput,
   ExtensionRedactionService,
+  ExtensionRight,
+  ExtensionRightsService,
   ExtensionRoomsService,
   ExtensionTextService,
+  ExtensionWorkspaceBilling,
   ServiceCaller,
   ServiceFailure,
   ServiceResult,
@@ -37,7 +44,9 @@ import {
   callerAuditActor,
   callerAuditActorDisplay,
   callerHasPermission,
+  readCallerPermission,
   parseServiceCaller,
+  type CallerPermission,
   serviceFailure,
   serviceForbidden,
   serviceInvalidInput,
@@ -50,8 +59,8 @@ import type { ExtensionEnqueueJobInput } from "@/server/jobs/access";
 import type { Json } from "@/types/generated/supabase";
 
 /**
- * The version-2 host members: Core services, jobs, rate limits, audit rows
- * and billing, lent to the add-on (Pre-AI, item 6).
+ * The host members since version 2: Core services, jobs, rate limits, audit
+ * rows, document versions and billing, lent to the add-on.
  *
  * Each member hands the call to the Core service that owns it and adds no
  * rules of its own beyond adapting argument shapes. Core checks the caller's
@@ -63,6 +72,9 @@ import type { Json } from "@/types/generated/supabase";
  * `record_rate_limit_attempt`, with the add-on's buckets kept apart), the
  * audit writer's guard (an add-on cannot write Core's actions) and the
  * membership check in front of the audit writer and the billing status.
+ * Three members take no caller (`audit.recordForWorkspace`,
+ * `billing.readForWorkspace`, `documentVersions.current`): they serve work no
+ * member asked for, and none of them gives access to a file.
  *
  * Every member fails closed: a thrown error is logged and answers
  * `500 SERVER_ERROR`; feature access answers all false; the rate limiter
@@ -94,23 +106,27 @@ const NO_FEATURE_ACCESS: ExtensionFeatureAccess = Object.freeze({
 
 const load = {
   featureAccess: () => import("@/modules/billing/server/featureAccess"),
-  billingStatus: () =>
-    import("@/modules/billing/server/workspaceBillingStatus"),
   rooms: () => import("@/modules/data-rooms/server/roomService"),
   inventory: () => import("@/modules/data-rooms/server/roomInventory"),
   organize: () => import("@/modules/documents/server/organize"),
   documents: () => import("@/modules/documents/server/documentService"),
   startUpload: () => import("@/modules/documents/server/startUpload"),
   finishUpload: () => import("@/modules/documents/server/finishUpload"),
-  pageText: () => import("@/modules/documents/server/pageText"),
+  scopeList: () => import("@/modules/documents/server/scopeList"),
   derivedContent: () => import("@/modules/documents/server/derivedContent"),
+  pageText: () => import("@/modules/documents/server/pageText"),
+  pagePicture: () => import("@/modules/documents/server/pagePicture"),
+  documentVersions: () => import("./documentVersions"),
   redactionSuggestions: () =>
     import("@/modules/documents/server/redactionSuggestions"),
+  billingStatus: () =>
+    import("@/modules/billing/server/workspaceBillingStatus"),
   oneTimeCheckout: () => import("@/modules/billing/server/oneTimeCheckout"),
   pageImages: () => import("@/modules/documents/server/pageImages"),
   links: () => import("@/modules/public-links/server/linkService"),
   linkAccess: () => import("@/modules/public-links/server/linkAccessService"),
   analytics: () => import("@/modules/advanced-analytics/server/analyticsRead"),
+  visits: () => import("@/modules/advanced-analytics/server/visits"),
   jobs: () => import("@/server/jobs/access"),
   jobBridge: () => import("./jobBridge"),
   extensionServer: () => import("./server"),
@@ -219,18 +235,67 @@ export const createExtensionFeaturesHost = (
         installed: access.installed === true,
         enabled: access.enabled === true,
         allowed: access.allowed === true,
+        ...(access.unreadable === true ? { unreadable: true as const } : {}),
       };
     } catch (error) {
       processLogger.error(
         `[extension:${addonId}] host features.access failed`,
         { error },
       );
-      return { ...NO_FEATURE_ACCESS };
+      return { ...NO_FEATURE_ACCESS, unreadable: true };
     }
   },
 });
 
 // --- Core services ---------------------------------------------------------
+
+/** The right in the shape Core checks; null for one it does not know. */
+const toCallerPermission = (right: ExtensionRight): CallerPermission | null => {
+  switch (right.kind) {
+    case "workspace.owner":
+      return { kind: "workspace.owner" };
+    case "library.read":
+      return { kind: "workspace_documents.read" };
+    case "library.edit":
+      return { kind: "workspace_documents.edit" };
+    case "data_room.create":
+      return { kind: "data_room.create" };
+    case "data_room.read":
+    case "data_room.edit":
+      return { kind: right.kind, roomId: String(right.dataRoomId) };
+    default:
+      return null;
+  }
+};
+
+/** `readCallerPermission` in `src/server/serviceCaller.ts`. */
+export const createExtensionRightsService = (
+  addonId: string,
+): ExtensionRightsService => ({
+  check: guarded<ExtensionRightsService["check"]>(
+    addonId,
+    "rights.check",
+    async (caller, input) => {
+      const parsed = parseServiceCaller(caller);
+      if (!parsed.ok) return parsed;
+      const right = fields(fields(input).right) as ExtensionRight;
+      if (right.kind === "workspace.member") {
+        const { userIsWorkspaceMember } = await load.jobs();
+        const allowed = await userIsWorkspaceMember(
+          parsed.caller.userId,
+          parsed.caller.workspaceId,
+        );
+        return serviceOk({ allowed });
+      }
+      const permission = toCallerPermission(right);
+      if (!permission) return serviceInvalidInput("Unknown right.");
+      const allowed = await readCallerPermission(parsed.caller, permission);
+      return allowed === null
+        ? serviceServerError("The right could not be read. Please try again.")
+        : serviceOk({ allowed });
+    },
+  ),
+});
 
 /** `src/modules/data-rooms/server/roomService.ts`. */
 export const createExtensionRoomsService = (
@@ -318,12 +383,35 @@ const writtenDocument = async (caller: ServiceCaller, documentId: string) =>
   (await load.documents()).getDocument(caller, { documentId });
 
 /**
- * `src/modules/documents/server/documentService.ts`, `organize.ts`,
- * `startUpload.ts` and `finishUpload.ts`.
+ * `src/modules/documents/server/documentService.ts`, `scopeList.ts`,
+ * `organize.ts`, `startUpload.ts` and `finishUpload.ts`.
  */
 export const createExtensionDocumentsService = (
   addonId: string,
 ): ExtensionDocumentsService => ({
+  listScope: guarded<ExtensionDocumentsService["listScope"]>(
+    addonId,
+    "documents.listScope",
+    async (caller, input) =>
+      (await load.scopeList()).listScopeDocuments(caller, input),
+  ),
+  organize: guarded<ExtensionDocumentsService["organize"]>(
+    addonId,
+    "documents.organize",
+    async (caller, input) => {
+      const result = await (
+        await load.organize()
+      ).organizeDocument(caller, input);
+      if (!result.ok) return result;
+      const read = await writtenDocument(caller, result.document.id);
+      if (!read.ok) return read;
+      return serviceOk({
+        document: read.document,
+        changed: result.changed,
+        createdFolders: result.createdFolders,
+      });
+    },
+  ),
   list: guarded<ExtensionDocumentsService["list"]>(
     addonId,
     "documents.list",
@@ -514,10 +602,16 @@ export const createExtensionLinkAccessService = (
   };
 };
 
-/** `src/modules/advanced-analytics/server/analyticsRead.ts`. */
+/** `analyticsRead.ts` and `visits.ts` in `src/modules/advanced-analytics/server/`. */
 export const createExtensionAnalyticsService = (
   addonId: string,
-): ExtensionAnalyticsService => ({
+): ExtensionAnalyticsService & ExtensionAnalyticsVisitsService => ({
+  visits: guarded<ExtensionAnalyticsVisitsService["visits"]>(
+    addonId,
+    "analytics.visits",
+    async (caller, input) =>
+      (await load.visits()).readAnalyticsVisits(caller, input),
+  ),
   room: guarded<ExtensionAnalyticsService["room"]>(
     addonId,
     "analytics.room",
@@ -554,6 +648,7 @@ export const createExtensionAnalyticsService = (
  * `getPageTextCached` in `src/modules/documents/server/derivedContent.ts`:
  * `getPageText` behind the derived-content cache, which re-checks the
  * document, its current version and the caller's access on every read.
+ * `findPhrases` in `pageText.ts` opens the file each time.
  */
 export const createExtensionTextService = (
   addonId: string,
@@ -562,13 +657,44 @@ export const createExtensionTextService = (
     addonId,
     "text.pageText",
     async (caller, input) => {
-      const given = fields(input);
+      const { documentId, ...options } = fields(
+        input,
+      ) as unknown as ExtensionPageTextInput;
       return (await load.derivedContent()).getPageTextCached(
         caller,
+        documentId,
+        options,
+      );
+    },
+  ),
+  findPhrases: guarded<ExtensionTextService["findPhrases"]>(
+    addonId,
+    "text.findPhrases",
+    async (caller, input) =>
+      (await load.pageText()).findPhrases(caller, input.documentId, {
+        versionRef: input.versionRef,
+        phrases: input.phrases,
+      }),
+  ),
+});
+
+/** `src/modules/documents/server/pagePicture.ts`. */
+export const createExtensionPagePictureService = (
+  addonId: string,
+): ExtensionPagePictureService => ({
+  read: guarded<ExtensionPagePictureService["read"]>(
+    addonId,
+    "pagePicture.read",
+    async (caller, input) => {
+      const given = fields(input);
+      if (typeof given.versionRef !== "string") {
+        return serviceInvalidInput("Name the version to draw.");
+      }
+      return (await load.pagePicture()).getPagePicture(
+        caller,
         given.documentId as string,
-        given.pages === undefined
-          ? {}
-          : { pages: given.pages as { from: number; to: number } },
+        given.pageIndex as number,
+        { versionRef: given.versionRef },
       );
     },
   ),
@@ -692,7 +818,9 @@ export const createExtensionRedactionService = (
       (await load.redactionSuggestions()).submitRedactionSuggestions(caller, {
         documentId: input.documentId,
         versionRef: input.versionRef,
+        source: input.source,
         suggestions: input.suggestions,
+        uncheckedPages: input.uncheckedPages,
         requestKey: input.requestKey,
       }),
   ),
@@ -701,6 +829,7 @@ export const createExtensionRedactionService = (
 export const createExtensionCoreServices = (
   addonId: string,
 ): ExtensionCoreServices => ({
+  rights: createExtensionRightsService(addonId),
   rooms: createExtensionRoomsService(addonId),
   folders: createExtensionFoldersService(addonId),
   documents: createExtensionDocumentsService(addonId),
@@ -708,9 +837,24 @@ export const createExtensionCoreServices = (
   linkAccess: createExtensionLinkAccessService(addonId),
   analytics: createExtensionAnalyticsService(addonId),
   text: createExtensionTextService(addonId),
+  pagePicture: createExtensionPagePictureService(addonId),
   pageImages: createExtensionPageImagesService(addonId),
   inventory: createExtensionInventoryService(addonId),
   redaction: createExtensionRedactionService(addonId),
+});
+
+// --- Document versions -----------------------------------------------------
+
+/** `documentVersions.ts`. No caller: it answers for documents already known. */
+export const createExtensionDocumentVersionsHost = (
+  addonId: string,
+): ExtensionDocumentVersionsHost => ({
+  current: guarded<ExtensionDocumentVersionsHost["current"]>(
+    addonId,
+    "documentVersions.current",
+    async (input) =>
+      (await load.documentVersions()).readCurrentDocumentVersions(input),
+  ),
 });
 
 // --- Jobs ------------------------------------------------------------------
@@ -912,7 +1056,14 @@ const optionalUuid = z
   .nullish()
   .transform((value) => value ?? null);
 
+/** Shortened, never refused, so an odd name cannot lose the entry. */
+const auditResourceName = z
+  .string()
+  .nullish()
+  .transform((value) => value?.trim().slice(0, 200) || null);
+
 const auditRecordInputSchema = z.object({
+  resourceName: auditResourceName,
   eventType: z
     .string()
     .regex(AUDIT_NAME_PATTERN)
@@ -966,8 +1117,124 @@ const toAuditMetadata = (
   }
 };
 
+const INVALID_AUDIT_ENTRY =
+  "The audit entry is not valid, or names one of Core's own actions.";
+const INVALID_AUDIT_METADATA =
+  "The audit metadata must be a JSON object of at most 16 KiB.";
+
+/** The metadata of an add-on's row; Core's own keys win. */
+const addonAuditMetadata = (
+  addonId: string,
+  metadata: { [key: string]: Json },
+  resourceName: string | null,
+): { [key: string]: Json } => {
+  const { resource_name: _reserved, ...given } = metadata;
+  return {
+    ...given,
+    ...(resourceName ? { resource_name: resourceName } : {}),
+    addon: addonId,
+  };
+};
+
+// The same reference shapes as a caller's actor (`serviceCallerSchema`).
+const actorName = z
+  .string()
+  .trim()
+  .max(200)
+  .optional()
+  .transform((name) => name || undefined);
+const workspaceAuditActorSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("member"),
+    userId: z.string().regex(UUID_PATTERN),
+  }),
+  z.object({
+    type: z.literal("key"),
+    ref: z.string().regex(/^key:[A-Za-z0-9][A-Za-z0-9._-]{0,195}$/),
+    name: actorName,
+  }),
+  z.object({
+    type: z.literal("agent"),
+    ref: z.string().regex(/^grant:[A-Za-z0-9][A-Za-z0-9._-]{0,193}$/),
+    name: actorName,
+  }),
+  z.object({
+    type: z.literal("system"),
+    ref: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
+    name: z.string().trim().min(1).max(200),
+  }),
+]);
+
+const workspaceAuditInputSchema = auditRecordInputSchema
+  .omit({ documentId: true, dataRoomId: true })
+  .extend({
+    workspaceId: z.string().regex(UUID_PATTERN),
+    actor: workspaceAuditActorSchema,
+  });
+
+/** One row about the workspace itself, for an actor who may have left it. */
+const recordWorkspaceAuditEntry = async (
+  addonId: string,
+  input: unknown,
+): Promise<ServiceResult> => {
+  const given = fields(input);
+  // A file or a room would be recorded without the check `record` makes.
+  if (given.documentId || given.dataRoomId) {
+    return serviceInvalidInput(
+      "An entry for the workspace names no file and no room.",
+    );
+  }
+  const parsed = workspaceAuditInputSchema.safeParse(input);
+  if (!parsed.success) return serviceInvalidInput(INVALID_AUDIT_ENTRY);
+  const { actor, ...entry } = parsed.data;
+  const metadata = toAuditMetadata(entry.metadata);
+  if (!metadata) return serviceInvalidInput(INVALID_AUDIT_METADATA);
+
+  const workspace = await createSupabaseServiceClient()
+    .from("workspaces")
+    .select("id")
+    .eq("id", entry.workspaceId)
+    .maybeSingle();
+  if (workspace.error) {
+    processLogger.error(
+      `[extension:${addonId}] host audit.recordForWorkspace failed`,
+      { eventType: entry.eventType, error: workspace.error },
+    );
+    return serviceServerError("The audit entry was not recorded.");
+  }
+  if (!workspace.data) return serviceNotFound();
+
+  const written = await recordServerAuditEvent({
+    workspaceId: entry.workspaceId,
+    actor:
+      actor.type === "member"
+        ? { type: "member", userId: actor.userId }
+        : {
+            type: actor.type,
+            ref:
+              actor.type === "system"
+                ? `addon:${addonId}:${actor.ref}`
+                : actor.ref,
+          },
+    actorDisplay:
+      actor.type === "member" ? undefined : { name: actor.name ?? null },
+    eventType: entry.eventType,
+    resourceType: entry.resourceType,
+    resourceId: entry.resourceId,
+    metadata: addonAuditMetadata(addonId, metadata, entry.resourceName),
+  });
+  if (!written.ok) {
+    processLogger.error(
+      `[extension:${addonId}] host audit.recordForWorkspace failed`,
+      { eventType: entry.eventType, error: written.error },
+    );
+    return serviceServerError("The audit entry was not recorded.");
+  }
+  return serviceOk();
+};
+
 /**
- * The Sprint 3 audit writer (`recordServerAuditEvent`), under the caller's
+ * The audit writer (`recordServerAuditEvent`), under the caller's
  * actor, for the add-on's own actions. The caller's user must be a member
  * of the workspace, and a room or document the row names must be one the
  * user may read. Core adds `addon: <id>` to the metadata.
@@ -975,6 +1242,11 @@ const toAuditMetadata = (
 export const createExtensionAuditHost = (
   addonId: string,
 ): ExtensionAuditHost => ({
+  recordForWorkspace: guarded<ExtensionAuditHost["recordForWorkspace"]>(
+    addonId,
+    "audit.recordForWorkspace",
+    (input) => recordWorkspaceAuditEntry(addonId, input),
+  ),
   record: guarded<ExtensionAuditHost["record"]>(
     addonId,
     "audit.record",
@@ -985,16 +1257,12 @@ export const createExtensionAuditHost = (
 
       const parsed = auditRecordInputSchema.safeParse(input);
       if (!parsed.success) {
-        return serviceInvalidInput(
-          "The audit entry is not valid, or names one of Core's own actions.",
-        );
+        return serviceInvalidInput(INVALID_AUDIT_ENTRY);
       }
       const entry = parsed.data;
       const metadata = toAuditMetadata(entry.metadata);
       if (!metadata) {
-        return serviceInvalidInput(
-          "The audit metadata must be a JSON object of at most 16 KiB.",
-        );
+        return serviceInvalidInput(INVALID_AUDIT_METADATA);
       }
 
       if (entry.dataRoomId) {
@@ -1020,7 +1288,7 @@ export const createExtensionAuditHost = (
         resourceId: entry.resourceId,
         documentId: entry.documentId,
         dataRoomId: entry.dataRoomId,
-        metadata: { ...metadata, addon: addonId },
+        metadata: addonAuditMetadata(addonId, metadata, entry.resourceName),
       });
       if (!written.ok) {
         processLogger.error(`[extension:${addonId}] host audit.record failed`, {
@@ -1036,9 +1304,30 @@ export const createExtensionAuditHost = (
 
 // --- Billing ---------------------------------------------------------------
 
+/** The workspace's plan and subscription, or 503 when it cannot be read. */
+const readBilling = async (
+  workspaceId: string,
+  askStripe: boolean,
+): Promise<ServiceResult<{ billing: ExtensionWorkspaceBilling }>> => {
+  const billing = await (
+    await load.billingStatus()
+  ).readWorkspaceBillingStatus(workspaceId, undefined, { askStripe });
+  if (!billing) {
+    return serviceFailure(
+      503,
+      EXTENSION_SERVICE_UNAVAILABLE_CODE,
+      "The workspace's billing could not be read. Try again shortly.",
+    );
+  }
+  return serviceOk({ billing });
+};
+
 /**
  * `billing.workspaceBilling`: the workspace's plan and subscription, read
  * from the billing module, for a member of the workspace.
+ * `billing.readForWorkspace`: the same without a caller. With
+ * `currentPeriod` it asks Stripe when the stored period is over or the first
+ * payment after a trial is due.
  * `createOneTimeCheckout`: `createOneTimeCheckoutForAddon` in
  * `src/modules/billing/server/oneTimeCheckout.ts`.
  */
@@ -1051,19 +1340,19 @@ export const createExtensionBillingHost = (
     async (caller: ServiceCaller) => {
       const member = await memberCaller(caller);
       if (!member.ok) return member;
-      const { readWorkspaceBillingStatus } = await load.billingStatus();
-      const billing = await readWorkspaceBillingStatus(
-        member.caller.workspaceId,
-      );
-      if (!billing) {
-        return serviceFailure(
-          503,
-          EXTENSION_SERVICE_UNAVAILABLE_CODE,
-          "The workspace's billing could not be read. Try again shortly.",
-        );
-      }
-      return serviceOk({ billing });
+      return readBilling(member.caller.workspaceId, false);
     },
+  ),
+  readForWorkspace: guarded<ExtensionBillingHost["readForWorkspace"]>(
+    addonId,
+    "billing.readForWorkspace",
+    async (workspaceId, options) =>
+      typeof workspaceId === "string" && UUID_PATTERN.test(workspaceId)
+        ? readBilling(
+            workspaceId.toLowerCase(),
+            options?.currentPeriod === true,
+          )
+        : serviceInvalidInput("The workspace is not valid."),
   ),
   createOneTimeCheckout: guarded<ExtensionBillingHost["createOneTimeCheckout"]>(
     addonId,
@@ -1081,11 +1370,12 @@ export type ExtensionHostServices = {
   readonly services: ExtensionCoreServices;
   readonly jobs: ExtensionJobsHost;
   readonly rateLimit: ExtensionRateLimitHost;
+  readonly documentVersions: ExtensionDocumentVersionsHost;
   readonly audit: ExtensionAuditHost;
   readonly billing: ExtensionBillingHost;
 };
 
-/** Every version-2 host member, for `createExtensionBackgroundHost`. */
+/** Every host member since version 2, for `createExtensionBackgroundHost`. */
 export const createExtensionHostServices = (
   addonId: string,
 ): ExtensionHostServices => ({
@@ -1093,6 +1383,7 @@ export const createExtensionHostServices = (
   services: createExtensionCoreServices(addonId),
   jobs: createExtensionJobsHost(addonId),
   rateLimit: createExtensionRateLimitHost(addonId),
+  documentVersions: createExtensionDocumentVersionsHost(addonId),
   audit: createExtensionAuditHost(addonId),
   billing: createExtensionBillingHost(addonId),
 });

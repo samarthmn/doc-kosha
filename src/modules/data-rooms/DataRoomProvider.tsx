@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useMemo } from "react";
+import { usePublishDataRoomPlace } from "@/extensions/panel";
 import type { Tables } from "@/types/generated/supabase";
 
 type DataRoomContextValue = {
@@ -18,6 +19,11 @@ export const DataRoomProvider: React.FC<DataRoomProviderProps> = ({
   dataRoom,
   children,
 }) => {
+  usePublishDataRoomPlace({
+    workspaceId: dataRoom.workspace_id,
+    id: dataRoom.id,
+    name: dataRoom.name,
+  });
   const value = useMemo(() => ({ dataRoom }), [dataRoom]);
   return (
     <DataRoomContext.Provider value={value}>

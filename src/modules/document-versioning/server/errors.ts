@@ -12,7 +12,9 @@ type DocumentVersioningErrorCode =
   | "version_not_found"
   | "version_pruned"
   /** The current file is no longer the one the caller expected. */
-  | "version_changed";
+  | "version_changed"
+  /** The person saving may not edit the document any more. */
+  | "edit_right_lost";
 
 export class DocumentVersioningError extends Error {
   readonly code: DocumentVersioningErrorCode;

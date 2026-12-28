@@ -4,9 +4,10 @@ import { backgroundJobsEnabled } from "@/lib/featureSwitches";
 /**
  * Local development has no cron job and no deployed `lifecycle-email-worker`,
  * so the dev server ticks background jobs itself, like the local lifecycle
- * email processor. Only when NEXT_PUBLIC_APP_ENV=local and background jobs
- * are on. Under Playwright (PLAYWRIGHT=true) it stays off so tests drive each
- * tick through POST /api/internal/jobs/process.
+ * email processor. Only when NEXT_PUBLIC_APP_ENV=local. With background jobs
+ * off it only finishes the clean-ups of deleted workspaces, which the
+ * lifecycle call does on a deployment. Under Playwright (PLAYWRIGHT=true) it
+ * stays off so tests drive each tick through POST /api/internal/jobs/process.
  *
  * Start it from `src/instrumentation.ts` only, never while a page renders:
  * React remembers the GET requests of a render, and a timer started inside one
@@ -33,7 +34,6 @@ export const startLocalJobTicker = (
 ): void => {
   if (clientEnv.NEXT_PUBLIC_APP_ENV !== "local") return;
   if (process.env.PLAYWRIGHT === "true") return;
-  if (!backgroundJobsEnabled()) return;
 
   const globalWithTicker = globalThis as GlobalWithJobTicker;
   if (globalWithTicker.__dockoshaLocalJobTicker?.timer) return;
@@ -44,7 +44,10 @@ export const startLocalJobTicker = (
     state.inFlight = true;
     try {
       await installBridge();
-      const { processDueJobs } = await import("@/server/jobs");
+      const { processDueJobs, processWorkspaceCleanupJobs } =
+        await import("@/server/jobs");
+      await processWorkspaceCleanupJobs({ budgetMs: LOCAL_TICK_BUDGET_MS });
+      if (!backgroundJobsEnabled()) return;
       const result = await processDueJobs({ budgetMs: LOCAL_TICK_BUDGET_MS });
       if (result.claimed > 0) console.info("[jobs] local tick", result);
     } catch (error) {

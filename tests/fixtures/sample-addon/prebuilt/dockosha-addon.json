@@ -1,6 +1,6 @@
 {
   "id": "sample",
-  "apiVersion": 2,
+  "apiVersion": 4,
   "revision": "sample-1",
   "features": ["sample_feature", "rest_api"]
 }

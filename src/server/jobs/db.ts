@@ -15,8 +15,9 @@ import {
 } from "@/server/jobs/types";
 
 /**
- * The job functions from `20261218100300_background_jobs.sql` and
- * `20261222100500_background_job_cancel.sql`. The generated
+ * The job functions from `20261218100300_background_jobs.sql`,
+ * `20261222100500_background_job_cancel.sql` and
+ * `20261227100000_workspace_deletion.sql`. The generated
  * database types are regenerated once at integration, so this module calls
  * the functions through this narrow local schema and validates every answer.
  */
@@ -113,6 +114,10 @@ type JobsDatabase = {
       };
       list_dead_background_jobs: {
         Args: { p_limit: number; p_type: string | null };
+        Returns: Json;
+      };
+      claim_workspace_cleanup_job: {
+        Args: { p_lease_ms: number; p_job_id: string | null };
         Returns: Json;
       };
     };
@@ -264,6 +269,24 @@ export const claimJobRow = async (args: {
 }): Promise<ClaimedJobRow | null> => {
   const { data } = await jobsClient()
     .rpc("claim_background_job", {
+      p_lease_ms: Math.max(1_000, Math.round(args.leaseMs)),
+      p_job_id: args.jobId ?? null,
+    })
+    .throwOnError();
+  if (data == null) return null;
+  return claimedRowSchema.parse(data);
+};
+
+/**
+ * Claims one due clean-up of a deleted workspace, or the one named. Also
+ * removes the clean-ups that finished, so no row names a deleted workspace.
+ */
+export const claimWorkspaceCleanupRow = async (args: {
+  leaseMs: number;
+  jobId?: string;
+}): Promise<ClaimedJobRow | null> => {
+  const { data } = await jobsClient()
+    .rpc("claim_workspace_cleanup_job", {
       p_lease_ms: Math.max(1_000, Math.round(args.leaseMs)),
       p_job_id: args.jobId ?? null,
     })

@@ -27,8 +27,13 @@ import { useTextLayerSelection } from "@/components/documents/pdf/selection/useT
 import { isDocumentConversionProcessing } from "@/components/documents/viewerAsset";
 import { isVideoExtension } from "@/lib/fileTypes";
 import { useInternalDocumentViewer } from "@/components/documents/internal/InternalDocumentViewerContext";
+import { DocumentPageMarks } from "@/components/documents/internal/DocumentPageMarks";
+import { useDocumentPageRequest } from "@/components/documents/internal/useDocumentPageRequest";
+import { useExtensionPanel, usePublishDocumentPlace } from "@/extensions/panel";
+import { useRoomBesidePanel } from "@/extensions/panel/useRoomBesidePanel";
+import { DocumentActionsSlot } from "@/extensions/slotHosts";
 import { cn } from "@/lib/utils";
-import { showError } from "@/lib/toast";
+import { showError, showInfo } from "@/lib/toast";
 import { prefetchLinksManagerBootstrap } from "@/modules/performance/prefetchBootstraps";
 import {
   groupCommentSelectionByPage,
@@ -49,11 +54,16 @@ const toHighlightAreas = (thread: InternalCommentsHighlightThread) =>
 
 type ViewerTab = "document" | "share" | "analytics" | "comments" | "auditLog";
 
+/** The document, the gap, and the column with the details beside it. */
+const DOCUMENT_AND_COLUMN_WIDTH = 1000;
+
 interface InternalDocumentViewerShellProps {
   basePath: string;
   backHref: string;
   title: string;
   dataRoomName?: string;
+  /** The folder it lies in, when it has one that this member may see. */
+  folder: { id: string; name: string } | null;
   canViewAuditLog?: boolean;
   hasComments?: boolean;
   children: React.ReactNode;
@@ -66,12 +76,15 @@ const InternalDocumentViewerShell: React.FC<
   backHref,
   title,
   dataRoomName,
+  folder,
   canViewAuditLog,
   hasComments,
   children,
 }) => {
   const {
     doc,
+    workspaceId,
+    dataRoom,
     processingTimedOut,
     conversionFailure,
     refreshDoc,
@@ -85,6 +98,19 @@ const InternalDocumentViewerShell: React.FC<
   const [backHrefOverride, setBackHrefOverride] = useState<string | null>(null);
   const prefetchedPathsRef = useRef<Set<string>>(new Set());
   const isDataRoomViewer = Boolean(dataRoomName);
+  const { panel, isOpen: isPanelOpen, dock } = useExtensionPanel();
+  const isPanelBeside = dock === "side";
+  const { layoutRef, hasRoom } = useRoomBesidePanel<HTMLDivElement>(
+    DOCUMENT_AND_COLUMN_WIDTH,
+  );
+  // The panel leaves too little for two columns: one below the other then.
+  const isStacked = !hasRoom;
+  usePublishDocumentPlace({
+    workspaceId,
+    dataRoomId: dataRoom?.id ?? null,
+    document: { id: doc.id, name: doc.title },
+    folder,
+  });
   // Share/analytics stay locked until the preview asset exists; a timed-out
   // conversion re-enables them so a stuck job never blocks those surfaces.
   const isProcessingDocument =
@@ -134,6 +160,38 @@ const InternalDocumentViewerShell: React.FC<
       setBackHrefOverride(null);
     }
   }, [backHref]);
+
+  const viewerRootRef = useRef<HTMLDivElement>(null);
+  const { pageRequest, marks, openedByPanel, clearMarks } =
+    useDocumentPageRequest({
+      documentId: doc.id,
+      fileKey: `${doc.storage_path}\n${doc.converted_storage_path ?? ""}`,
+      viewerRootRef,
+    });
+
+  const [opened, setOpened] = useState<{
+    documentId: string;
+    pageCount: number;
+  } | null>(null);
+  const openedPageCount =
+    opened?.documentId === doc.id ? opened.pageCount : null;
+  const handlePageCountResolved = useCallback(
+    (pageCount: number): void => {
+      setOpened({ documentId: doc.id, pageCount });
+      resolvePageCount(pageCount);
+    },
+    [doc.id, resolvePageCount],
+  );
+  useEffect(() => {
+    if (!pageRequest || openedPageCount === null) return;
+    if (pageRequest.pageNumber <= openedPageCount) return;
+    showInfo(
+      `This document has no page ${pageRequest.pageNumber}. It has ${openedPageCount} ${
+        openedPageCount === 1 ? "page" : "pages"
+      }, so the last page is shown.`,
+      { toastId: "document-page-past-end" },
+    );
+  }, [openedPageCount, pageRequest]);
 
   const tabs = useMemo(
     () => ({
@@ -196,7 +254,6 @@ const InternalDocumentViewerShell: React.FC<
     useState<InternalCommentsComposerSelection | null>(null);
   const [pendingSelection, setPendingSelection] =
     useState<TextLayerSelection | null>(null);
-  const viewerRootRef = useRef<HTMLDivElement>(null);
 
   const commentsOverlayEnabled = activeTab === "comments";
   useEffect(() => {
@@ -295,7 +352,26 @@ const InternalDocumentViewerShell: React.FC<
     selectedThreadId,
   ]);
 
-  const showTabs = !dataRoomName;
+  const showPageTabs = !isDataRoomViewer;
+  const handleTabChange = (next: string): void => {
+    if (next === activeTab) return;
+    startTransition(() => {
+      router.push(tabs[next as ViewerTab]);
+    });
+  };
+
+  // Marks belong to what the panel showed: another tab, or closing the panel
+  // beside the document, takes them away. On small screens the panel closes to
+  // show the page, so there they stay.
+  useEffect(() => {
+    if (activeTab !== "document") clearMarks();
+  }, [activeTab, clearMarks]);
+  const wasPanelBesideRef = useRef(false);
+  useEffect(() => {
+    if (wasPanelBesideRef.current && !isPanelOpen) clearMarks();
+    wasPanelBesideRef.current = isPanelBeside;
+  }, [clearMarks, isPanelBeside, isPanelOpen]);
+
   const isWideSplit = activeTab !== "document" && activeTab !== "comments";
   const hideViewerOnMobile = !isDataRoomViewer && activeTab !== "document";
 
@@ -429,6 +505,42 @@ const InternalDocumentViewerShell: React.FC<
     ],
   );
 
+  const pdfOverlays = useMemo<readonly PdfViewerOverlay[]>(() => {
+    if (marks.length === 0) return commentsPdfOverlays;
+    const requestedPageIndex = (pageRequest?.pageNumber ?? 0) - 1;
+    return [
+      ...commentsPdfOverlays,
+      {
+        id: "dk-page-marks",
+        layer: "under-text",
+        renderPageOverlay: ({ pageIndex, rotation }) => {
+          const pageMarks = marks.filter(
+            (mark) => mark.pageIndex === pageIndex,
+          );
+          return pageMarks.length > 0 ? (
+            <DocumentPageMarks
+              marks={pageMarks}
+              rotation={rotation}
+              revealFor={pageIndex === requestedPageIndex ? pageRequest : null}
+            />
+          ) : null;
+        },
+      },
+    ];
+  }, [commentsPdfOverlays, marks, pageRequest]);
+
+  // The focus stays in the panel, so a screen reader hears what was opened.
+  const openedPage =
+    openedByPanel && openedByPanel.pageNumber !== null && openedPageCount
+      ? Math.min(openedByPanel.pageNumber, openedPageCount)
+      : null;
+  const openedPageStatus =
+    openedPage === null
+      ? ""
+      : `Page ${openedPage} is open.${
+          marks.length > 0 ? " The words are marked." : ""
+        }`;
+
   const commentsOverlayContextValue = useMemo(
     () => ({
       highlightThreads,
@@ -452,13 +564,13 @@ const InternalDocumentViewerShell: React.FC<
   );
 
   useEffect(() => {
-    if (showTabs) {
+    if (showPageTabs) {
       Object.values(tabs).forEach(prefetchPath);
     }
-  }, [prefetchPath, showTabs, tabs]);
+  }, [prefetchPath, showPageTabs, tabs]);
 
   useEffect(() => {
-    if (!showTabs) return;
+    if (!showPageTabs) return;
     if (typeof window === "undefined") return;
 
     let cancelled = false;
@@ -491,7 +603,7 @@ const InternalDocumentViewerShell: React.FC<
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [doc.id, doc.workspace_id, showTabs]);
+  }, [doc.id, doc.workspace_id, showPageTabs]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -499,7 +611,7 @@ const InternalDocumentViewerShell: React.FC<
       window.dispatchEvent(new Event("resize"));
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isWideSplit]);
+  }, [isPanelBeside, isStacked, isWideSplit]);
 
   // Height budget: inherit the compact shell's real chrome offsets. WebKit
   // keeps the header and tab bar in normal flow (zero offsets); other mobile
@@ -515,6 +627,11 @@ const InternalDocumentViewerShell: React.FC<
           "flex min-h-[calc(100dvh-var(--dk-app-chrome-h))] flex-col gap-5",
         )}
       >
+        {panel ? (
+          <div className="sr-only" role="status">
+            {openedPageStatus}
+          </div>
+        ) : null}
         {/* Header section */}
         <div
           data-testid="internal-document-viewer-header"
@@ -530,7 +647,12 @@ const InternalDocumentViewerShell: React.FC<
             <ArrowLeft className="h-4 w-4" aria-hidden />
             Back
           </Button>
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div
+            className={cn(
+              "flex flex-col gap-3",
+              !isStacked && "md:flex-row md:items-center md:justify-between",
+            )}
+          >
             <div className="min-w-0 space-y-1.5">
               <h1 className="truncate text-xl font-medium tracking-tight">
                 {title}
@@ -544,59 +666,69 @@ const InternalDocumentViewerShell: React.FC<
                 </div>
               ) : null}
             </div>
-            {showTabs ? (
-              <div className="no-scrollbar flex w-full items-center gap-2 overflow-x-auto md:w-auto">
-                <Tabs
-                  value={activeTab}
-                  onValueChange={(next) =>
-                    startTransition(() => {
-                      router.push(tabs[next as ViewerTab]);
-                    })
-                  }
-                  className="w-full min-w-max md:w-auto"
-                >
-                  <TabsList className="h-9 w-full min-w-max border border-border/70 bg-card/45 p-1 md:w-auto">
-                    <TabsTrigger value="document">Document</TabsTrigger>
-                    {hasComments ? (
+            <div
+              className={cn(
+                "flex min-w-0 flex-col gap-2",
+                isStacked
+                  ? "md:flex-row md:flex-wrap md:items-center md:justify-between"
+                  : "md:shrink-0 md:flex-row md:items-center",
+              )}
+            >
+              {showPageTabs ? (
+                <div className="no-scrollbar flex w-full items-center gap-2 overflow-x-auto md:w-auto">
+                  <Tabs
+                    value={activeTab}
+                    onValueChange={handleTabChange}
+                    className="w-full min-w-max md:w-auto"
+                  >
+                    <TabsList className="h-9 w-full min-w-max border border-border/70 bg-card/45 p-1 md:w-auto">
+                      <TabsTrigger value="document">Document</TabsTrigger>
+                      {hasComments ? (
+                        <TabsTrigger
+                          value="comments"
+                          disabled={isNavigating}
+                          onMouseEnter={() => prefetchPath(tabs.comments)}
+                          onFocus={() => prefetchPath(tabs.comments)}
+                        >
+                          Comments
+                        </TabsTrigger>
+                      ) : null}
                       <TabsTrigger
-                        value="comments"
-                        disabled={isNavigating}
-                        onMouseEnter={() => prefetchPath(tabs.comments)}
-                        onFocus={() => prefetchPath(tabs.comments)}
+                        value="share"
+                        disabled={isNavigating || isProcessingDocument}
+                        onMouseEnter={() => prefetchPath(tabs.share)}
+                        onFocus={() => prefetchPath(tabs.share)}
                       >
-                        Comments
+                        Share
                       </TabsTrigger>
-                    ) : null}
-                    <TabsTrigger
-                      value="share"
-                      disabled={isNavigating || isProcessingDocument}
-                      onMouseEnter={() => prefetchPath(tabs.share)}
-                      onFocus={() => prefetchPath(tabs.share)}
-                    >
-                      Share
-                    </TabsTrigger>
-                    <TabsTrigger
-                      value="analytics"
-                      disabled={isNavigating || isProcessingDocument}
-                      onMouseEnter={() => prefetchPath(tabs.analytics)}
-                      onFocus={() => prefetchPath(tabs.analytics)}
-                    >
-                      Analytics
-                    </TabsTrigger>
-                    {showAuditLogTab ? (
                       <TabsTrigger
-                        value="auditLog"
-                        disabled={isNavigating}
-                        onMouseEnter={() => prefetchPath(tabs.auditLog)}
-                        onFocus={() => prefetchPath(tabs.auditLog)}
+                        value="analytics"
+                        disabled={isNavigating || isProcessingDocument}
+                        onMouseEnter={() => prefetchPath(tabs.analytics)}
+                        onFocus={() => prefetchPath(tabs.analytics)}
                       >
-                        Audit log
+                        Analytics
                       </TabsTrigger>
-                    ) : null}
-                  </TabsList>
-                </Tabs>
-              </div>
-            ) : null}
+                      {showAuditLogTab ? (
+                        <TabsTrigger
+                          value="auditLog"
+                          disabled={isNavigating}
+                          onMouseEnter={() => prefetchPath(tabs.auditLog)}
+                          onFocus={() => prefetchPath(tabs.auditLog)}
+                        >
+                          Audit log
+                        </TabsTrigger>
+                      ) : null}
+                    </TabsList>
+                  </Tabs>
+                </div>
+              ) : null}
+              <DocumentActionsSlot
+                workspaceId={workspaceId}
+                documentId={doc.id}
+                dataRoomId={dataRoom?.id ?? null}
+              />
+            </div>
           </div>
         </div>
 
@@ -604,7 +736,11 @@ const InternalDocumentViewerShell: React.FC<
         <motion.div
           layout={!reduceMotion}
           transition={reduceMotion ? { duration: 0 } : layoutTween}
-          className="flex flex-col gap-4 lg:flex-row lg:items-start"
+          ref={layoutRef}
+          className={cn(
+            "flex flex-col gap-4",
+            !isStacked && "lg:flex-row lg:items-start",
+          )}
         >
           <motion.div
             ref={viewerRootRef}
@@ -614,6 +750,8 @@ const InternalDocumentViewerShell: React.FC<
               "h-[68dvh] max-h-[44rem] min-h-[28rem] min-w-0 flex-1 flex-col",
               hideViewerOnMobile ? "hidden lg:flex" : "flex",
               "overflow-hidden rounded-lg bg-card/30 lg:sticky lg:top-6 lg:h-[calc(100dvh-8rem)] lg:max-h-none lg:min-h-0",
+              isStacked && "lg:static lg:h-[calc(100dvh-12rem)] lg:flex-none",
+              isStacked && isWideSplit && "lg:hidden",
               // Release the height clamp for the one renderer that sizes itself:
               // the video stage caps at 78vh and is vertically centred, so a
               // fixed-height `overflow-hidden` canvas cuts it off at both ends
@@ -628,7 +766,8 @@ const InternalDocumentViewerShell: React.FC<
               accessMode="authenticated"
               onRetry={requestProcessing}
               onRefreshStatus={refreshDoc}
-              onPageCountResolved={resolvePageCount}
+              onPageCountResolved={handlePageCountResolved}
+              pageRequest={pageRequest}
               processingTimedOut={processingTimedOut}
               conversionFailure={conversionFailure}
               className={
@@ -636,17 +775,20 @@ const InternalDocumentViewerShell: React.FC<
                   ? "dk-document-viewer h-auto min-h-0 w-full flex-none"
                   : "dk-document-viewer h-full min-h-0 w-full flex-1"
               }
-              pdfOverlays={commentsPdfOverlays}
+              pdfOverlays={pdfOverlays}
             />
           </motion.div>
 
           <div
             className={cn(
-              "relative min-w-0 lg:flex lg:flex-col",
-              isWideSplit
-                ? "lg:flex-none lg:basis-[55%]"
-                : "lg:w-105 lg:max-w-105 lg:flex-none",
-              "lg:sticky lg:top-6 lg:h-[calc(100dvh-8rem)]",
+              "relative min-w-0",
+              !isStacked && [
+                "lg:flex lg:flex-col",
+                isWideSplit
+                  ? "lg:flex-none lg:basis-[55%]"
+                  : "lg:w-105 lg:max-w-105 lg:flex-none",
+                "lg:sticky lg:top-6 lg:h-[calc(100dvh-8rem)]",
+              ],
             )}
           >
             <motion.div

@@ -8,7 +8,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useInternalDocumentViewer } from "@/components/documents/internal/InternalDocumentViewerContext";
 import DocumentVersionHistory from "@/components/documents/internal/DocumentVersionHistory";
-import { DocumentActionsSlot } from "@/extensions/slotHosts";
+import { DocumentRedactionActionsSlot } from "@/extensions/slotHosts";
+import { getRedactionReadiness } from "@/modules/documents/redactionSource";
+import { useGlobalStore } from "@/providers/globalStoreProvider";
 import { PREVIEW_FAILED_LABEL } from "@/components/documents/ConversionFailureNotice";
 import {
   isCompletedConversionEligibleExtension,
@@ -20,6 +22,9 @@ import { cn } from "@/lib/utils";
 const InternalDocumentOverviewPanel: React.FC = () => {
   const { doc, dataRoom, workspaceId, conversionFailure } =
     useInternalDocumentViewer();
+  const workspaceIsFree = useGlobalStore(
+    (s) => (s.currentWorkspaceSubscription?.planId ?? "free") === "free",
+  );
   const fileType = (doc.file_type ?? "").toLowerCase();
   const supportsRedaction =
     isPdfExtension(fileType) ||
@@ -112,14 +117,16 @@ const InternalDocumentOverviewPanel: React.FC = () => {
                   Redact Document
                 </Link>
               </Button>
+              <DocumentRedactionActionsSlot
+                workspaceId={workspaceId}
+                document={{ id: doc.id, name: doc.title }}
+                dataRoomId={dataRoom?.id ?? null}
+                isReady={getRedactionReadiness(doc, { workspaceIsFree }).ready}
+                redactionPath={redactionHref}
+                className="mt-3 flex flex-wrap items-center gap-2"
+              />
             </div>
           ) : null}
-          <DocumentActionsSlot
-            workspaceId={workspaceId}
-            documentId={doc.id}
-            dataRoomId={dataRoom?.id ?? null}
-            className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/60 pt-4"
-          />
         </CardContent>
       </Card>
 

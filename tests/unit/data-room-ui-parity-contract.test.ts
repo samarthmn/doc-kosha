@@ -1155,7 +1155,7 @@ const SURFACE_CONTRACT: Record<(typeof TASK_7_FILES)[number], SurfaceContract> =
         "Total room views",
         "Unique room viewers",
         "Total document views",
-        "Unique document viewers",
+        "Unique viewers",
         "Time spent on documents",
         "Data Room Summary",
         "Documents Summary",

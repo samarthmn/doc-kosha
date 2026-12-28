@@ -72,7 +72,7 @@ release offers both. With an engine that does not, both services answer
   the others are read. After 24 crashes the read gives up. A timeout is not
   split: waiting for a busy engine counts toward it, so it says nothing about
   the pages.
-- Page text is cached per document version under the kind `page_text_2`. The
+- Page text is cached per document version under the kind `page_text_3`. The
   number goes up when the rules for visible text change, so older stored text
   is never used again.
 
@@ -100,26 +100,29 @@ and Turbopack (`pnpm dev`): `.premium/` when it holds `dockosha-addon.json`,
 `server.js` and `client.js`, otherwise the stub. `tsconfig.json` maps the
 same names to `.premium/` first and the stub second.
 
-The extension API is at version 2. The registry checks the manifest before
+The extension API is at version 4. The registry checks the manifest before
 using any of it. When `apiVersion` differs from `EXTENSION_API_VERSION` (an
-add-on built for version 1, for example), or a version-1 point is malformed,
+add-on built for version 3, for example), or a version-1 point is malformed,
 it logs the reason once and the app behaves as if no add-on were linked. A
-malformed entry of a point that version 2 added is dropped and logged once,
+malformed entry of a point that a later version added is dropped and logged once,
 and the rest of the add-on loads; dropping an entry can only remove a
 control or a handler, never grant access.
 
 ### The extension points
 
-| Point          | Where in the app                                                                                                                                                                | Without an add-on |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| Routes         | `/api/x/<path>`, and `/api/v1/<path>` (the REST API) for routes with `prefix: "v1"`                                                                                             | 404               |
-| Screens        | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members                                                                                          | not found         |
-| Slots          | `<ExtensionSlot id="…" />` for `audit-log.actions`, `settings.tabs`, `data-room.actions` and `document.actions`                                                                 | renders nothing   |
-| Server hooks   | `runExtensionHook(point, …)`: room created, upload finished, document replaced, deleted or redacted, access changed, link disabled, job dead or cancelled, subscription changed | does nothing      |
-| Job handlers   | `getExtensionJobHandler(type)`; the app's own job types come first                                                                                                              | none              |
-| Emails         | `getExtensionEmail(id)`, or the host's `sendEmail`                                                                                                                              | none              |
-| Viewer text    | `viewerMessages` in English, French, Spanish and German                                                                                                                         | empty             |
-| Billing events | `runExtensionBillingEventHandler(event)`, after the app's own webhook work                                                                                                      | none              |
+| Point                | Where in the app                                                                                                                                                                                                                                 | Without an add-on |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
+| Routes               | `/api/x/<path>`, and `/api/v1/<path>` (the REST API) for routes with `prefix: "v1"`                                                                                                                                                              | 404               |
+| Screens              | `src/app/(authenticated)/x/[...path]/page.tsx` serves `/x/<path>` to signed-in members                                                                                                                                                           | not found         |
+| Slots                | `<ExtensionSlot id="…" />` for `audit-log.actions`, `settings.tabs`, `data-room.actions`, `document.actions`, `data-rooms.actions`, `documents.list-actions`, `data-rooms.row-actions`, `documents.row-actions` and `document.redaction-actions` | renders nothing   |
+| Panel                | `src/extensions/panel/` draws one component beside the pages of files                                                                                                                                                                            | nothing           |
+| Server hooks         | `runExtensionHook(point, …)`: room created, upload finished, document replaced, deleted or redacted, access changed, link disabled, job dead or cancelled, subscription changed, workspace deleted                                               | does nothing      |
+| Job handlers         | `getExtensionJobHandler(type)`; the app's own job types come first                                                                                                                                                                               | none              |
+| Emails               | `getExtensionEmail(id)`, or the host's `sendEmail`                                                                                                                                                                                               | none              |
+| Viewer text          | `viewerMessages` in English, French, Spanish and German                                                                                                                                                                                          | empty             |
+| Billing events       | `runExtensionBillingEventHandler(event)`, after the app's own webhook work                                                                                                                                                                       | none              |
+| Well-known documents | `src/app/.well-known/[...path]/route.ts` serves `/.well-known/<path>` from `wellKnown`, without a session                                                                                                                                        | 404               |
+| Audit names          | `auditActions`: the names of the add-on's own entries on the audit screen and in exports                                                                                                                                                         | none              |
 
 `src/extensions/server.ts` holds the server side and
 `src/extensions/client.tsx` the browser side. A hook that throws or takes
@@ -141,25 +144,47 @@ member's current rights on every call, so an add-on can narrow what a member
 may do but never widen it. Services answer a result, never an exception, for
 an expected refusal.
 
+Version 3 adds what AI features and connected assistants need: the files of a
+document, folder, room or the library in pages, one step that renames and
+moves a file, one drawn page, places of phrases, visits by day, a rights
+check, the paid period, and a name for the `agent` actor. Three members take
+no caller, because they serve work that no member asked for
+(`documentVersions.current`, `billing.readForWorkspace` and
+`audit.recordForWorkspace`). They give access to no file.
+
+A paid feature's switch is the same for every workspace. A slot entry with
+`hiddenUntilEnabled` shows only while the switch is on.
+
+The `workspace.deleted` hook is the one hook that is repeated: the caller uses
+`deliverExtensionHook`, which says whether the handler succeeded.
+
+An add-on's audit entries carry `addon: <id>` in their metadata. Their action
+key is `addon.<event type>` and their resource kind `addon.<resource type>`,
+so they never pass for Core's. `src/extensions/auditLabels.ts` finds their
+names.
+
 `src/extensions/hostServices.ts` lends each member straight from the Core
 module that owns it, loaded on first use, and adds no rules of its own
 beyond adapting argument shapes:
 
-| Host member                                           | Core                                                                                                           |
-| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `features.access`                                     | `getFeatureAccess` (eligible, installed, enabled, allowed)                                                     |
-| `services.rooms`                                      | `src/modules/data-rooms/server/roomService.ts`                                                                 |
-| `services.folders`                                    | `src/modules/documents/server/organize.ts`                                                                     |
-| `services.documents`                                  | `documentService.ts`, `organize.ts`, `startUpload.ts` and `finishUpload.ts` in `src/modules/documents/server/` |
-| `services.links`, `services.linkAccess`               | `linkService.ts` and `linkAccessService.ts` in `src/modules/public-links/server/`                              |
-| `services.analytics`                                  | `analyticsReadService` in `src/modules/advanced-analytics/server/analyticsRead.ts`                             |
-| `services.text`, `services.pageImages`                | `pageText.ts` and `pageImages.ts` in `src/modules/documents/server/`                                           |
-| `services.inventory`                                  | `startRoomInventory` and `readRoomInventory` (the `room.inventory` job)                                        |
-| `jobs`                                                | `enqueueExtensionJobForCaller`, `getJobForCaller` and `cancelJobForCaller` in `src/server/jobs/access.ts`      |
-| `rateLimit.consume`                                   | `record_rate_limit_attempt`, the add-on's buckets stored as `ext:<add-on id>:<bucket>`                         |
-| `audit.record`                                        | `recordServerAuditEvent`, under the caller's actor, for the add-on's own actions                               |
-| `billing.workspaceBilling`                            | `readWorkspaceBillingStatus` in `src/modules/billing/server/workspaceBillingStatus.ts`                         |
-| `services.redaction`, `billing.createOneTimeCheckout` | not wired yet: `503 SERVICE_UNAVAILABLE`                                                                       |
+| Host member                                                    | Core                                                                                                                           |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `features.access`                                              | `getFeatureAccess` (eligible, installed, enabled, allowed)                                                                     |
+| `services.rights`                                              | `callerHasPermission` in `src/server/serviceCaller.ts`                                                                         |
+| `services.rooms`                                               | `src/modules/data-rooms/server/roomService.ts`                                                                                 |
+| `services.folders`                                             | `src/modules/documents/server/organize.ts`                                                                                     |
+| `services.documents`                                           | `documentService.ts`, `scopeList.ts`, `organize.ts`, `startUpload.ts` and `finishUpload.ts` in `src/modules/documents/server/` |
+| `services.links`, `services.linkAccess`                        | `linkService.ts` and `linkAccessService.ts` in `src/modules/public-links/server/`                                              |
+| `services.analytics`                                           | `analyticsReadService` in `analyticsRead.ts`, and `visits.ts`, in `src/modules/advanced-analytics/server/`                     |
+| `services.text`, `services.pagePicture`, `services.pageImages` | `derivedContent.ts`, `pageText.ts`, `pagePicture.ts` and `pageImages.ts` in `src/modules/documents/server/`                    |
+| `services.inventory`                                           | `startRoomInventory` and `readRoomInventory` (the `room.inventory` job)                                                        |
+| `jobs`                                                         | `enqueueExtensionJobForCaller`, `getJobForCaller` and `cancelJobForCaller` in `src/server/jobs/access.ts`                      |
+| `rateLimit.consume`                                            | `record_rate_limit_attempt`, the add-on's buckets stored as `ext:<add-on id>:<bucket>`                                         |
+| `audit.record`, `audit.recordForWorkspace`                     | `recordServerAuditEvent`, for the add-on's own actions                                                                         |
+| `documentVersions.current`                                     | `src/extensions/documentVersions.ts`                                                                                           |
+| `billing.workspaceBilling`, `billing.readForWorkspace`         | `readWorkspaceBillingStatus` in `src/modules/billing/server/workspaceBillingStatus.ts`                                         |
+| `services.redaction`                                           | `submitRedactionSuggestions` in `src/modules/documents/server/redactionSuggestions.ts`                                         |
+| `billing.createOneTimeCheckout`                                | `createOneTimeCheckoutForAddon` in `src/modules/billing/server/oneTimeCheckout.ts`                                             |
 
 Where a service returns a hook event (room created, link disabled, a link's
 viewer rules changed), the host runs the hook after the answer. A document's
@@ -183,12 +208,68 @@ through `features.access`.
 
 The slot hosts live in `src/extensions/slotHosts.tsx`: add-on tabs on the
 settings screen (`?tab=addon-<entry id>`), controls after the app's own on a
-data room's screen and in a document's details. A control that names a paid
+data room's screen, in a document's details and on the list of rooms, and
+controls above a list of documents, in the rows of both lists and below a
+document's redaction button. A control that names a paid
 feature sits behind the paid-feature gate. Without an add-on they render
-nothing and read nothing.
+nothing and read nothing. A list reads the entries once and hands them to its
+rows, and all uses on a page share one request for the paid features
+(`src/hooks/useInstalledPaidFeatures.ts`).
+
+### The panel
+
+An add-on can bring one panel. `ExtensionPanelHost` is mounted once in
+`AuthenticatedLayout`, beside the page and outside the part that is built anew
+between sections. The code is in `src/extensions/panel/`:
+
+| File                       | What it does                                                                                                     |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `index.tsx`                | what pages use: they say where the person is (`usePublish…Place`) and that files changed, and take page requests |
+| `app.ts`                   | the `app` object every add-on component gets                                                                     |
+| `navigation.ts`, `page.ts` | read the address: which place it is, and whether the person came there by hand or through the panel              |
+| `PanelFrame.tsx`           | draws the panel into one element and moves that element                                                          |
+| `width.tsx`, `focus.ts`    | the width and its handle; the focus in, back, and across a move                                                  |
+
+- **Where it stands.** From 1024 px on beside the page. Below that it covers
+  the screen, and the page behind it is inert. A document's page puts its two
+  columns one below the other when the panel leaves too little for both
+  (`useRoomBesidePanel`). React draws into the same element
+  all the time, so the panel keeps its state. Another data room, the library
+  or another workspace starts a new component.
+- **When it is there.** On lists of files, all pages of a data room, documents
+  and the list of data rooms. Every other page closes it. On `/x/` it rests:
+  its component is removed, and it comes back with the page before.
+- **Place.** The panel gets a place only when the address and the page agree on
+  it. Until then the one before stays, but never one of another data room or
+  workspace.
+- **Reached.** `app.navigate` and `app.openDocument` mark the page they lead to
+  as reached through the panel. The answer is kept for each entry of the
+  browser's history, in memory, so Back and Forward bring it back.
+- **Width.** 440 px at first, 360 to 640, and the page keeps at least 420 px
+  while there is room for both. The browser remembers it. While it is dragged,
+  document viewers wait, as they do for the sidebar.
+- **Narrow pages.** When the panel leaves the page less than 768 px, `main` has
+  `data-page-narrow`. The Tailwind variant `page-narrow:` wins over `md:` and
+  `lg:`, so lists can show their cards on a wide screen.
 
 Workspace names that would produce the share-link prefix `x` get another
-prefix, because `/x/` belongs to add-on screens.
+prefix, because `/x/` belongs to add-on screens. A signed-out person who opens
+an add-on screen signs in and comes back to it (`src/request-middleware.ts`).
+
+### What the add-on route carries
+
+A host that ships only traced files must be told what `/api/x` reads, because
+no import leads to it (`next.config.ts`): the engine's worker, the script that
+draws a page, and the parts of `pdfjs-dist` and `@napi-rs/canvas` it opens.
+The route has 120 seconds.
+
+The engine's fonts (170 MB) are left out of this route. Reading page text,
+listing and checking pictures, and redacting use no font of the package, and
+PDF.js draws with the file's own fonts or its own small set. Only conversion
+and watermarks draw new text, and they run on other routes. With the fonts the
+route would hold about 234 MB, close to the 250 MB that Vercel allows for one
+function; without them it holds about 65 MB, so drawing needs no route of its
+own.
 
 ### Linking and unlinking
 

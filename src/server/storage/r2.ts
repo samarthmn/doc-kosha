@@ -163,7 +163,12 @@ export const downloadToBuffer = async (
 
     // Convert stream to buffer using SDK utility for cross-environment compatibility.
     const byteArray = await response.Body.transformToByteArray();
-    const buffer = Buffer.from(byteArray);
+    // A view of the same memory: a copy would hold a large file twice.
+    const buffer = Buffer.from(
+      byteArray.buffer,
+      byteArray.byteOffset,
+      byteArray.byteLength,
+    );
 
     return {
       ok: true,

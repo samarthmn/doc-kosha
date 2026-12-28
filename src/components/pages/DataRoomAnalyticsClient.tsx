@@ -648,6 +648,19 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
             })
           : Promise.resolve({ data: [], error: null });
 
+      // A person counts once, whatever files and links they opened. For all
+      // links that is the room's own count, the same as on the room's page;
+      // for one link, the count in `get_resource_link_metrics_v2` above.
+      const roomViewersPromise =
+        selectedLinkId === "all"
+          ? supabase.rpc("get_data_room_metrics_v2", {
+              p_workspace_id: dataRoom.workspace_id,
+              p_data_room_ids: [dataRoom.id],
+              p_from_ts: rangeStart,
+              p_to_ts: rangeEnd,
+            })
+          : Promise.resolve({ data: null, error: null });
+
       // Each per-file list returns one row or more per file, so a room past
       // 1,000 files needs every page; each is ordered by its unique key.
       const docResourcesPromise =
@@ -733,12 +746,14 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
 
       const [
         { data: roomResourceRows, error: roomResourceError },
+        { data: roomViewerRows, error: roomViewersError },
         docResourceRows,
         docPageRows,
         viewerRowsResult,
         viewerPagesResult,
       ] = await Promise.all([
         roomResourcePromise,
+        roomViewersPromise,
         docResourcesPromise,
         docPagesPromise,
         viewerRowsPromise,
@@ -749,22 +764,18 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
       if (roomResourceError) {
         throw roomResourceError;
       }
-      const roomTotals: EngagementMetrics = (roomResourceRows || []).reduce(
-        (acc, row) => ({
-          totalViews: acc.totalViews + (row.total_views ?? 0),
-          uniqueViews: acc.uniqueViews + (row.unique_viewers ?? 0),
-          totalTimeMs: acc.totalTimeMs + (row.total_time_ms ?? 0),
-          totalRevisits: acc.totalRevisits + (row.total_revisits ?? 0),
-          avgTimePerViewer: 0, // Calculated later
-        }),
-        {
-          totalViews: 0,
-          uniqueViews: 0,
-          totalTimeMs: 0,
-          totalRevisits: 0,
-          avgTimePerViewer: 0,
-        },
+      if (roomViewersError) {
+        throw roomViewersError;
+      }
+      const roomViews = (roomResourceRows ?? []).reduce(
+        (sum, row) => sum + (row.total_views ?? 0),
+        0,
       );
+      // One link has one row, so nothing is added up across links here.
+      const roomViewers =
+        (selectedLinkId === "all"
+          ? roomViewerRows?.[0]?.unique_views
+          : roomResourceRows?.[0]?.unique_viewers) ?? 0;
 
       const docMetricsMap = new Map<
         string,
@@ -888,14 +899,15 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
       const docTotals = docMetricsArray.reduce<EngagementMetrics>(
         (acc, metric) => ({
           totalViews: acc.totalViews + metric.totalViews,
-          uniqueViews: acc.uniqueViews + metric.uniqueViews,
+          uniqueViews: acc.uniqueViews,
           totalTimeMs: acc.totalTimeMs + metric.totalTimeMs,
           totalRevisits: acc.totalRevisits + metric.totalRevisits,
           avgTimePerViewer: 0,
         }),
         {
           totalViews: 0,
-          uniqueViews: 0,
+          // Not the files' viewers added up: that counts a person once a file.
+          uniqueViews: roomViewers,
           totalTimeMs: 0,
           totalRevisits: 0,
           avgTimePerViewer: 0,
@@ -911,8 +923,8 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
 
       setDocOverview(docTotals);
       setRoomOverview({
-        totalViews: roomTotals.totalViews,
-        uniqueViews: roomTotals.uniqueViews,
+        totalViews: roomViews,
+        uniqueViews: roomViewers,
       });
       setDocumentMetrics(docMetricsArray);
       setViewerStats(viewerStatRows);
@@ -1246,7 +1258,7 @@ const DataRoomAnalyticsClient: React.FC<DataRoomAnalyticsClientProps> = ({
                       </div>
                       <div className="flex items-center justify-between">
                         <dt className="text-muted-foreground">
-                          Unique document viewers
+                          Unique viewers
                         </dt>
                         <dd className="font-medium">
                           {docOverview.uniqueViews}

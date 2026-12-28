@@ -44,10 +44,18 @@ const FILE_JOB_ERROR_CODES = [
   "storage_unavailable",
 ] as const;
 
+/** Codes for the clean-up after a deleted workspace. */
+const WORKSPACE_CLEANUP_ERROR_CODES = [
+  "workspace_exists",
+  "files_left",
+  "addon_not_told",
+] as const;
+
 export const SAFE_JOB_ERROR_CODES = [
   ...JOB_RUNNER_ERROR_CODES,
   ...CONVERSION_JOB_ERROR_CODES,
   ...FILE_JOB_ERROR_CODES,
+  ...WORKSPACE_CLEANUP_ERROR_CODES,
 ] as const;
 
 export type SafeJobErrorCode = (typeof SAFE_JOB_ERROR_CODES)[number];
@@ -84,6 +92,9 @@ const SAFE_REASONS: Readonly<Record<SafeJobErrorCode, string>> = Object.freeze({
   access_revoked: "The person who asked no longer has access.",
   limit_exceeded: "The request is over the size limit.",
   storage_unavailable: "File storage was unavailable.",
+  workspace_exists: "The workspace still exists, so its files were kept.",
+  files_left: "Some files of a deleted workspace could not be removed yet.",
+  addon_not_told: "The add-on has not confirmed the deletion yet.",
 });
 
 const KNOWN_CODES: ReadonlySet<string> = new Set(SAFE_JOB_ERROR_CODES);

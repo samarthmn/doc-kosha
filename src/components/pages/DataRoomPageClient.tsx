@@ -398,7 +398,10 @@ const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
   );
 
   return (
-    <PageContainer maxWidth="7xl" className="space-y-8 pb-24 md:pb-10">
+    <PageContainer
+      maxWidth="7xl"
+      className="space-y-8 pb-24 md:pb-10 page-narrow:px-4"
+    >
       <section aria-label="Data room header" className="space-y-3">
         <Button
           variant="ghost"
@@ -415,8 +418,9 @@ const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
             dataRoom.description ||
             "Manage & share this room’s documents securely"
           }
+          className="page-narrow:flex-col page-narrow:items-stretch"
           actions={
-            <>
+            <div className="contents page-narrow:flex page-narrow:w-full page-narrow:flex-wrap page-narrow:gap-2">
               {canEditDataRoom ? (
                 <Button
                   onClick={handleUploadShortcut}
@@ -484,7 +488,7 @@ const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
                 dataRoomId={dataRoom.id}
                 canEdit={canEditDataRoom}
               />
-            </>
+            </div>
           }
         />
         <RoomZipPanel
@@ -514,7 +518,7 @@ const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
         </div>
 
         {/* Section header + actions */}
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between page-narrow:flex-col page-narrow:items-stretch">
           <div>
             <h2 className="text-lg font-medium">Engagement Overview</h2>
             <p className="text-xs text-muted-foreground">
@@ -629,7 +633,7 @@ const DataRoomPageClient: React.FC<DataRoomPageClientProps> = ({
           </div>
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 page-narrow:grid-cols-2">
               {DOC_METRIC_CONFIG.map((metric) => {
                 const value = resolvedDocMetrics[metric.key];
                 const displayValue = !hasLoadedMetricsOnce

@@ -1,4 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/serverClient";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
@@ -14,6 +15,13 @@ const RequestSchema = z.object({
   workspaceId: z.string().uuid(),
   dataRoomId: z.string().uuid(),
 });
+
+const StorageRowsSchema = z.array(
+  z.object({ logical_bucket: z.string(), storage_path: z.string() }),
+);
+
+/** `delete_data_room_for_member` answers this for a room that is gone. */
+const ROOM_NOT_FOUND = "P0002";
 
 const isDataRoomLogicalBucket = (
   value: string,
@@ -98,14 +106,23 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Delete DB rows in one database transaction and return all current +
-    // archived version storage paths that should be cleaned up afterwards.
-    const { data: storageRows, error: deleteError } = await admin.rpc(
-      "delete_data_room_cascade",
-      {
-        p_workspace_id: workspaceId,
-        p_data_room_id: dataRoomId,
-      },
-    );
+    // archived version storage paths that should be cleaned up afterwards. The
+    // database checks the member's edit right again and names them in the audit
+    // entries of everything in the room.
+    // The function is newer than the generated database types.
+    const { data: deletedRows, error: deleteError } = await (
+      admin as unknown as SupabaseClient
+    ).rpc("delete_data_room_for_member", {
+      p_workspace_id: workspaceId,
+      p_data_room_id: dataRoomId,
+      p_user_id: user.id,
+    });
+    if (deleteError?.code === ROOM_NOT_FOUND) {
+      return NextResponse.json(
+        { error: "Data room not found" },
+        { status: 404 },
+      );
+    }
     if (deleteError) {
       console.error("[data-rooms/delete] transactional delete failed", {
         dataRoomId,
@@ -113,6 +130,16 @@ export async function POST(req: NextRequest) {
         error: deleteError,
       });
       return NextResponse.json({ error: "Server error" }, { status: 500 });
+    }
+
+    // The room is gone, so an unexpected answer only skips the file cleanup.
+    const storageRows = StorageRowsSchema.safeParse(deletedRows ?? []);
+    if (!storageRows.success) {
+      console.error("[data-rooms/delete] unexpected storage list", {
+        dataRoomId,
+        workspaceId,
+        issues: storageRows.error.issues.slice(0, 5),
+      });
     }
 
     recordDocumentsDeleted(
@@ -133,7 +160,7 @@ export async function POST(req: NextRequest) {
     const storageKeys: Array<{ logicalBucket: LogicalBucket; path: string }> =
       [];
     const seenStorageKeys = new Set<string>();
-    for (const row of storageRows ?? []) {
+    for (const row of storageRows.data ?? []) {
       if (
         !isDataRoomLogicalBucket(row.logical_bucket) ||
         !row.storage_path.startsWith(workspacePrefix)

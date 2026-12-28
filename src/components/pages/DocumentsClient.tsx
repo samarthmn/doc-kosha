@@ -81,6 +81,7 @@ import {
 } from "@/modules/documents/clientCache";
 import {
   getUploadedCount,
+  getUploadedDocumentIds,
   subscribeToUploadEnd,
 } from "@/modules/documents/uploadedDocuments";
 import {
@@ -126,6 +127,21 @@ import { fetchAllRows, ROOM_LIST_MAX_ROWS } from "@/lib/pagedQuery";
 import { FileListLoadError } from "@/components/documents/FileListLoadError";
 import { LinkCountsLoadError } from "@/components/documents/LinkCountsLoadError";
 import { loadDocumentLinkCounts } from "@/components/documents/documentLinkCounts";
+import { useRoomBesidePanel } from "@/extensions/panel/useRoomBesidePanel";
+import {
+  announceFilesChanged,
+  useIsPageNarrow,
+  usePublishFolderPlace,
+} from "@/extensions/panel";
+import {
+  DocumentRowActions,
+  DocumentsListActionsSlot,
+  useDocumentRowActions,
+} from "@/extensions/slotHosts";
+
+const NO_DOCUMENT_IDS: readonly string[] = [];
+/** The folder pane, its gap, and a table with all its columns. */
+const PANE_AND_TABLE_WIDTH = 1000;
 
 const formatRelativeDate = (s?: string | null) => {
   if (!s) return "—";
@@ -258,8 +274,12 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   const [isFolderPaneOpen, setIsFolderPaneOpen] = useState<boolean>(true);
   const [isFolderPanePreferenceLoaded, setIsFolderPanePreferenceLoaded] =
     useState<boolean>(false);
-  // The pane is a >=1024px affordance; below that the same control opens a Sheet.
-  const [isWideFolderLayout, setIsWideFolderLayout] = useState<boolean>(false);
+  // The pane is a >=1024px affordance; below that, or when an add-on's panel
+  // leaves too little room, the same control opens a Sheet.
+  const [isWideScreen, setIsWideScreen] = useState<boolean>(false);
+  const { layoutRef, hasRoom: hasFolderPaneRoom } =
+    useRoomBesidePanel<HTMLDivElement>(PANE_AND_TABLE_WIDTH);
+  const isWideFolderLayout = isWideScreen && hasFolderPaneRoom;
   const [storageLimitModalOpen, setStorageLimitModalOpen] = useState(false);
   const [pendingOps, setPendingOps] = useState<Set<string>>(() => new Set());
   const [dragOverFolderRowId, setDragOverFolderRowId] = useState<string | null>(
@@ -383,7 +403,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
 
   useEffect(() => {
     const query = window.matchMedia("(min-width: 1024px)");
-    const sync = () => setIsWideFolderLayout(query.matches);
+    const sync = () => setIsWideScreen(query.matches);
     sync();
     query.addEventListener("change", sync);
     return () => query.removeEventListener("change", sync);
@@ -430,6 +450,54 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
     documents,
     folderList,
   ]);
+
+  // Where the person is, for an add-on's panel. A folder that is still loading,
+  // or that lies in another workspace, has no name yet.
+  const openFolder = folderMap.get(paramFolder);
+  usePublishFolderPlace({
+    workspaceId: resolvedWorkspaceId,
+    dataRoomId,
+    folder:
+      paramFolder === "root"
+        ? null
+        : {
+            id: paramFolder,
+            name:
+              openFolder?.workspace_id === resolvedWorkspaceId
+                ? openFolder.name
+                : null,
+          },
+  });
+
+  // Asked once here, for all rows.
+  const rowActionEntries = useDocumentRowActions(resolvedWorkspaceId);
+  const hasRowActions = rowActionEntries.length > 0;
+  // The library can list files of the person's other workspaces too. The
+  // entries were not asked for those.
+  const rowActionItemIds = useMemo(
+    () =>
+      hasRowActions
+        ? new Set(
+            [...folderList, ...documents]
+              .filter((item) => item.workspace_id === resolvedWorkspaceId)
+              .map((item) => item.id),
+          )
+        : null,
+    [documents, folderList, hasRowActions, resolvedWorkspaceId],
+  );
+  const renderRowActions = (
+    kind: "document" | "folder",
+    id: string,
+    name: string,
+  ): React.ReactNode =>
+    resolvedWorkspaceId && rowActionItemIds?.has(id) ? (
+      <DocumentRowActions
+        entries={rowActionEntries}
+        workspaceId={resolvedWorkspaceId}
+        dataRoomId={dataRoomId}
+        item={{ kind, id, name }}
+      />
+    ) : null;
 
   const { role: workspaceRole } = useWorkspaceRole(resolvedWorkspaceId);
   const [editPermissionState, setEditPermissionState] =
@@ -703,6 +771,19 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
     [dataRoomId, documents, isLoading, markRowsRecentlyAdded, refresh],
   );
 
+  // New documents since this place was opened, for the add-on's controls.
+  const [uploadedDocumentIds, setUploadedDocumentIds] =
+    useState<readonly string[]>(NO_DOCUMENT_IDS);
+  useEffect(() => {
+    const alreadyUploaded = getUploadedDocumentIds(dataRoomId).length;
+    setUploadedDocumentIds(NO_DOCUMENT_IDS);
+    return subscribeToUploadEnd(dataRoomId, () => {
+      setUploadedDocumentIds(
+        getUploadedDocumentIds(dataRoomId).slice(alreadyUploaded),
+      );
+    });
+  }, [currentFolder, dataRoomId]);
+
   useEffect(() => {
     if (!documentsCacheKey) return;
     if (isLoading || listLoadFailed) return;
@@ -950,6 +1031,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
           throw new Error(message);
         }
 
+        announceFilesChanged();
         const updated = payload?.document as DocumentType | undefined;
         if (updated?.id) {
           setDocuments((prev) =>
@@ -1042,6 +1124,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
           throw new Error(message);
         }
 
+        announceFilesChanged();
         const updated = payload?.folder as FolderType | undefined;
         if (updated?.id) {
           setFolderList((prev) =>
@@ -1116,6 +1199,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
           throw new Error(message);
         }
 
+        announceFilesChanged();
         const updated = payload?.folder as FolderType | undefined;
         if (updated?.id) {
           setFolderList((prev) =>
@@ -1191,6 +1275,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
           throw new Error(message);
         }
 
+        announceFilesChanged();
         const updated = payload?.document as DocumentType | undefined;
         if (updated?.id) {
           setDocuments((prev) =>
@@ -1480,6 +1565,50 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
     });
   };
   const clearSelection = () => setSelected(new Set());
+
+  // What the add-on's controls above the list are told: only documents of
+  // this workspace that the list still holds.
+  const slotDocumentIds = useMemo(() => {
+    const listed = new Set<string>();
+    const chosen: string[] = [];
+    for (const document of documents) {
+      if (document.workspace_id !== resolvedWorkspaceId) continue;
+      listed.add(document.id);
+      if (selected.has(`doc:${document.id}`)) chosen.push(document.id);
+    }
+    return {
+      selected: chosen.length > 0 ? chosen : NO_DOCUMENT_IDS,
+      uploaded:
+        uploadedDocumentIds.length > 0
+          ? uploadedDocumentIds.filter((id) => listed.has(id))
+          : NO_DOCUMENT_IDS,
+    };
+  }, [documents, resolvedWorkspaceId, selected, uploadedDocumentIds]);
+  const documentsRef = React.useRef(documents);
+  useEffect(() => {
+    documentsRef.current = documents;
+  }, [documents]);
+  const refreshAfterSlotChange = useCallback((): void => {
+    announceFilesChanged();
+    const folderBefore = new Map(
+      documentsRef.current.map((doc) => [doc.id, doc.folder_id ?? null]),
+    );
+    void refresh({ silent: true }).then((nextDocs) => {
+      // As after a move in the app, a moved document is no longer chosen: it
+      // may be out of sight, where Delete would still take it.
+      const moved = nextDocs.filter(
+        (doc) =>
+          folderBefore.has(doc.id) &&
+          folderBefore.get(doc.id) !== (doc.folder_id ?? null),
+      );
+      if (moved.length === 0) return;
+      setSelected((previous) => {
+        const next = new Set(previous);
+        for (const doc of moved) next.delete(`doc:${doc.id}`);
+        return next.size === previous.size ? previous : next;
+      });
+    });
+  }, [refresh]);
 
   const folderDocCountById = useMemo(() => {
     const directCountByFolder = new Map<string, number>();
@@ -1774,10 +1903,20 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
     };
   }, [controlId, handleStartInlineCreate, handleRequestUpload]);
 
+  // Which of the two fields is on the screen when the line opens. Kept in a
+  // ref: a page that gets narrower later must not take the focus.
+  const isPageNarrow = useIsPageNarrow();
+  const isPageNarrowRef = React.useRef<boolean>(isPageNarrow);
+  React.useEffect(() => {
+    isPageNarrowRef.current = isPageNarrow;
+  }, [isPageNarrow]);
+
   React.useEffect(() => {
     if (!isCreatingFolder) return;
     if (typeof window !== "undefined") {
-      const prefersDesktop = window.matchMedia("(min-width: 768px)").matches;
+      const prefersDesktop =
+        window.matchMedia("(min-width: 768px)").matches &&
+        !isPageNarrowRef.current;
       if (prefersDesktop) {
         newFolderInputDesktopRef.current?.focus();
       } else {
@@ -1825,6 +1964,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
       );
       return;
     }
+    announceFilesChanged();
     setFolderList((prev) => [inserted as unknown as FolderType, ...prev]);
     setIsCreatingFolder(false);
     setNewFolderName("");
@@ -1954,6 +2094,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
 
   const applyDeletedSelection = useCallback(
     (result: DeleteDocumentSelectionSuccess): void => {
+      announceFilesChanged();
       const deletedDocumentIds = new Set(result.deletedDocumentIds);
       const deletedFolderIds = new Set(result.deletedFolderIds);
 
@@ -2046,7 +2187,13 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
   };
 
   return (
-    <PageContainer className={className}>
+    <PageContainer
+      className={cn(
+        // Inside a room the room's page has the padding.
+        scopeKind === "workspace" && "page-narrow:px-4",
+        className,
+      )}
+    >
       {isStorageLimited && (isStorageAtOrAboveLimit || isStorageOverLimit) ? (
         <div
           className={cn(
@@ -2057,7 +2204,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
           )}
         >
           <div className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-current/60 to-transparent" />
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between page-narrow:flex-col page-narrow:items-stretch">
             <div className="space-y-1">
               <p className="text-sm font-medium">
                 {isStorageOverLimit
@@ -2125,7 +2272,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
               ) : null}
             </div>
           }
-          className="mb-6"
+          className="mb-6 page-narrow:flex-col page-narrow:items-stretch"
         />
       ) : null}
 
@@ -2159,14 +2306,14 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
 
       <ContextMenu>
         <ContextMenuTrigger asChild>
-          <div className="pb-20 lg:flex lg:gap-6 lg:pb-0">
-            {/* Persistent folder pane — 1024px and up */}
+          <div ref={layoutRef} className="pb-20 lg:flex lg:gap-6 lg:pb-0">
+            {/* Persistent folder pane — 1024px and up, when it has room */}
             <aside
               id={folderPaneId}
               aria-label="Folder tree"
               className={cn(
                 "hidden w-[264px] shrink-0",
-                isFolderPaneOpen && "lg:block",
+                isFolderPaneOpen && hasFolderPaneRoom && "lg:block",
               )}
             >
               <div className="dk-nocturne-surface sticky top-4 overflow-hidden rounded-lg">
@@ -2194,7 +2341,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                     Browse your documents &amp; folders
                   </p>
                 </div>
-                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto page-narrow:w-full">
                   {selected.size > 0 ? (
                     <div className="flex items-center gap-2 rounded border border-primary/30 bg-primary/5 px-2 py-1">
                       <span className="text-xs text-muted-foreground tabular-nums">
@@ -2220,6 +2367,18 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                       </Button>
                     </div>
                   ) : null}
+                  {isCheckingEditPermission ? null : (
+                    <DocumentsListActionsSlot
+                      workspaceId={resolvedWorkspaceId}
+                      dataRoomId={dataRoomId}
+                      folderId={baseFolderId}
+                      selectedDocumentIds={slotDocumentIds.selected}
+                      uploadedDocumentIds={slotDocumentIds.uploaded}
+                      canEdit={canEditWorkspace}
+                      refresh={refreshAfterSlotChange}
+                      className="flex w-full flex-wrap items-center gap-2 empty:hidden sm:w-auto"
+                    />
+                  )}
                   <Button
                     type="button"
                     variant="outline"
@@ -2239,7 +2398,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                     value={searchText}
                     onChange={(e) => setSearchText(e.target.value)}
                     placeholder="Search files &amp; folders…"
-                    className="h-9 w-full bg-card/35 sm:w-[248px]"
+                    className="h-9 w-full bg-card/35 sm:w-[248px] page-narrow:w-auto page-narrow:min-w-40 page-narrow:flex-1"
                     aria-label="Search files and folders"
                   />
                 </div>
@@ -2386,7 +2545,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                           </div>
                         ) : (
                           <>
-                            <div className="space-y-3 p-3 md:hidden">
+                            <div className="space-y-3 p-3 md:hidden page-narrow:block">
                               {isCreatingFolder && (
                                 <div className="rounded-lg bg-primary/[0.025] p-4">
                                   <div className="flex items-center gap-2 text-sm font-medium">
@@ -2472,7 +2631,12 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                     }
                                   >
                                     <div className="flex items-start justify-between gap-3">
-                                      <div className="flex items-start gap-2">
+                                      <div
+                                        className={cn(
+                                          "flex items-start gap-2",
+                                          hasRowActions && "min-w-0",
+                                        )}
+                                      >
                                         <div onClick={stopRowClick}>
                                           <Checkbox
                                             aria-label={`Select ${row.name}`}
@@ -2506,6 +2670,11 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                         className="flex items-center gap-1"
                                         onClick={stopRowClick}
                                       >
+                                        {renderRowActions(
+                                          "folder",
+                                          row.id,
+                                          row.name || "Untitled folder",
+                                        )}
                                         {canEditWorkspace ? (
                                           <DropdownMenu>
                                             <DropdownMenuTrigger asChild>
@@ -2701,6 +2870,11 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                                 aria-hidden
                                               />
                                             </Button>
+                                            {renderRowActions(
+                                              "document",
+                                              row.id,
+                                              row.title || "Untitled document",
+                                            )}
                                             {canEditWorkspace ? (
                                               <DropdownMenu>
                                                 <DropdownMenuTrigger asChild>
@@ -2800,7 +2974,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                             </div>
                             {/* Mobile pagination */}
                             {totalCount > 0 && (
-                              <div className="mt-2 flex items-center justify-between gap-2 px-1 py-2 md:hidden">
+                              <div className="mt-2 flex items-center justify-between gap-2 px-1 py-2 md:hidden page-narrow:flex">
                                 <div className="text-xs text-muted-foreground">
                                   {`${pageStart + 1}–${Math.min(
                                     pageStart + pageSize,
@@ -2839,7 +3013,7 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                 </div>
                               </div>
                             )}
-                            <div className="hidden overflow-x-auto md:block">
+                            <div className="hidden overflow-x-auto md:block page-narrow:hidden">
                               <table className="w-full caption-bottom text-sm">
                                 <caption className="sr-only">
                                   Documents and folders
@@ -3174,6 +3348,11 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                           onClick={stopRowClick}
                                         >
                                           <div className="relative flex items-center justify-end gap-2">
+                                            {renderRowActions(
+                                              "folder",
+                                              row.id,
+                                              row.name || "Untitled folder",
+                                            )}
                                             {canEditWorkspace ? (
                                               <DropdownMenu>
                                                 <DropdownMenuTrigger asChild>
@@ -3406,6 +3585,11 @@ const DocumentsClient: React.FC<DocumentsClientProps> = ({
                                                 </Button>
                                               );
                                             })()}
+                                            {renderRowActions(
+                                              "document",
+                                              row.id,
+                                              row.title || "Untitled document",
+                                            )}
                                             {canEditWorkspace ? (
                                               <DropdownMenu>
                                                 <DropdownMenuTrigger asChild>

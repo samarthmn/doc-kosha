@@ -21,13 +21,13 @@ const UUID_PATTERN =
  * the effective plan, an unexpired trial included. Whether the feature is
  * installed and switched on is not checked here: getFeatureAccess in
  * src/modules/billing/server/featureAccess.ts gives the whole answer.
- * Fails closed: an unknown feature, a missing or malformed workspace id, a
- * database error or any thrown error gives false.
+ * An unknown feature and a missing or malformed workspace id give false; a
+ * database error or any thrown error gives null, which is never a yes.
  */
-export const hasWorkspaceFeature = async (
+export const readWorkspaceFeature = async (
   workspaceId: string | null | undefined,
   feature: PaidFeature,
-): Promise<boolean> => {
+): Promise<boolean | null> => {
   if (!workspaceId || !UUID_PATTERN.test(workspaceId)) return false;
   if (!isPaidFeature(feature)) return false;
 
@@ -40,11 +40,18 @@ export const hasWorkspaceFeature = async (
     });
     if (error) {
       console.error("[feature] workspace_has_feature failed", error);
-      return false;
+      return null;
     }
     return data === true;
   } catch (err) {
     console.error("[feature] workspace feature check failed", err);
-    return false;
+    return null;
   }
 };
+
+/** The same, closed: what cannot be read counts as not included. */
+export const hasWorkspaceFeature = async (
+  workspaceId: string | null | undefined,
+  feature: PaidFeature,
+): Promise<boolean> =>
+  (await readWorkspaceFeature(workspaceId, feature)) === true;

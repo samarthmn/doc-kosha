@@ -4,9 +4,9 @@ import {
   type ExtensionViewerLanguage,
   type ServerExtensionManifest,
 } from "@dockosha/extension-api";
-import { viewerMessages } from "./messages";
+import { auditActions, viewerMessages } from "./messages";
 
-// The sample add-on's server entry (extension API version 2). Every
+// The sample add-on's server entry (extension API version 4). Every
 // extension point does something harmless and visible: a JSON answer, a log
 // line or a short email to the signed-in member's own address.
 // prebuilt/server.js is this file compiled by hand.
@@ -59,6 +59,7 @@ export const manifest = {
   // `rest_api` makes the app serve /api/v1 (while REST_API is on).
   features: ["sample_feature", "rest_api"],
   viewerMessages,
+  auditActions,
 
   // 1. Routes under /api/x/
   routes: [
@@ -110,6 +111,34 @@ export const manifest = {
         return Response.json({ sent: true });
       },
     },
+    // Version 3: an audit entry about the workspace, named by `auditActions`.
+    {
+      method: "POST",
+      path: "sample/workspaces/:workspaceId/audit",
+      handler: async (_request, { params, host }) => {
+        const workspaceId = params.workspaceId ?? "";
+        const user = await host.getSignedInUser();
+        if (!user) {
+          return Response.json({ error: "Unauthorized" }, { status: 401 });
+        }
+        if (!(await host.isSignedInWorkspaceOwner(workspaceId))) {
+          return Response.json({ error: "Forbidden" }, { status: 403 });
+        }
+        const recorded = await host.audit.recordForWorkspace({
+          workspaceId,
+          actor: { type: "member", userId: user.id },
+          eventType: "sample_checked",
+          resourceType: "sample_checks",
+          resourceName: "Sample check",
+        });
+        return recorded.ok
+          ? Response.json({ recorded: true })
+          : Response.json(
+              { error: recorded.message },
+              { status: recorded.status },
+            );
+      },
+    },
     // Version 2: a route under /api/v1 (the public REST API). It answers
     // anyone: a real API route checks the caller's key and
     // `host.features.access(workspaceId, "rest_api")` on every request.
@@ -141,6 +170,10 @@ export const manifest = {
     },
     "job.dead": ({ jobId, type, lastErrorCode }, { host }) => {
       host.log.info("job.dead", { jobId, type, lastErrorCode });
+    },
+    // Version 3. The app repeats it until it succeeds; a log line may repeat.
+    "workspace.deleted": ({ workspaceId }, { host }) => {
+      host.log.info("workspace.deleted", { workspaceId });
     },
   },
 
@@ -175,5 +208,11 @@ export const manifest = {
   // 8. Billing event handlers (version 2), run after Core's own work
   billingEventHandlers: {
     "checkout.session.completed": onCheckoutCompleted,
+  },
+
+  // 9. Public documents under /.well-known/ (version 3)
+  wellKnown: {
+    "dockosha-sample": () =>
+      Response.json({ addon: ADDON_ID, revision: REVISION }),
   },
 } satisfies ServerExtensionManifest;

@@ -55,14 +55,14 @@ export const PAID_FEATURES: Readonly<
   },
   mcp_access: {
     key: "mcp_access",
-    name: "MCP access",
+    name: "Connected assistants",
     plans: ["essential", "plus", "max"],
     requiresPaidSubscription: true,
     coreNative: false,
   },
   ai_processing: {
     key: "ai_processing",
-    name: "AI document processing",
+    name: "DocKosha AI",
     plans: ["essential", "plus", "max"],
     requiresPaidSubscription: true,
     coreNative: false,

@@ -44,8 +44,8 @@ const PricingPage: React.FC<PageProps<"/pricing">> = async () => {
     getStripeMode(serverEnv.STRIPE_MODE),
   );
   // Decided on the server for this build: a paid feature is listed only when
-  // its add-on is installed and its server switch is on, so the standalone
-  // app claims none.
+  // its add-on is installed and its server switch is on for every workspace,
+  // so the standalone app claims none.
   const installedPaidFeatures = PAID_FEATURE_KEYS.filter(
     (feature) =>
       isPaidFeatureInstalled(feature) && isPaidFeatureEnabled(feature),

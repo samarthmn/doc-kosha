@@ -158,6 +158,10 @@ const paymentsRefusal = (): string | null => {
   return null;
 };
 
+/** Whether this service can take a one-time payment at all. */
+export const oneTimePaymentsAvailable = (): boolean =>
+  paymentsRefusal() === null;
+
 const appOrigin = (): string => new URL(clientEnv.NEXT_PUBLIC_APP_URL).origin;
 
 const absoluteAppUrl = (path: string): string =>

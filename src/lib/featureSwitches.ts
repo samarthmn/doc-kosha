@@ -1,14 +1,15 @@
 import "server-only";
 
+import { pickMode } from "@/lib/changedPathSwitches";
 import { serverEnv } from "@/lib/env";
 
 /**
- * Server-only off switches for the paths changed in Sprint 3, and the paid
- * feature switches of Pre-AI. Each Sprint 3 switch keeps the previous path
- * available for one release. An unset or unknown value always means the
- * default, so a typo never weakens or breaks a path, and never turns on a
- * feature that is off by default. Rollback must keep access restrictions: the
- * legacy paths enforce them too.
+ * Server-only switches: off switches that keep a changed path's previous
+ * behaviour available for one release, and the paid feature switches. An unset
+ * or unknown value always means the default, so a typo never weakens or breaks
+ * a path, and never turns on a feature that is off by default. Rollback must
+ * keep access restrictions: the legacy paths enforce them too. Two more off
+ * switches are in `changedPathSwitches.ts`.
  */
 
 export const PUBLIC_LINK_ACCESS_DECISION_MODES = ["shared", "legacy"] as const;
@@ -50,17 +51,6 @@ export const DEFAULT_MCP_ACCESS_MODE: McpAccessMode = "off";
 export const AI_PROCESSING_MODES = ["off", "on"] as const;
 export type AiProcessingMode = (typeof AI_PROCESSING_MODES)[number];
 export const DEFAULT_AI_PROCESSING_MODE: AiProcessingMode = "off";
-
-const pickMode = <T extends string>(
-  value: string | undefined,
-  allowed: readonly T[],
-  fallback: T,
-): T => {
-  const normalized = value?.trim().toLowerCase();
-  return normalized && (allowed as readonly string[]).includes(normalized)
-    ? (normalized as T)
-    : fallback;
-};
 
 /**
  * `PUBLIC_LINK_ACCESS_DECISION`: `shared` (default) runs every public-link
@@ -148,8 +138,8 @@ export const restApiMode = (): RestApiMode =>
 export const restApiEnabled = (): boolean => restApiMode() === "on";
 
 /**
- * `MCP_ACCESS`: `off` (default) refuses MCP access for every workspace; `on`
- * allows it for eligible workspaces when its add-on is installed.
+ * `MCP_ACCESS`: `on` allows connected assistants for every eligible workspace
+ * with the add-on installed; `off` (default) refuses them for every workspace.
  */
 export const mcpAccessMode = (): McpAccessMode =>
   pickMode(serverEnv.MCP_ACCESS, MCP_ACCESS_MODES, DEFAULT_MCP_ACCESS_MODE);
@@ -157,9 +147,9 @@ export const mcpAccessMode = (): McpAccessMode =>
 export const mcpAccessEnabled = (): boolean => mcpAccessMode() === "on";
 
 /**
- * `AI_PROCESSING`: `off` (default) refuses AI document processing for every
- * workspace; `on` allows it for eligible workspaces when its add-on is
- * installed. It does not affect the REST API.
+ * `AI_PROCESSING`: `on` allows DocKosha AI for every eligible workspace with
+ * the add-on installed; `off` (default) refuses it for every workspace. It does
+ * not affect the REST API.
  */
 export const aiProcessingMode = (): AiProcessingMode =>
   pickMode(

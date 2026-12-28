@@ -13,13 +13,48 @@ import {
 } from "@/modules/document-versioning/server/errors";
 import { validateVersioningReplaceStoragePaths } from "@/modules/document-versioning/server/replaceStoragePaths";
 import { verifyReplacementUpload } from "@/modules/documents/server/finishUpload";
-import { findDocumentByStoragePath } from "@/modules/documents/server/uploadCompletions";
+import {
+  findDocumentByStoragePath,
+  isStoragePathReferenced,
+} from "@/modules/documents/server/uploadCompletions";
 import {
   REDACTION_SOURCE_CHANGED,
   REDACTION_SOURCE_REQUIRED,
 } from "@/modules/documents/redactionSource";
 import { ensurePdfFileName } from "@/modules/documents/redactionNaming";
 import { recordDocumentFileChange } from "@/modules/documents/server/documentLifecycle";
+import {
+  deleteRefusedUpload,
+  parseDocumentUploadPath,
+} from "@/server/uploadVerification";
+
+/**
+ * Removes the file of a redaction that was refused because its editor lost
+ * the edit right during this request. The browser may not delete it any more.
+ */
+const discardRefusedRedaction = async (params: {
+  workspaceId: string;
+  storagePath: string;
+  /** Where the editor could still edit when the request came in. */
+  dataRoomId: string | null;
+}): Promise<void> => {
+  try {
+    const upload = parseDocumentUploadPath(
+      params.storagePath,
+      params.workspaceId,
+    );
+    if (!upload || upload.dataRoomId !== params.dataRoomId) return;
+    if (await isStoragePathReferenced(params)) return;
+    await deleteRefusedUpload({
+      logicalBucket: upload.logicalBucket,
+      storagePath: params.storagePath,
+    });
+  } catch (error) {
+    console.error("[documents.versioning.replace] refused file not removed", {
+      error,
+    });
+  }
+};
 
 export async function POST(req: NextRequest) {
   try {
@@ -81,6 +116,7 @@ export async function POST(req: NextRequest) {
         ? parsed.data.expectedStoragePath
         : undefined,
       nameFromCurrent: isRedaction ? ensurePdfFileName : undefined,
+      editorUserId: isRedaction ? user.id : undefined,
       uploaded: {
         storagePath: storagePaths.storagePath,
         convertedStoragePath: storagePaths.convertedStoragePath,
@@ -93,11 +129,27 @@ export async function POST(req: NextRequest) {
         dataRoomId: parsed.data.uploaded.dataRoomId ?? null,
       },
     }).catch((error: unknown) => {
-      if (isDocumentVersioningError(error) && error.code === "version_changed")
-        return null;
+      if (isDocumentVersioningError(error)) {
+        if (error.code === "version_changed") return "changed" as const;
+        if (error.code === "edit_right_lost") return "forbidden" as const;
+      }
       throw error;
     });
-    if (!replacement) {
+    if (replacement === "forbidden") {
+      await discardRefusedRedaction({
+        workspaceId: parsed.data.workspaceId,
+        storagePath: storagePaths.storagePath,
+        dataRoomId: parsed.data.uploaded.dataRoomId ?? null,
+      });
+      return NextResponse.json(
+        {
+          error: "You can no longer edit this document, so nothing was saved.",
+          code: "FORBIDDEN",
+        },
+        { status: 403 },
+      );
+    }
+    if (replacement === "changed") {
       // The same save may have arrived before and be the change that was found.
       const savedDocumentId = await findDocumentByStoragePath({
         workspaceId: parsed.data.workspaceId,

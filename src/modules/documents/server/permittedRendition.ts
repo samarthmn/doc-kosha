@@ -11,6 +11,7 @@ import {
 } from "@/lib/constants";
 import {
   isCompletedConversionEligibleExtension,
+  isImageExtension,
   isPdfExtension,
 } from "@/lib/fileTypes";
 import { createSupabaseServiceClient } from "@/lib/supabase/serviceClient";
@@ -19,7 +20,8 @@ import {
   type OperationDeadline,
 } from "@/server/operationDeadline";
 import {
-  callerHasPermission,
+  readCallerPermission,
+  type CallerPermissionReader,
   parseServiceCaller,
   serviceFailure,
   serviceOk,
@@ -32,19 +34,19 @@ import { downloadToBufferBounded } from "@/server/storage";
 import { reportEngineOperationFailure } from "@/lib/engineTelemetry";
 import {
   createEngineFailure,
-  engineErrorHttpStatus,
   engineFailureSchema,
   toPublicEngineFailure,
   type EngineFailure,
   type EngineOperation,
 } from "@/server/engineErrors";
+import { RecentItems } from "@/modules/documents/server/recentItems";
 import {
   computeVersionRef,
   type VersionRef,
 } from "@/modules/documents/server/versionRef";
 
-// The one file of a document that derived reads (page text, page images) may
-// open for a caller (Pre-AI items 16 and 17):
+// The one file of a document that derived reads (page text, page images, page
+// pictures) may open for a caller (Pre-AI items 16 and 17):
 //
 // - a PDF: its own current file (`storage_path`), rendition `original`;
 // - an Office, CSV or Markdown file: its converted PDF
@@ -52,13 +54,18 @@ import {
 //   conversion has completed. The original is never read, even when the
 //   conversion failed (the viewer's fallback to the original does not apply
 //   here);
-// - anything else (images, audio, video, archives): no rendition.
+// - a picture (PNG, JPG, WebP): its own current file, and only for a read that
+//   asks for pictures. It counts as one page;
+// - anything else (audio, video, archives): no rendition.
 //
 // The caller's user must be able to read the document's scope now (item 1's
-// `callerHasPermission`), and the document must not be part of an active
+// `readCallerPermission`), and the document must not be part of an active
 // deletion. A missing document, a document of another workspace and a
 // document the caller cannot read all answer `not_accessible`, so an id from
 // elsewhere reveals nothing. Results never carry the storage path or bucket.
+//
+// Opened files stay in memory for a minute after their last use, at most
+// 100 MB of them together (recentItems.ts). Access is checked before each use.
 
 export type DocumentRendition = "original" | "converted";
 
@@ -78,6 +85,7 @@ export type PermittedRendition = {
   dataRoomId: string | null;
   fileType: string;
   rendition: DocumentRendition;
+  content: "pdf" | "picture";
   versionRef: VersionRef;
   location: {
     logicalBucket: RenditionBucket;
@@ -109,11 +117,48 @@ type DocumentRow = z.infer<typeof documentRowSchema>;
 
 type ServiceClient = ReturnType<typeof createSupabaseServiceClient>;
 
+type RecentFiles = RecentItems<Uint8Array>;
+
 export type PermittedRenditionDeps = {
   createServiceClient?: () => ServiceClient;
-  hasPermission?: typeof callerHasPermission;
+  hasPermission?: CallerPermissionReader;
   downloadBounded?: typeof downloadToBufferBounded;
+  /** Null keeps no file. A `downloadBounded` of its own keeps none either. */
+  recentFiles?: RecentFiles | null;
 };
+
+/** How long a file or its text stays in memory after its last use. */
+export const RECENT_ITEM_TTL_MS = 60_000;
+
+// On globalThis so that every server bundle shares the one limit.
+type GlobalWithRecentFiles = typeof globalThis & {
+  __dockoshaRecentFiles?: RecentFiles;
+};
+const recentFilesOf = (deps: PermittedRenditionDeps): RecentFiles | null => {
+  if (deps.recentFiles !== undefined) return deps.recentFiles;
+  if (deps.downloadBounded) return null;
+  return ((globalThis as GlobalWithRecentFiles).__dockoshaRecentFiles ??=
+    new RecentItems<Uint8Array>(
+      PDF_PROCESSING_MAX_INPUT_BYTES,
+      RECENT_ITEM_TTL_MS,
+    ));
+};
+
+/** The document an item in memory belongs to, within its workspace. */
+export const recentItemOwner = (
+  workspaceId: string,
+  documentId: string,
+): string => `${workspaceId}/${documentId}`.toLowerCase();
+
+/** Names exactly one stored file of one version in one workspace. */
+export const recentItemKey = (rendition: PermittedRendition): string =>
+  JSON.stringify([
+    recentItemOwner(rendition.workspaceId, rendition.documentId),
+    rendition.versionRef,
+    rendition.rendition,
+    rendition.location.logicalBucket,
+    rendition.location.path,
+  ]);
 
 const documentIdSchema = z.string().uuid();
 
@@ -149,14 +194,19 @@ const loadDocumentRow = async (
 const callerCanRead = (
   caller: ServiceCaller,
   row: DocumentRow,
-  hasPermission: typeof callerHasPermission,
-): Promise<boolean> =>
+  hasPermission: CallerPermissionReader,
+): Promise<boolean | null> =>
   row.data_room_id
     ? hasPermission(caller, {
         kind: "data_room.read",
         roomId: row.data_room_id,
       })
     : hasPermission(caller, { kind: "workspace_documents.read" });
+
+export type RenditionOptions = {
+  /** Also open a picture file. Default: it is an `unsupported_format`. */
+  pictures?: boolean;
+};
 
 /** True while a deletion that covers the document is in progress. */
 const isBeingDeleted = async (
@@ -182,6 +232,7 @@ const isBeingDeleted = async (
 
 const renditionOf = (
   row: DocumentRow,
+  options: RenditionOptions,
 ):
   | { ok: true; rendition: PermittedRendition }
   | { ok: false; status: RenditionUnavailableStatus } => {
@@ -202,12 +253,14 @@ const renditionOf = (
   };
   const convertedStoragePath = row.converted_storage_path?.trim() || null;
 
-  if (isPdfExtension(fileType)) {
+  const isPicture = isImageExtension(fileType);
+  if (isPdfExtension(fileType) || (isPicture && options.pictures)) {
     return {
       ok: true,
       rendition: {
         ...base,
         rendition: "original",
+        content: isPicture ? "picture" : "pdf",
         location: {
           logicalBucket: inRoom
             ? DATA_ROOM_STORAGE_BUCKET_NAME
@@ -229,6 +282,7 @@ const renditionOf = (
       rendition: {
         ...base,
         rendition: "converted",
+        content: "pdf",
         location: {
           logicalBucket: inRoom
             ? DATA_ROOM_CONVERTED_BUCKET_NAME
@@ -253,6 +307,7 @@ export const resolvePermittedRendition = async (
   caller: ServiceCaller,
   documentId: string,
   deps: PermittedRenditionDeps = {},
+  options: RenditionOptions = {},
 ): Promise<ServiceResult<{ lookup: RenditionLookup }>> => {
   const parsedCaller = parseServiceCaller(caller);
   if (!parsedCaller.ok) return parsedCaller;
@@ -272,13 +327,21 @@ export const resolvePermittedRendition = async (
       id,
     );
     if (!loaded.ok) return serviceServerError("Failed to load the document.");
-    if (!loaded.row) return unavailable("not_accessible");
+    const recentFiles = recentFilesOf(deps);
+    const owner = recentItemOwner(checkedCaller.workspaceId, id);
+    if (!loaded.row) {
+      recentFiles?.dropOthers(owner, null);
+      return unavailable("not_accessible");
+    }
 
     const allowed = await callerCanRead(
       checkedCaller,
       loaded.row,
-      deps.hasPermission ?? callerHasPermission,
+      deps.hasPermission ?? readCallerPermission,
     );
+    if (allowed === null) {
+      return serviceServerError("Failed to load the document.");
+    }
     if (!allowed) return unavailable("not_accessible");
 
     const deletion = await isBeingDeleted(
@@ -287,10 +350,14 @@ export const resolvePermittedRendition = async (
       id,
     );
     if (!deletion.ok) return serviceServerError("Failed to load the document.");
-    if (deletion.deleting) return unavailable("not_accessible");
+    if (deletion.deleting) {
+      recentFiles?.dropOthers(owner, null);
+      return unavailable("not_accessible");
+    }
 
-    const rendition = renditionOf(loaded.row);
+    const rendition = renditionOf(loaded.row, options);
     if (!rendition.ok) return unavailable(rendition.status);
+    recentFiles?.dropOthers(owner, recentItemKey(rendition.rendition));
     return serviceOk({
       lookup: { kind: "readable", rendition: rendition.rendition },
     });
@@ -300,9 +367,40 @@ export const resolvePermittedRendition = async (
   }
 };
 
+type DownloadFailure = ServiceFailure<
+  "DOCUMENT_TOO_LARGE" | "FILE_MISSING" | "RENDITION_UNAVAILABLE" | "TIMEOUT"
+>;
+
+const storageUnavailable = (): DownloadFailure =>
+  serviceFailure(
+    503,
+    "RENDITION_UNAVAILABLE",
+    "The document's file is not available right now. Please try again.",
+  );
+
+const downloadFailure = (status: number): DownloadFailure => {
+  switch (status) {
+    case 404:
+      return serviceFailure(
+        410,
+        "FILE_MISSING",
+        "The document's file is missing in the storage.",
+      );
+    case 413:
+      return serviceFailure(
+        413,
+        "DOCUMENT_TOO_LARGE",
+        "This document exceeds processing limits.",
+      );
+    default:
+      return storageUnavailable();
+  }
+};
+
 /**
  * Reads the rendition's bytes, bounded by the PDF processing limit and the
- * operation deadline. Failures carry no path, bucket or bytes.
+ * operation deadline. Failures carry no path, bucket or bytes. The bytes are
+ * shared with other calls: never write into them.
  */
 export const downloadPermittedRendition = async (
   rendition: PermittedRendition,
@@ -312,40 +410,45 @@ export const downloadPermittedRendition = async (
     maxBytes?: number;
   },
   deps: PermittedRenditionDeps = {},
-): Promise<
-  ServiceResult<
-    { bytes: Uint8Array },
-    "DOCUMENT_TOO_LARGE" | "RENDITION_UNAVAILABLE" | "TIMEOUT"
-  >
-> => {
+): Promise<ServiceResult<{ bytes: Uint8Array }, DownloadFailure["code"]>> => {
   const download = deps.downloadBounded ?? downloadToBufferBounded;
-  try {
-    const source = await runWithinOperationDeadline(options.deadline, {
-      operation: options.operation,
-      format: "pdf",
-      run: async () =>
-        download({
-          logicalBucket: rendition.location.logicalBucket,
-          path: rendition.location.path,
-          maxBytes: options.maxBytes ?? PDF_PROCESSING_MAX_INPUT_BYTES,
-        }),
+  const maxBytes = options.maxBytes ?? PDF_PROCESSING_MAX_INPUT_BYTES;
+  const load = async () => {
+    const source = await download({
+      logicalBucket: rendition.location.logicalBucket,
+      path: rendition.location.path,
+      maxBytes,
     });
-    if (source.ok) return serviceOk({ bytes: source.buffer });
-    if (source.status === 413) {
-      return serviceFailure(
-        413,
-        "DOCUMENT_TOO_LARGE",
-        "This document exceeds processing limits.",
-      );
+    if (source.ok) {
+      return {
+        ok: true as const,
+        value: source.buffer as Uint8Array,
+        bytes: source.buffer.byteLength,
+      };
     }
     console.error("[documents.rendition] download failed", {
       status: source.status,
     });
-    return serviceFailure(
-      503,
-      "RENDITION_UNAVAILABLE",
-      "The document's file is not available right now. Please try again.",
-    );
+    return { ok: false as const, failure: downloadFailure(source.status) };
+  };
+  // A limit of its own must not get a file that another limit let in.
+  const recentFiles =
+    maxBytes === PDF_PROCESSING_MAX_INPUT_BYTES ? recentFilesOf(deps) : null;
+
+  try {
+    const loaded = await runWithinOperationDeadline(options.deadline, {
+      operation: options.operation,
+      format: "pdf",
+      run: () =>
+        recentFiles
+          ? recentFiles.getOrLoad(
+              recentItemKey(rendition),
+              recentItemOwner(rendition.workspaceId, rendition.documentId),
+              load,
+            )
+          : load(),
+    });
+    return loaded.ok ? serviceOk({ bytes: loaded.value }) : loaded.failure;
   } catch (error) {
     const timedOut =
       typeof error === "object" &&
@@ -359,11 +462,7 @@ export const downloadPermittedRendition = async (
       );
     }
     console.error("[documents.rendition] download failed", { error });
-    return serviceFailure(
-      503,
-      "RENDITION_UNAVAILABLE",
-      "The document's file is not available right now. Please try again.",
-    );
+    return storageUnavailable();
   }
 };
 
@@ -386,6 +485,7 @@ export const recheckPermittedRendition = async (
     caller,
     rendition.documentId,
     deps,
+    { pictures: rendition.content === "picture" },
   );
   if (!again.ok) return again;
   const lookup = again.lookup;
@@ -498,10 +598,6 @@ export const classifyPageEngineFailure = (
   return {
     kind: "failure",
     engineFailure: failure,
-    failure: serviceFailure(
-      engineErrorHttpStatus(failure.code),
-      "ENGINE_FAILED",
-      publicFailure.message,
-    ),
+    failure: serviceFailure(502, "ENGINE_FAILED", publicFailure.message),
   };
 };

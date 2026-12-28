@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AuditLogFilters, AuditLogScope } from "@dockosha/extension-api";
+import type { AuditLogFilters } from "@dockosha/extension-api";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browserClient";
 import {
   fetchAuditLogActors,
@@ -9,6 +9,7 @@ import {
   type AuditLogActor,
   type AuditLogCursor,
   type AuditLogEntry,
+  type AuditLogScreenScope,
 } from "./auditLogQueries";
 
 type AuditLogState = {
@@ -43,7 +44,7 @@ const MORE_ERROR = "Unable to load older entries right now.";
  */
 export const useAuditLog = (args: {
   workspaceId: string;
-  scope: AuditLogScope;
+  scope: AuditLogScreenScope;
   filters: AuditLogFilters;
 }) => {
   const { workspaceId, scope, filters } = args;
@@ -56,7 +57,7 @@ export const useAuditLog = (args: {
   const filtersKey = JSON.stringify(filters);
   const query = useMemo(
     () => ({
-      scope: JSON.parse(scopeKey) as AuditLogScope,
+      scope: JSON.parse(scopeKey) as AuditLogScreenScope,
       filters: JSON.parse(filtersKey) as AuditLogFilters,
     }),
     [filtersKey, scopeKey],
@@ -176,7 +177,7 @@ export const useAuditLog = (args: {
 /** The actors for the actor filter of one scope. */
 export const useAuditLogActors = (args: {
   workspaceId: string;
-  scope: AuditLogScope;
+  scope: AuditLogScreenScope;
 }) => {
   const { workspaceId } = args;
   const supabase = useMemo(() => createSupabaseBrowserClient(), []);
@@ -199,7 +200,7 @@ export const useAuditLogActors = (args: {
     try {
       const next = await fetchAuditLogActors(supabase, {
         workspaceId,
-        scope: JSON.parse(scopeKey) as AuditLogScope,
+        scope: JSON.parse(scopeKey) as AuditLogScreenScope,
       });
       if (current !== generation.current) return;
       setActors(next);

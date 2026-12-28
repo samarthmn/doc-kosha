@@ -1,0 +1,59 @@
+---
+title: "Explain visits with DocKosha AI"
+description: "Get a plain explanation of repeat visits, pages read and time spent for a document or data room, with facts and guesses kept apart."
+---
+
+DocKosha AI can describe in plain sentences who came back, which pages they read and for how long. It uses the numbers your [analytics](/docs/guides/analytics) already show, and it marks what is a fact and what is a guess.
+
+You need an active, paid Essential, Plus or Max subscription. Trials and the Free plan do not include DocKosha AI. The workspace owner has to [turn it on](/docs/guides/dockosha-ai) first.
+
+## Before you start
+
+- You can use it on a document or data room whose analytics you can see.
+- It describes only visitors whose email address your analytics show. For that, the link has to verify the email and **Collect emails for analytics** has to be on. See [viewer insights](/docs/guides/analytics#viewer-insights).
+- An outside provider, OpenAI, gets file names, days, pages and times. It gets no names or email addresses of visitors; each visitor has a number instead. OpenAI may keep this for up to 30 days to check for abuse.
+- It uses the workspace's [AI credits](/docs/guides/ai-credits) and counts toward your spending limit. If there are no visits to describe, nothing is charged.
+
+You remain responsible for what you tell your viewers about analytics.
+
+## Explain the visits
+
+1. Open the document or data room, then **DocKosha AI**, and go to the tab **Insights**.
+2. Choose a **Time period**: **All time**, **Last 30 days** or **Last 7 days**. All time means the 365 days that analytics reach back.
+3. Select **Explain**.
+4. Read the two kinds of statements:
+   - **Facts** say which visitor came on which days, which files they opened and for how long. For each file and day you see up to five pages, the ones read longest. The numbers are those of your analytics.
+   - **Guesses** say what this may mean. Each one names the facts it rests on.
+
+A guess is only an idea. Somebody who reads page 7 three times may be interested, confused, or looking for a mistake.
+
+New visits do not change an explanation you already have. Select **Explain again** to include them. This uses credits again.
+
+## What it leaves out
+
+The part **What is not in it** tells you how many such visitors and days there are.
+
+- **Visitors without an email address.** They are only counted. In a data room, such a visitor cannot be followed from one file to another.
+- **Days without data.** They are listed. They do not mean that nobody was interested.
+- **Bots and link previews.** They are not visits.
+- **Earlier versions of a document.** For a single document, only visits to its current version count.
+- **Anything older than 365 days.** Analytics do not reach further back.
+
+DocKosha AI writes no email to your visitors and sends none.
+
+## With a connected assistant
+
+An [assistant](/docs/guides/connect-an-assistant) gets the same explanation without names and email addresses. It sees _V1_, _V2_ and so on.
+
+## Limits
+
+- One explanation covers one document or one data room.
+- With many visitors, it describes those who came on the most days or stayed longest, and says how many are left out.
+- With very many visits, the oldest ones are left out. The note **This is not the whole period** then names the day from which on visits are included. Choose a shorter period to see all of it.
+- Days follow UTC, so a visit can be shown on the day before or after your own.
+
+## Related
+
+- [Analytics](/docs/guides/analytics)
+- [Privacy and analytics boundaries](/docs/how-it-works/privacy-and-analytics)
+- [AI credits](/docs/guides/ai-credits)

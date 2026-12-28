@@ -1,6 +1,6 @@
 ---
 title: "Privacy and analytics boundaries"
-description: "Why raw IP addresses are never stored for viewer analytics, how the regional consent model and Global Privacy Control govern DocKosha's own tracking, and which surfaces are excluded from session replay."
+description: "Why raw IP addresses are never stored for viewer analytics, how the regional consent model and Global Privacy Control govern DocKosha's own tracking, which surfaces are excluded from session replay, and what DocKosha AI sends to an outside provider."
 ---
 
 Two different analytics systems run in DocKosha, with different rules. Reviewers routinely conflate them, so this page separates them first.
@@ -42,6 +42,18 @@ Configurable retention windows and expanded CSV exports (workspace-wide, data-ro
 
 The consent-gated vendor scripts described below are mounted only in the marketing shell and the authenticated app layout. **They are not mounted on the public viewer routes**, so a recipient opening a shared link does not load Google Analytics, Google Ads, LinkedIn Insight, Meta Pixel, the Apollo tracker, or PostHog. All of those vendors are additionally disabled outside production deployments; a test-only flag exists so the automated consent tests can exercise the gate against stubbed hosts.
 
+### When a member uses DocKosha AI
+
+Nothing on this page goes to an AI provider by itself. If a workspace has [DocKosha AI](/docs/guides/dockosha-ai) and its owner has turned it on, a member can ask it to [explain visits](/docs/guides/ai-insights).
+
+- An outside provider, OpenAI, then gets the days, pages, times and file names of the visits that are described. Each visitor has a number instead of an email address or name.
+- Only visitors whose email address the workspace already sees in its analytics are described. The others are only counted.
+- OpenAI may keep what it gets for up to 30 days to check for abuse.
+- The answer is shown to the member with the email addresses their analytics show. A [connected assistant](/docs/guides/connect-an-assistant) gets it without them.
+- Viewers of a shared link cannot use DocKosha AI.
+
+What happens to the documents themselves is described in [Turn on DocKosha AI](/docs/guides/dockosha-ai#what-happens-to-your-documents).
+
 ### An honest boundary
 
 Viewer analytics are not gated by the visitor consent banner. They are the sharing workspace's own first-party record of access to its own document, produced server-side without third-party tags, and they never store raw IP addresses. The consent model below governs DocKosha's own tracking, not this record. A workspace controls what its viewer analytics collect through its link settings — most directly through the email-for-analytics setting — and remains responsible for whatever notice it owes its own recipients.
@@ -80,5 +92,6 @@ Excluded surfaces include document viewers, media players, file upload controls 
 ## Related
 
 - [Analytics guide](/docs/guides/analytics) — reading the numbers in the product
+- [Turn on DocKosha AI](/docs/guides/dockosha-ai) — what goes to an outside provider, and how long results are kept
 - [Security model](/docs/how-it-works/security-model) — cookies, gates, and abuse limits
 - [Plans and limits](/docs/how-it-works/plans-and-limits) — which analytics depth belongs to which tier

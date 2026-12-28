@@ -63,6 +63,22 @@ export const DISPLAY_PRICES: DisplayPrices = {
   },
 };
 
+/**
+ * A plan's normal price for one month in whole US cents: the monthly price,
+ * or the discounted yearly price divided by 12. Without promotions, discount
+ * codes and tax, and not read from the configured Stripe price.
+ */
+export const getMonthlyPriceCents = (
+  planId: PaidPlanId,
+  interval: BillingInterval,
+): number => {
+  const amount = getDiscountedAmount({
+    ...DISPLAY_PRICES[planId][interval],
+    promotion: null,
+  });
+  return interval === "year" ? Math.round(amount / 12) : amount;
+};
+
 export const getSharedDiscountPercent = (
   prices: DisplayPrices,
   interval: BillingInterval,

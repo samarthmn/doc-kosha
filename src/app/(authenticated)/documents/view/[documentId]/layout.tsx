@@ -22,7 +22,7 @@ const DocumentViewerLayout: React.FC<
   const { data: doc, error } = await supabase
     .from("documents")
     .select(
-      "id,title,file_type,size_bytes,num_pages,storage_path,converted_storage_path,conversion_status,conversion_fallback_reason,workspace_id,data_room_id",
+      "id,title,file_type,size_bytes,num_pages,storage_path,converted_storage_path,conversion_status,conversion_fallback_reason,workspace_id,data_room_id,folders(id,name)",
     )
     .eq("id", p.documentId)
     .maybeSingle();
@@ -77,6 +77,8 @@ const DocumentViewerLayout: React.FC<
         basePath={`/documents/view/${doc.id}`}
         backHref="/documents"
         title={viewerDoc.title}
+        // The library does not show the folders of a room.
+        folder={doc.data_room_id ? null : doc.folders}
         canViewAuditLog={canViewAuditLog}
         hasComments={hasComments}
       >

@@ -49,6 +49,10 @@ import {
 } from "@/components/workspace/WorkspaceMemberAccessFields";
 import { useDataRoom } from "@/modules/data-rooms/DataRoomProvider";
 import {
+  resolveRoomAccess,
+  type RoomAccessSource,
+} from "@/modules/data-rooms/roomAccessLevel";
+import {
   ArrowLeft,
   ArrowsClockwise as RotateCw,
   SpinnerGap as Loader2,
@@ -56,8 +60,6 @@ import {
   UsersThree as Users,
 } from "@phosphor-icons/react";
 import { isValidEmail } from "@/lib/validators/email";
-
-type AccessSource = "owner" | "all_data_rooms" | "explicit" | "none";
 
 type AccessMember = {
   id: string;
@@ -70,7 +72,7 @@ type AccessMember = {
   dataRoomsAccessAll: AccessLevel;
   explicitAccessLevel: AccessLevel;
   effectiveAccessLevel: AccessLevel;
-  accessSource: AccessSource;
+  accessSource: RoomAccessSource;
   invitedAt?: string;
 };
 
@@ -280,25 +282,14 @@ const DataRoomAccessClient: React.FC = () => {
           prev.map((row) => {
             if (row.userId !== member.userId) return row;
             const explicitAccessLevel = accessLevel;
-            const effectiveAccessLevel: AccessLevel = row.isOwner
-              ? "editor"
-              : row.dataRoomsAccessAll !== "none"
-                ? row.dataRoomsAccessAll
-                : explicitAccessLevel !== "none"
-                  ? explicitAccessLevel
-                  : "none";
-            const accessSource: AccessSource = row.isOwner
-              ? "owner"
-              : row.dataRoomsAccessAll !== "none"
-                ? "all_data_rooms"
-                : explicitAccessLevel !== "none"
-                  ? "explicit"
-                  : "none";
             return {
               ...row,
               explicitAccessLevel,
-              effectiveAccessLevel,
-              accessSource,
+              ...resolveRoomAccess({
+                isOwner: row.isOwner,
+                dataRoomsAccessAll: row.dataRoomsAccessAll,
+                explicitAccessLevel,
+              }),
             };
           }),
         );

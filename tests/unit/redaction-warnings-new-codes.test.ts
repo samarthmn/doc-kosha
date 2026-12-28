@@ -239,7 +239,10 @@ test("suggestions with a warning are stored only after the question", async () =
   };
   let releases = 0;
   let stores = 0;
-  const apply = (warningCodes: string[], acceptWarnings?: boolean) =>
+  const apply = (
+    warningCodes: string[],
+    warningsAccepted?: { areas: string; warnings: string[] },
+  ) =>
     applyRedactionSuggestions(
       {
         workspaceId,
@@ -249,7 +252,7 @@ test("suggestions with a warning are stored only after the question", async () =
       {
         setId: id("4"),
         versionRef: computeVersionRef({ workspaceId, documentId, storagePath }),
-        acceptWarnings,
+        warningsAccepted,
       },
       {
         createServiceClient: () => ({
@@ -289,6 +292,9 @@ test("suggestions with a warning are stored only after the question", async () =
           pdfBytes: new ArrayBuffer(8),
           pageCount: 1,
           warningCodes,
+          overRedactions: warningCodes.includes("over_redaction")
+            ? [{ pageIndex: 0, kind: "text" }]
+            : [],
         }),
         provider: {
           capabilities: new Set(["page_text", "page_images"]),
@@ -335,6 +341,11 @@ test("suggestions with a warning are stored only after the question", async () =
     assert.equal(releases, 1, "the suggestions can be applied again");
   }
   assert.equal(stores, 0);
-  await apply(["covered_text_kept"], true);
+  const question = await apply(["covered_text_kept"]);
+  assert.ok(!question.ok && "areas" in question);
+  await apply(["covered_text_kept"], {
+    areas: question.areas ?? "",
+    warnings: [...(question.warnings ?? [])],
+  });
   assert.equal(stores, 1);
 });

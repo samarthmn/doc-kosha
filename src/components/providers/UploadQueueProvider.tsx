@@ -33,6 +33,7 @@ import { requestServerUploadFinish } from "@/modules/documents/finishUploadClien
 import {
   announceUploadEnded,
   recordUploadedDocument,
+  recordUploadedDocumentId,
 } from "@/modules/documents/uploadedDocuments";
 import { uploadPathOf } from "@/components/documents/uploadNames";
 import {
@@ -730,6 +731,9 @@ export const UploadQueueProvider: React.FC<{ children: React.ReactNode }> = ({
           }
 
           recordUploadedDocument(item.dataRoomId ?? null);
+          if (targetDocumentId && !item.replaceDocumentId) {
+            recordUploadedDocumentId(item.dataRoomId ?? null, targetDocumentId);
+          }
           updateTask(item.taskId, {
             stage: "uploaded",
             progress: 100,

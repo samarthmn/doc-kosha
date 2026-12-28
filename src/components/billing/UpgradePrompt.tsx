@@ -40,13 +40,13 @@ export const UPGRADE_PROMPT_TEXT: Readonly<
     title: "Connect AI assistants with MCP",
     body: "Let approved assistants work with your workspace through MCP. Available on paid Essential, Plus and Max subscriptions. Not included in the free trial.",
     nonOwner:
-      "Only the workspace owner can set up MCP access or manage the subscription.",
+      "Connected assistants need a paid plan. Only the workspace owner can manage the subscription.",
   },
   ai_processing: {
     title: "Process documents with AI",
-    body: "Run AI document processing in your workspace. Available on paid Essential, Plus and Max subscriptions. Not included in the free trial.",
+    body: "Use DocKosha AI in your workspace. Available on paid Essential, Plus and Max subscriptions. Not included in the free trial.",
     nonOwner:
-      "Only the workspace owner can turn on AI processing or manage the subscription.",
+      "Only the workspace owner can turn on DocKosha AI or manage the subscription.",
   },
 };
 

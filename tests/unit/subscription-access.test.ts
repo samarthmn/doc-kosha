@@ -143,11 +143,37 @@ test("client entitlement semantics match the database status and date policy", (
       },
       expected: true,
     },
+    // An active plan has 7 days of grace: a renewal message can be late.
     {
-      label: "active expired period",
+      label: "active, a day past its period",
       subscription: {
         ...base,
         currentPeriodEndsAt: "2026-07-27T12:00:00.000Z",
+      },
+      expected: true,
+    },
+    {
+      label: "active, a millisecond before the grace ends",
+      subscription: {
+        ...base,
+        currentPeriodEndsAt: "2026-07-21T12:00:00.001Z",
+      },
+      expected: true,
+    },
+    {
+      label: "active, exactly 7 days past its period",
+      subscription: {
+        ...base,
+        currentPeriodEndsAt: "2026-07-21T12:00:00.000Z",
+      },
+      expected: false,
+    },
+    {
+      label: "overdue has no grace",
+      subscription: {
+        ...base,
+        status: "past_due",
+        currentPeriodEndsAt: "2026-07-29T12:00:00.000Z",
       },
       expected: false,
     },

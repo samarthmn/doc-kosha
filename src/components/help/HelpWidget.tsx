@@ -20,7 +20,11 @@ import {
   getDemoWorkflowBySlug,
   type DemoWorkflowStepMatch,
 } from "@/modules/demos/catalog";
+import { usePanelEdges } from "@/extensions/panel";
 import { cn } from "@/lib/utils";
+
+/** Between the button and an add-on's panel, in px. */
+const HELP_BUTTON_GAP = 16;
 
 type SelectedDemo = {
   slug: string;
@@ -49,6 +53,8 @@ export const HelpWidget: React.FC = () => {
   const [query, setQuery] = useState("");
   const [selectedDemo, setSelectedDemo] = useState<SelectedDemo>(null);
   const deferredQuery = useDeferredValue(query);
+  // An add-on's panel has its own controls in this corner.
+  const { isCovering, inset } = usePanelEdges();
 
   const workflows = getAllDemoWorkflows();
   const allSteps = getAllDemoWorkflowSteps();
@@ -63,7 +69,7 @@ export const HelpWidget: React.FC = () => {
   return (
     <>
       <Sheet open={isSheetOpen} onOpenChange={setIsSheetOpen}>
-        {!isSheetOpen ? (
+        {!isSheetOpen && !isCovering ? (
           <Button
             type="button"
             onClick={() => setIsSheetOpen(true)}
@@ -71,6 +77,7 @@ export const HelpWidget: React.FC = () => {
               "dk-mobile-floating-chrome fixed right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 h-10 rounded-md border border-primary bg-[var(--dk-surface-overlay)] px-3 text-primary shadow-[var(--dk-shadow-card)] transition-colors hover:bg-primary/10 hover:text-primary",
               "lg:right-6 lg:bottom-6",
             )}
+            style={inset > 0 ? { right: inset + HELP_BUTTON_GAP } : undefined}
             aria-label="Open help and demo library"
           >
             <Lifebuoy className="mr-2 h-4 w-4" aria-hidden />

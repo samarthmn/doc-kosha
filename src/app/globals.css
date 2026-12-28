@@ -13,6 +13,10 @@
 
 @custom-variant dark (&:is([class~="dark"] *));
 
+/* A wide screen whose page an open add-on panel makes narrower than 768 px.
+   It wins over `md:` and `lg:`: `md:hidden page-narrow:block`. */
+@custom-variant page-narrow (&:is([data-page-narrow] *));
+
 @layer utilities {
   .no-scrollbar::-webkit-scrollbar {
     display: none;
